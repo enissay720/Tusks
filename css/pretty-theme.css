@@ -1,0 +1,278 @@
+/* ==========================================================================
+   NARWHALE - PRETTY COBBLESTONE & SEA UI THEME (Light & Dark Variants)
+   Universal interface theme inspired by ui_pretty_mockup.png
+   ========================================================================== */
+
+/* 1. Window & Modal Cobblestone Frames (Light Default: Limestone & Sea Moss) */
+body #settingsWindow,
+body #themeMenuPanel,
+body #mainMenuScreen > div,
+body #bootupWizardCard,
+body #victoryModal,
+body #gameOverModal,
+body #webglErrorOverlay > div {
+    border: 16px solid transparent;
+    border-image: url('../assets/themes/cobblestone_light_tile.svg') 34 round;
+    border-radius: 18px;
+    background-color: #ffffff;
+    color: #162330;
+    box-shadow: 0 22px 44px -12px rgba(15, 23, 42, 0.38),
+                0 0 0 2.5px #4c5c6b,
+                inset 0 0 0 1.5px #9aa9b8;
+}
+
+body.ui-theme-pretty.menu-bg-dark #settingsWindow,
+body.ui-theme-pretty.menu-bg-dark #themeMenuPanel,
+body.ui-theme-pretty.menu-bg-dark #mainMenuScreen > div,
+body.ui-theme-pretty.menu-bg-dark #bootupWizardCard,
+body.ui-theme-pretty.menu-bg-dark #victoryModal,
+body.ui-theme-pretty.menu-bg-dark #gameOverModal,
+body.ui-theme-pretty.menu-bg-dark #webglErrorOverlay > div,
+body.menu-bg-dark #settingsWindow,
+body.menu-bg-dark #themeMenuPanel,
+body.menu-bg-dark #mainMenuScreen > div,
+body.menu-bg-dark #bootupWizardCard,
+body.menu-bg-dark #victoryModal,
+body.menu-bg-dark #gameOverModal,
+body.menu-bg-dark #webglErrorOverlay > div {
+    border-image: url('../assets/themes/mossy_cobblestone_tile.svg') 36 round;
+    background-color: #1e2430 !important;
+    color: #f1f5f9 !important;
+    box-shadow: 0 25px 50px -12px rgba(5, 10, 20, 0.72),
+                0 0 0 3px #141922,
+                inset 0 0 0 1.5px #354256;
+}
+
+body.ui-theme-pretty.menu-bg-light #settingsWindow,
+body.ui-theme-pretty.menu-bg-light #themeMenuPanel,
+body.ui-theme-pretty.menu-bg-light #mainMenuScreen > div,
+body.ui-theme-pretty.menu-bg-light #bootupWizardCard,
+body.ui-theme-pretty.menu-bg-light #victoryModal,
+body.ui-theme-pretty.menu-bg-light #gameOverModal {
+    background-color: #ffffff !important;
+    color: #162330 !important;
+}
+
+body #mainMenuScreen > div,
+body #bootupWizardCard,
+body #victoryModal,
+body #gameOverModal {
+    position: relative;
+}
+
+#settingsWindow {
+    position: fixed !important;
+}
+
+#themeMenuPanel {
+    position: absolute !important;
+}
+
+/* 2. Carved Stone Window Header & Footer */
+#settingsHeader {
+    background: linear-gradient(180deg, var(--stone-header-top) 0%, var(--stone-header-bot) 100%) !important;
+    border-bottom: 2px solid var(--stone-border-strong) !important;
+    color: var(--stone-text) !important;
+    box-shadow: inset 0 1px 0 var(--stone-highlight), 0 2px 4px rgba(0, 0, 0, 0.14);
+}
+
+#settingsHeader h2 {
+    color: var(--stone-text) !important;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+}
+
+#closeSettingsX {
+    color: var(--stone-text-muted) !important;
+    transition: color 0.15s ease, transform 0.15s ease;
+}
+
+#closeSettingsX:hover {
+    color: var(--stone-text) !important;
+    transform: scale(1.15);
+}
+
+#settingsFooter {
+    background: linear-gradient(180deg, var(--stone-surface) 0%, var(--stone-surface-alt) 100%) !important;
+    border-top: 2px solid var(--stone-border) !important;
+}
+
+/* 3. Carved Stone Navigation Tabs (Mockup-Aligned) */
+#settingsTabBar {
+    background: var(--stone-header-bot) !important;
+    border-bottom: 2px solid var(--stone-border-strong) !important;
+    padding-top: 6px !important;
+    gap: 4px;
+}
+
+.tab-btn {
+    background: var(--stone-surface-alt) !important;
+    border: 1.5px solid var(--stone-border-strong) !important;
+    border-bottom: none !important;
+    border-radius: 7px 7px 0 0 !important;
+    color: var(--stone-text-muted) !important;
+    font-weight: 700 !important;
+    padding: 6px 11px !important;
+    margin-right: 1px !important;
+    transition: background-color 0.14s ease, color 0.14s ease !important;
+}
+
+.tab-btn:hover {
+    background: var(--stone-surface) !important;
+    color: var(--stone-text) !important;
+}
+
+.tab-btn.active {
+    background: var(--stone-bg) !important;
+    border: 2px solid var(--stone-border-strong) !important;
+    border-bottom: 2px solid var(--stone-bg) !important;
+    color: var(--sea-accent) !important;
+    font-weight: 900 !important;
+    position: relative;
+    top: 1px;
+}
+
+.tab-btn.active::after {
+    content: '';
+    position: absolute;
+    bottom: -2px;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--moss-accent);
+    border-radius: 2px 2px 0 0;
+}
+
+body.ui-theme-pretty.menu-bg-dark .tab-btn.active {
+    background: #1e2430 !important;
+    border: 2px solid #354256 !important;
+    border-bottom: 2px solid #1e2430 !important;
+    color: #38bdf8 !important;
+    box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.4) !important;
+}
+
+/* 4. Settings Tab Buttons & Primary Actions */
+#settingsWindow button.bg-blue-600 {
+    background: linear-gradient(180deg, #0e86a6 0%, #0e7490 100%) !important;
+    border: 1.5px solid #164e63 !important;
+    color: #ffffff !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 0 #083344 !important;
+}
+
+#settingsWindow button.bg-blue-600:hover {
+    background: linear-gradient(180deg, #0ea5c6 0%, #0e86a6 100%) !important;
+}
+
+#themeMenuPanel .font-black {
+    color: var(--stone-text) !important;
+}
+
+body.ui-theme-pretty.menu-bg-dark #themeMenuPanel .font-black.text-gray-900 {
+    color: #f8fafc !important;
+}
+
+body.ui-theme-pretty.menu-bg-dark #mainMenuScreen h1 span:first-child {
+    color: #f8fafc !important;
+}
+
+/* 5. In-Game HUD Elements: Cobblestone & Sea Frame (Light & Dark Variants) */
+#leaderboard,
+#hudMissionTimerBox,
+#hudHarvestTracker,
+#hudHotlineBox,
+.hud-controls-box {
+    border: 11px solid transparent !important;
+    border-image: url('../assets/themes/cobblestone_light_tile.svg') 28 round !important;
+    border-radius: 14px !important;
+    background-color: var(--hud-bg) !important;
+    color: var(--hud-text) !important;
+    box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.35),
+                0 0 0 2px #4c5c6b !important;
+}
+
+body.menu-bg-dark #leaderboard,
+body.menu-bg-dark #hudMissionTimerBox,
+body.menu-bg-dark #hudHarvestTracker,
+body.menu-bg-dark #hudHotlineBox,
+body.menu-bg-dark .hud-controls-box {
+    border-image: url('../assets/themes/mossy_cobblestone_tile.svg') 28 round !important;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.65),
+                0 0 0 2px #0f172a !important;
+}
+
+#leaderboard h2,
+#hudMissionTimerBox span:first-child,
+#hudHarvestTracker span:first-child {
+    color: var(--hud-text) !important;
+}
+
+#leaderboard .border-b {
+    border-bottom-color: var(--stone-border) !important;
+}
+
+#hudGameDataContent {
+    color: var(--hud-text) !important;
+}
+
+#hudGameDataContent .text-gray-500,
+#hudGameDataContent .text-gray-600 {
+    color: var(--hud-muted) !important;
+}
+
+#hudGameDataContent .border-t,
+#hudGameDataContent .border-b {
+    border-color: var(--stone-border) !important;
+}
+
+#hudMissionTimerText {
+    color: #e11d48 !important;
+}
+body.menu-bg-dark #hudMissionTimerText {
+    color: #fb7185 !important;
+}
+
+#hudHarvestDepositCount {
+    color: #15803d !important;
+}
+body.menu-bg-dark #hudHarvestDepositCount {
+    color: #34d399 !important;
+}
+
+/* Top-Left HUD Carved Stone Buttons */
+#btnSettingsToggle,
+#btnOpenMainMenu {
+    background: linear-gradient(180deg, var(--stone-surface) 0%, var(--stone-surface-alt) 100%) !important;
+    border: 2px solid var(--stone-border-strong) !important;
+    border-radius: 9px !important;
+    color: var(--stone-text) !important;
+    box-shadow: inset 0 1px 0 var(--stone-highlight), 0 3px 6px rgba(0, 0, 0, 0.22) !important;
+}
+
+#btnSettingsToggle:hover,
+#btnOpenMainMenu:hover {
+    border-color: var(--sea-accent) !important;
+}
+
+#btnSettingsToggle kbd,
+.hud-controls-box kbd,
+#btnMmOpenSettings kbd {
+    background: var(--kbd-bg) !important;
+    border: 1.5px solid var(--kbd-border) !important;
+    color: var(--kbd-text) !important;
+    border-radius: 4px;
+}
+
+#hudHotlineBox #hudHotlineKeycap {
+    background: var(--sea-accent-soft) !important;
+    border: 2px solid var(--sea-accent) !important;
+    color: var(--sea-accent) !important;
+    border-radius: 7px;
+}
+
+.hud-controls-box {
+    color: var(--hud-text) !important;
+}
+
+#levelDisplay {
+    color: var(--hud-text) !important;
+}

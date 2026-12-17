@@ -1,0 +1,4 @@
+# Exclude third-party minified bundles & lockfiles from text searches
+js/lib/
+node_modules/
+package-lock.json

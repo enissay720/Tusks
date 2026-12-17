@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 400" width="500" height="400">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9"/>
+      <stop offset="100%" stop-color="#e2e8f0"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0f172a" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  
+  <!-- Backdrop -->
+  <rect width="500" height="400" fill="url(#bgGrad)"/>
+  
+  <!-- Classic Window Card -->
+  <rect x="25" y="20" width="450" height="360" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" filter="url(#cardShadow)"/>
+  
+  <!-- Window Header -->
+  <path d="M 25 36 A 16 16 0 0 1 41 20 L 459 20 A 16 16 0 0 1 475 36 L 475 62 L 25 62 Z" fill="#f8fafc"/>
+  <line x1="25" y1="62" x2="475" y2="62" stroke="#e2e8f0" stroke-width="1.5"/>
+  <circle cx="45" cy="41" r="3" fill="#94a3b8"/>
+  <circle cx="53" cy="41" r="3" fill="#94a3b8"/>
+  <text x="66" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="800" fill="#0f172a">Settings &amp; Cheats</text>
+  <rect x="200" y="32" width="76" height="18" rx="4" fill="#fef3c7" stroke="#fcd34d" stroke-width="1"/>
+  <text x="238" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" font-weight="700" fill="#92400e" text-anchor="middle">Invulnerable</text>
+  <text x="455" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="400" fill="#94a3b8" text-anchor="middle">×</text>
+  
+  <!-- Tab Bar -->
+  <rect x="25" y="62" width="450" height="34" fill="#ffffff"/>
+  <line x1="25" y1="96" x2="475" y2="96" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="45" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#2563eb">Physics &amp; AI</text>
+  <line x1="45" y1="95" x2="115" y2="95" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="145" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#64748b">Ragdolls</text>
+  <text x="225" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#64748b">Particles</text>
+  <text x="300" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#64748b">Cosmetics</text>
+  
+  <!-- Content Area -->
+  <!-- Top Slider Card -->
+  <rect x="45" y="112" width="395" height="46" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="58" y="129" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="800" fill="#1e3a8a">PLAYER CHEATS</text>
+  <rect x="58" y="137" width="105" height="15" rx="4" fill="#2563eb"/>
+  <text x="110" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" font-weight="700" fill="#ffffff" text-anchor="middle">+1 Level Up</text>
+  <rect x="175" y="137" width="105" height="15" rx="4" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="227" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" font-weight="700" fill="#334155" text-anchor="middle">God Mode: OFF</text>
+  
+  <!-- Left Buttons Column -->
+  <rect x="45" y="174" width="130" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="110" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#334155" text-anchor="middle">Reset Whale</text>
+  
+  <rect x="45" y="216" width="130" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="110" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#334155" text-anchor="middle">Spawn AI Rush</text>
+  
+  <rect x="45" y="258" width="130" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="110" y="278" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#334155" text-anchor="middle">Kill All Bots</text>
+  
+  <rect x="45" y="300" width="130" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="110" y="320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#334155" text-anchor="middle">Clear Silt</text>
+  
+  <!-- Right Sliders Column -->
+  <text x="200" y="185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="700" fill="#475569">Cruise Speed: 240</text>
+  <rect x="200" y="193" width="215" height="5" rx="2.5" fill="#e2e8f0"/>
+  <rect x="200" y="193" width="130" height="5" rx="2.5" fill="#3b82f6"/>
+  <circle cx="330" cy="195.5" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  
+  <text x="200" y="227" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="700" fill="#475569">Dash Impulse: 900</text>
+  <rect x="200" y="235" width="215" height="5" rx="2.5" fill="#e2e8f0"/>
+  <rect x="200" y="235" width="155" height="5" rx="2.5" fill="#3b82f6"/>
+  <circle cx="355" cy="237.5" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  
+  <text x="200" y="269" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="700" fill="#475569">Turn Agility: 1.0x</text>
+  <rect x="200" y="277" width="215" height="5" rx="2.5" fill="#e2e8f0"/>
+  <rect x="200" y="277" width="95" height="5" rx="2.5" fill="#3b82f6"/>
+  <circle cx="295" cy="279.5" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  
+  <text x="200" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="700" fill="#475569">Fin Sweep Drag: 1.57 rad</text>
+  <rect x="200" y="319" width="215" height="5" rx="2.5" fill="#e2e8f0"/>
+  <rect x="200" y="319" width="140" height="5" rx="2.5" fill="#3b82f6"/>
+  <circle cx="340" cy="321.5" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  
+  <!-- Right Scrollbar -->
+  <rect x="444" y="112" width="6" height="236" rx="3" fill="#f1f5f9"/>
+  <rect x="444" y="160" width="6" height="60" rx="3" fill="#cbd5e1"/>
+</svg>

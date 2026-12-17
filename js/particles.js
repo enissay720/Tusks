@@ -1,0 +1,241 @@
+// Reinforcements & Interactive Input/Placement Handlers
+window.addEventListener('mousemove', (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+});
+window.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 0) {
+        mouse.x = e.touches[0].clientX;
+        mouse.y = e.touches[0].clientY;
+    }
+}, { passive: true });
+
+function createReinforcementAI(ax, ay) {
+    const rName = FRIENDLY_NAMES[Math.floor(Math.random() * FRIENDLY_NAMES.length)];
+    const isHarvest = (currentMode === 'HARVEST');
+    const ally = new Narwhal(false, ax, ay, rName, 'DEFAULT', false, 1);
+    ally.color = NARWHAL_COLORS[Math.floor(Math.random() * NARWHAL_COLORS.length)];
+    ally.archetype = AI_ARCHETYPES.DEFAULT || AI_ARCHETYPES.FLANKER;
+    ally.aiRole = isHarvest ? 'REINFORCEMENT_HARVEST' : 'REINFORCEMENT';
+    ally.isReinforcementAI = true;
+
+    // Lifespan: In Harvest mode defaults to 60s, otherwise advReinforceLifespan (30s)
+    const lifespan = isHarvest ? harvestReinforceLifespan : advReinforceLifespan;
+    ally.despawnTimer = lifespan;
+    ally.maxDespawnTimer = lifespan;
+    ally.fadeAlpha = 1.0;
+    ally.invulnTimer = advSpawnInvuln;
+    ally.isManual = true;
+
+    // Global Rule: Across all game modes, reinforcements dynamically spawn matching player level
+    ally.level = (player && !player.isDead) ? player.level : 1;
+    ally.updateStats(false);
+    ally.buildInitialSpine();
+
+    entities.push(ally);
+    return ally;
+}
+
+function triggerReinforcementCall() {
+    // Reinforcements are strictly spawnable in Mothership (ROBO) and Harvest modes
+    if (currentMode !== 'ROBO' && currentMode !== 'HARVEST') {
+        return;
+    }
+    if (!player || player.isDead) return;
+
+    player.maxReinforcements = advMaxReinforce;
+    if (player.reinforcements > 0) {
+        player.reinforcements--;
+        updateReinforcementHUD();
+        sfx.playReinforce();
+
+        const spawnAngle = Math.random() * Math.PI * 2;
+        const spawnDist = 130 + Math.random() * 50;
+        const ax = Math.max(80, Math.min(ARENA_SIZE - 80, player.x + Math.cos(spawnAngle) * spawnDist));
+        const ay = Math.max(80, Math.min(ARENA_SIZE - 80, player.y + Math.sin(spawnAngle) * spawnDist));
+
+        createReinforcementAI(ax, ay);
+    }
+}
+
+window.addEventListener('mousedown', (e) => {
+    sfx.init();
+    if (settingsWindow.contains(e.target) || mainMenuScreen.contains(e.target) || (!victoryScreen.classList.contains('hidden') && victoryModal.contains(e.target)) || (!gameOverScreen.classList.contains('hidden') && gameOverModal.contains(e.target))) {
+        return;
+    }
+
+    if (isPlacementMode) {
+        if (e.button === 0) {
+            const spawnX = mouse.x + camera.x;
+            const spawnY = mouse.y + camera.y;
+
+            if (placementEntityType === 'mineral') {
+                spawnMineralDeposit(spawnX, spawnY);
+            } else if (placementEntityType === 'mine') {
+                if (typeof spawnNavalMine === 'function') spawnNavalMine(spawnX, spawnY);
+            } else if (placementEntityType === 'dodgeball') {
+                if (typeof spawnDodgeball === 'function') spawnDodgeball(spawnX, spawnY);
+            } else if (placementEntityType === 'dodgeball_team1') {
+                if (typeof spawnDodgeballBot === 'function') spawnDodgeballBot(spawnX, spawnY, 1);
+            } else if (placementEntityType === 'dodgeball_team2') {
+                if (typeof spawnDodgeballBot === 'function') spawnDodgeballBot(spawnX, spawnY, 2);
+            } else if (placementEntityType === 'mothership') {
+                spawnMothershipWithEscorts(spawnX, spawnY, true);
+            } else if (placementEntityType === 'robowhale') {
+                const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE", 'ROBO', true, 3);
+                robo.tier = 1;
+                robo.invulnTimer = advSpawnInvuln;
+                robo.isManual = true;
+                entities.push(robo);
+            } else if (placementEntityType === 'robowhale_noai') {
+                const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE", 'ROBO', true, 3);
+                robo.tier = 1;
+                robo.isNoAI = true;
+                robo.invulnTimer = 0;
+                robo.isManual = true;
+                entities.push(robo);
+            } else if (placementEntityType === 'robowhale_t2') {
+                const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE T2", 'ROBO', true, 3);
+                robo.tier = 2;
+                robo.level = 10;
+                robo.health = 2;
+                robo.maxHealth = 2;
+                robo.invulnTimer = advSpawnInvuln;
+                robo.isManual = true;
+                robo.updateStats(false);
+                robo.buildInitialSpine();
+                entities.push(robo);
+            } else if (placementEntityType === 'robowhale_t3') {
+                const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE T3", 'ROBO', true, 3);
+                robo.tier = 3;
+                robo.level = 20;
+                robo.health = 3;
+                robo.maxHealth = 3;
+                robo.invulnTimer = advSpawnInvuln;
+                robo.isManual = true;
+                robo.updateStats(false);
+                robo.buildInitialSpine();
+                entities.push(robo);
+            } else if (placementEntityType === 'ffa_noai') {
+                const bot = new Narwhal(false, spawnX, spawnY, "DUMMY", 'FLANKER', false, 0);
+                bot.isNoAI = true;
+                bot.isManual = true;
+                bot.invulnTimer = 0;
+                bot.buildInitialSpine();
+                entities.push(bot);
+            } else if (placementEntityType === 'reinforcement') {
+                createReinforcementAI(spawnX, spawnY);
+            } else if (placementEntityType === 'friendly') {
+                const allyName = FRIENDLY_NAMES[Math.floor(Math.random() * FRIENDLY_NAMES.length)];
+                const ally = new Narwhal(false, spawnX, spawnY, allyName, rollWeightedArchetype(), false, 1);
+                ally.color = FRIENDLY_BLUES[Math.floor(Math.random() * FRIENDLY_BLUES.length)];
+                ally.invulnTimer = advSpawnInvuln;
+                ally.isManual = true;
+                entities.push(ally);
+            } else if (placementEntityType === 'enemy') {
+                const enemyName = ENEMY_NAMES[Math.floor(Math.random() * ENEMY_NAMES.length)];
+                const enemy = new Narwhal(false, spawnX, spawnY, enemyName, rollWeightedArchetype(), false, 2);
+                enemy.color = ENEMY_REDS[Math.floor(Math.random() * ENEMY_REDS.length)];
+                enemy.invulnTimer = advSpawnInvuln;
+                enemy.isManual = true;
+                entities.push(enemy);
+            } else if (placementEntityType === 'zombie') {
+                spawnZombieAt(spawnX, spawnY, true);
+            } else {
+                spawnBotAt(spawnX, spawnY, 0, true);
+            }
+            return;
+        } else if (e.button === 2) {
+            isPlacementMode = false;
+            return;
+        }
+    }
+
+    // DODGEBALL MODE ONLY: When round is over and 2s delay has passed, left click starts a new round
+    if (e.button === 0) {
+        const isDodgeball = (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') || (typeof isDodgeballMode === 'function' && isDodgeballMode());
+        if (isDodgeball) {
+            const ready = (typeof isDodgeballNewRoundReady !== 'undefined' && isDodgeballNewRoundReady) || (typeof window !== 'undefined' && window.isDodgeballNewRoundReady);
+            if (ready) {
+                const fnNewRound = (typeof handleDodgeballNewRoundClick === 'function')
+                    ? handleDodgeballNewRoundClick
+                    : (typeof window !== 'undefined' && typeof window.handleDodgeballNewRoundClick === 'function'
+                        ? window.handleDodgeballNewRoundClick
+                        : null);
+                if (fnNewRound && fnNewRound()) {
+                    isInputDashing = false;
+                    return;
+                }
+            }
+            const roundOverTimer = (typeof dodgeballRoundOverTimer === 'number') ? dodgeballRoundOverTimer : (typeof window !== 'undefined' && typeof window.dodgeballRoundOverTimer === 'number' ? window.dodgeballRoundOverTimer : 0);
+            if (roundOverTimer > 0) {
+                isInputDashing = false;
+                return;
+            }
+        }
+    }
+
+    // DODGEBALL MODE ONLY: When dead, left click to control a random bot on your team
+    if (e.button === 0 && !isGameOver && player && player.isDead) {
+        if ((typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') || (typeof isDodgeballMode === 'function' && isDodgeballMode())) {
+            const fnControl = (typeof controlRandomTeammateBot === 'function')
+                ? controlRandomTeammateBot
+                : (typeof window !== 'undefined' && typeof window.controlRandomTeammateBot === 'function'
+                    ? window.controlRandomTeammateBot
+                    : null);
+            if (fnControl) {
+                const controlled = fnControl();
+                if (controlled) {
+                    isInputDashing = false;
+                    return;
+                }
+            }
+        }
+    }
+
+    if (e.button === 0 && !isGameOver && (!player || !player.isDead)) {
+        if (!player || player.rmbDashBufferTimer <= 0) {
+            isInputDashing = true;
+            isInputRetracting = false;
+        }
+    }
+    if (e.button === 2 && !isGameOver && (!player || !player.isDead)) {
+        if (!player || player.lmbDashBufferTimer <= 0) {
+            isInputRetracting = true;
+            isInputDashing = false;
+        }
+    }
+});
+
+window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) isInputDashing = false;
+    if (e.button === 2) isInputRetracting = false;
+});
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+window.addEventListener('keydown', (e) => {
+    sfx.init();
+    if (e.code === 'Escape') {
+        if (isPlacementMode) { isPlacementMode = false; return; }
+        if (isSettingsOpen()) { closeSettingsMenu(); return; }
+    }
+    if (e.code === 'KeyP') triggerReinforcementCall();
+    if (e.code === 'Space' && !isGameOver && !isPlacementMode && (!player || !player.isDead)) {
+        if (!player || player.rmbDashBufferTimer <= 0) {
+            isInputDashing = true;
+            isInputRetracting = false;
+        }
+    }
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && (!player || !player.isDead)) {
+        if (!player || player.lmbDashBufferTimer <= 0) {
+            isInputRetracting = true;
+            isInputDashing = false;
+        }
+    }
+    if (e.code === 'KeyO') toggleSettingsMenu();
+});
+window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') isInputDashing = false;
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') isInputRetracting = false;
+});
+

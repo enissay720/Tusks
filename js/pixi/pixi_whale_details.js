@@ -1,0 +1,1545 @@
+/**
+ * js/pixi/pixi_whale_details.js
+ * Native WebGL faction plates, Mothership wings/face/antenna, Zombie anatomy/viscera,
+ * Dodgeball jerseys, cosmetics (hats/capes/scars/decals), stump gibs, and 3-tier tusk decals.
+ */
+(function (root) {
+    'use strict';
+
+    const MAX_SPINE_NODES = 48;
+    const _jLeftPts = Array.from({ length: 16 }, () => ({ x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, r: 0 }));
+    const _jRightPts = Array.from({ length: 16 }, () => ({ x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, r: 0 }));
+    const _jMidPts = Array.from({ length: 16 }, () => ({ x: 0, y: 0 }));
+    const _jTangs = Array.from({ length: 16 }, () => ({ tx: 0, ty: 0, nx: 0, ny: 0 }));
+    const _jArmR1 = { x: 0, y: 0 }, _jArmR2 = { x: 0, y: 0 };
+    const _jArmL1 = { x: 0, y: 0 }, _jArmL2 = { x: 0, y: 0 };
+
+    // Static Tusk Splatter Lookup (mirrors tuskRenderer.js for 100% WebGL parity without globals leakage)
+    const _DECAL_RIDGES = [
+        { u: 7 / 8, tier: 1 }, { u: 6 / 8, tier: 2 }, { u: 5 / 8, tier: 2 },
+        { u: 4 / 8, tier: 3 }, { u: 3 / 8, tier: 3 }, { u: 2 / 8, tier: 3 }
+    ];
+    const _DECAL_BLOOMS = [
+        { nx: 0.96, ny: -0.04, baseR: 2.6, tier: 1, lobes: [{ dx: -1.6, dy: -0.7, r: 1.1 }, { dx: -2.0, dy: 0.5, r: 1.2 }] },
+        { nx: 0.93, ny: 0.22, baseR: 2.4, tier: 1, lobes: [{ dx: -1.9, dy: -0.6, r: 1.0 }, { dx: -1.3, dy: 1.1, r: 1.1 }] },
+        { nx: 0.89, ny: -0.28, baseR: 2.7, tier: 1, lobes: [{ dx: -2.3, dy: 0.7, r: 1.2 }, { dx: -1.6, dy: -1.0, r: 1.1 }] },
+        { nx: 0.85, ny: 0.12, baseR: 2.3, tier: 1, lobes: [{ dx: -1.9, dy: -0.8, r: 1.1 }, { dx: -1.4, dy: 1.0, r: 0.9 }] },
+        { nx: 0.79, ny: 0.32, baseR: 3.0, tier: 2, lobes: [{ dx: -2.5, dy: -1.1, r: 1.3 }, { dx: -2.1, dy: 1.2, r: 1.2 }, { dx: 1.3, dy: 0.6, r: 1.0 }] },
+        { nx: 0.73, ny: -0.24, baseR: 2.9, tier: 2, lobes: [{ dx: -2.7, dy: 0.8, r: 1.4 }, { dx: -1.8, dy: -1.2, r: 1.2 }] },
+        { nx: 0.67, ny: 0.18, baseR: 2.8, tier: 2, lobes: [{ dx: -2.3, dy: -0.9, r: 1.2 }, { dx: -1.7, dy: 1.1, r: 1.1 }] },
+        { nx: 0.60, ny: -0.35, baseR: 2.6, tier: 2, lobes: [{ dx: -2.1, dy: 1.0, r: 1.1 }, { dx: -1.5, dy: -1.1, r: 1.0 }] },
+        { nx: 0.50, ny: 0.25, baseR: 3.2, tier: 3, lobes: [{ dx: -2.8, dy: -1.2, r: 1.5 }, { dx: -2.3, dy: 1.3, r: 1.3 }] },
+        { nx: 0.42, ny: -0.20, baseR: 2.9, tier: 3, lobes: [{ dx: -2.5, dy: 1.0, r: 1.3 }, { dx: -1.7, dy: -1.3, r: 1.1 }] },
+        { nx: 0.33, ny: 0.15, baseR: 2.7, tier: 3, lobes: [{ dx: -2.2, dy: -1.0, r: 1.2 }, { dx: -1.6, dy: 1.1, r: 1.1 }] },
+        { nx: 0.25, ny: -0.12, baseR: 2.4, tier: 3, lobes: [{ dx: -1.9, dy: 0.8, r: 1.0 }, { dx: 1.0, dy: -0.5, r: 0.8 }] }
+    ];
+
+    function _hexToNum(col, def = 0xef4444) {
+        if (typeof col === 'number') return col;
+        if (!col || typeof col !== 'string') return def;
+        if (col.charCodeAt(0) === 35) {
+            let h = col.slice(1);
+            if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+            if (h.length === 6) return parseInt(h, 16) || def;
+        }
+        return def;
+    }
+
+    function _darkenNum(hexNum, factor) {
+        const r = Math.round(((hexNum >> 16) & 255) * factor);
+        const g = Math.round(((hexNum >> 8) & 255) * factor);
+        const b = Math.round((hexNum & 255) * factor);
+        return (r << 16) | (g << 8) | b;
+    }
+
+    function _mixNum(aHex, bHex, t) {
+        const ar = (aHex >> 16) & 255, ag = (aHex >> 8) & 255, ab = aHex & 255;
+        const br = (bHex >> 16) & 255, bg = (bHex >> 8) & 255, bb = bHex & 255;
+        const r = Math.round(ar + (br - ar) * t);
+        const g = Math.round(ag + (bg - ag) * t);
+        const b = Math.round(ab + (bb - ab) * t);
+        return (r << 16) | (g << 8) | b;
+    }
+
+    function _setVec3FromHex(vec, hexNum) {
+        vec[0] = ((hexNum >> 16) & 255) / 255;
+        vec[1] = ((hexNum >> 8) & 255) / 255;
+        vec[2] = (hexNum & 255) / 255;
+    }
+
+    function _drawRotRect(gfx, cx, cy, cos, sin, x0, y0, x1, y1) {
+        gfx.moveTo(cx + x0 * cos - y0 * sin, cy + x0 * sin + y0 * cos);
+        gfx.lineTo(cx + x1 * cos - y0 * sin, cy + x1 * sin + y0 * cos);
+        gfx.lineTo(cx + x1 * cos - y1 * sin, cy + x1 * sin + y1 * cos);
+        gfx.lineTo(cx + x0 * cos - y1 * sin, cy + x0 * sin + y1 * cos);
+        gfx.closePath();
+    }
+
+    function _drawBandedBoneGfx(gfx, sx, sy, angle, length, width) {
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        const hw = width * 0.5;
+        gfx.lineStyle(1.4, 0x473e37, 1.0);
+        gfx.beginFill(0xb5aba1, 1.0);
+        _drawRotRect(gfx, sx, sy, cos, sin, 0, -hw, length, hw);
+        gfx.endFill();
+
+        const rings = Math.max(2, Math.floor(length / 5.5));
+        gfx.lineStyle(1.1, 0x6e6259, 1.0);
+        for (let r = 1; r < rings; r++) {
+            const rx = (r / rings) * length;
+            gfx.moveTo(sx + rx * cos - (-width * 0.48) * sin, sy + rx * sin + (-width * 0.48) * cos);
+            gfx.lineTo(sx + rx * cos - (width * 0.48) * sin, sy + rx * sin + (width * 0.48) * cos);
+        }
+    }
+
+    function _drawWoundGibsGfx(gfx, gib, woundX, woundY, outAngle, radius, baseHex) {
+        if (!gib) return;
+        const fx = Math.cos(outAngle), fy = Math.sin(outAngle);
+        const nx = -fy, ny = fx;
+        const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.004;
+
+        if (gib.isZombie) {
+            gfx.lineStyle(1.4, 0x4c0519, 1.0);
+            gfx.beginFill(0x881337, 1.0);
+            gfx.drawCircle(woundX, woundY, radius * 0.65);
+            gfx.endFill();
+            gfx.lineStyle(0);
+            gfx.beginFill(0xbe185d, 1.0);
+            gfx.drawCircle(woundX, woundY, radius * 0.42);
+            gfx.endFill();
+
+            const spineL = gib.spineLength || (radius * 1.35);
+            const ribCount = gib.ribCount || 3;
+            const vertW = Math.max(5.5, radius * 0.32);
+            const hw = vertW * 0.5;
+            gfx.lineStyle(1.3, 0x334155, 1.0);
+            gfx.beginFill(0x94a3b8, 1.0);
+            _drawRotRect(gfx, woundX, woundY, fx, fy, 0, -hw, spineL, hw);
+            gfx.endFill();
+
+            const segs = Math.max(3, Math.floor(spineL / 5.5));
+            gfx.lineStyle(1.1, 0x475569, 1.0);
+            for (let s = 1; s < segs; s++) {
+                const sx = (s / segs) * spineL;
+                gfx.moveTo(woundX + sx * fx - (-vertW * 0.48) * fy, woundY + sx * fy + (-vertW * 0.48) * fx);
+                gfx.lineTo(woundX + sx * fx - (vertW * 0.48) * fy, woundY + sx * fy + (vertW * 0.48) * fx);
+            }
+            gfx.lineStyle(1.5, 0xcbd5e1, 1.0);
+            for (let r = 1; r <= ribCount; r++) {
+                const rx = (r / (ribCount + 1)) * spineL;
+                const ribLen = (radius * 0.5) * (1.0 - (r / (ribCount + 1)) * 0.35);
+                for (let side = -1; side <= 1; side += 2) {
+                    const y0 = vertW * 0.4 * side;
+                    const y1 = (vertW * 0.4 + ribLen) * side;
+                    const x1 = rx - ribLen * 0.4;
+                    gfx.moveTo(woundX + rx * fx - y0 * fy, woundY + rx * fy + y0 * fx);
+                    gfx.lineTo(woundX + x1 * fx - y1 * fy, woundY + x1 * fy + y1 * fx);
+                }
+            }
+            const gutLoops = gib.gutLoops || [];
+            for (let li = 0; li < gutLoops.length; li++) {
+                const loop = gutLoops[li];
+                const bx = woundX + nx * (radius * loop.offsetRatio);
+                const by = woundY + ny * (radius * loop.offsetRatio);
+                const wag = Math.sin(t * 1.8 + loop.phase) * 3.5;
+                const c1x = bx + fx * (loop.len * 0.35) + nx * (loop.curl + wag);
+                const c1y = by + fy * (loop.len * 0.35) + ny * (loop.curl + wag);
+                const c2x = bx + fx * (loop.len * 0.75) + nx * (loop.curl2 - wag * 0.7);
+                const c2y = by + fy * (loop.len * 0.75) + ny * (loop.curl2 - wag * 0.7);
+                const tipX = bx + fx * loop.len + nx * wag;
+                const tipY = by + fy * loop.len + ny * wag;
+                gfx.lineStyle(loop.thickness + 1.6, 0xbe185d, 1.0);
+                gfx.moveTo(bx, by); gfx.bezierCurveTo(c1x, c1y, c2x, c2y, tipX, tipY);
+                gfx.lineStyle(loop.thickness, 0xf472b6, 1.0);
+                gfx.moveTo(bx, by); gfx.bezierCurveTo(c1x, c1y, c2x, c2y, tipX, tipY);
+            }
+            const droplets = gib.droplets || [];
+            gfx.lineStyle(0);
+            gfx.beginFill(0x991b1b, 1.0);
+            for (let di = 0; di < droplets.length; di++) {
+                const d = droplets[di];
+                gfx.drawCircle(woundX + fx * (spineL * d.distRatio) + nx * d.lateral, woundY + fy * (spineL * d.distRatio) + ny * d.lateral, d.r);
+            }
+            gfx.endFill();
+        } else if (!gib.isMechanical) {
+            const tendrilCol = baseHex || _hexToNum(gib.tendrilColor, 0x0284c7);
+            gfx.lineStyle(1.9, tendrilCol, 1.0);
+            const tendrils = gib.tendrils || [];
+            for (let ti = 0; ti < tendrils.length; ti++) {
+                const td = tendrils[ti];
+                const bx = woundX + nx * (radius * td.offsetRatio);
+                const by = woundY + ny * (radius * td.offsetRatio);
+                const wag = Math.sin(t + td.phase) * 2.5;
+                const midX = bx + fx * (td.len * 0.5) + nx * (td.curl * 0.5 + wag);
+                const midY = by + fy * (td.len * 0.5) + ny * (td.curl * 0.5 + wag);
+                const tipX = bx + fx * td.len + nx * (td.curl + wag * 1.3);
+                const tipY = by + fy * td.len + ny * (td.curl + wag * 1.3);
+                gfx.moveTo(bx, by);
+                gfx.quadraticCurveTo(midX, midY, tipX, tipY);
+            }
+            const v = gib.variant;
+            const boneW = Math.max(5.5, radius * 0.36);
+            const boneL = Math.max(13, radius * 0.78);
+            if (v === 0) {
+                _drawBandedBoneGfx(gfx, woundX - fx * 2, woundY - fy * 2, outAngle, boneL, boneW);
+            } else if (v === 2) {
+                _drawBandedBoneGfx(gfx, woundX + nx * (radius * 0.22) - fx * 2, woundY + ny * (radius * 0.22) - fy * 2, outAngle + 0.18, boneL * 0.88, boneW * 0.82);
+                _drawBandedBoneGfx(gfx, woundX - nx * (radius * 0.22) - fx * 2, woundY - ny * (radius * 0.22) - fy * 2, outAngle - 0.22, boneL * 0.82, boneW * 0.82);
+            } else if (v === 3) {
+                _drawBandedBoneGfx(gfx, woundX - nx * (radius * 0.12) - fx * 2, woundY - ny * (radius * 0.12) - fy * 2, outAngle, boneL * 1.05, boneW * 0.9);
+                _drawBandedBoneGfx(gfx, woundX + nx * (radius * 0.42) - fx * 2, woundY + ny * (radius * 0.42) - fy * 2, outAngle + 0.28, boneL * 0.58, boneW * 0.68);
+            }
+        } else {
+            const v = gib.variant;
+            const sc = gib.scale || 1.0;
+            const wires = gib.wires || [];
+            for (let wi = 0; wi < wires.length; wi++) {
+                const w = wires[wi];
+                const bx = woundX + nx * (radius * w.offsetRatio);
+                const by = woundY + ny * (radius * w.offsetRatio);
+                const twitch = Math.sin(t * 2.2 + w.phase) * 2.0;
+                const p1x = bx + fx * (w.len * 0.45) + nx * w.kink1;
+                const p1y = by + fy * (w.len * 0.45) + ny * w.kink1;
+                const p2x = bx + fx * w.len + nx * (w.kink2 + twitch);
+                const p2y = by + fy * w.len + ny * (w.kink2 + twitch);
+                gfx.lineStyle(1.8 * Math.min(1.3, sc), _hexToNum(w.color, 0xef4444), 1.0);
+                gfx.moveTo(bx, by); gfx.lineTo(p1x, p1y); gfx.lineTo(p2x, p2y);
+            }
+            if (v === 0) {
+                const span = radius * 0.55, len = 18 * sc;
+                gfx.lineStyle(2.0 * sc, 0x64748b, 1.0);
+                for (let side = -1; side <= 1; side += 2) {
+                    const sx = woundX + nx * span * side, sy = woundY + ny * span * side;
+                    gfx.moveTo(sx, sy); gfx.lineTo(sx + fx * len, sy + fy * len);
+                }
+                gfx.lineStyle(1.5 * sc, 0x64748b, 1.0);
+                const rs = [0.35, 0.72];
+                for (let ri = 0; ri < 2; ri++) {
+                    const rx = woundX + fx * (len * rs[ri]), ry = woundY + fy * (len * rs[ri]);
+                    gfx.moveTo(rx - nx * span, ry - ny * span);
+                    gfx.lineTo(rx + nx * span, ry + ny * span);
+                }
+            } else if (v === 2) {
+                const bx = woundX - nx * (radius * 0.25), by = woundY - ny * (radius * 0.25);
+                const gLen = 22 * sc, gW = 5.5 * sc;
+                gfx.lineStyle(1.4, 0x27272a, 1.0);
+                gfx.beginFill(0x71717a, 1.0);
+                _drawRotRect(gfx, bx, by, fx, fy, 0, -gW * 0.5, gLen, gW * 0.5);
+                _drawRotRect(gfx, bx, by, fx, fy, gLen * 0.35, gW * 0.5, gLen * 0.35 + 4 * sc, gW * 0.5 + 5 * sc);
+                _drawRotRect(gfx, bx, by, fx, fy, gLen * 0.72, gW * 0.5, gLen * 0.72 + 4 * sc, gW * 0.5 + 5 * sc);
+                gfx.endFill();
+            } else if (v === 3) {
+                const span = radius * 0.52, len = 11 * sc;
+                gfx.lineStyle(2.8 * sc, 0x71717a, 1.0);
+                for (let side = -1; side <= 1; side += 2) {
+                    const sx = woundX + nx * span * side, sy = woundY + ny * span * side;
+                    gfx.moveTo(sx, sy);
+                    gfx.lineTo(sx + fx * len, sy + fy * len);
+                    gfx.lineTo(sx + fx * len - nx * (5 * side * sc), sy + fy * len - ny * (5 * side * sc));
+                }
+            } else if (v === 4) {
+                const len = 8.5 * sc;
+                gfx.lineStyle(3.2 * sc, 0x71717a, 1.0);
+                const offs = [-0.48, 0, 0.48];
+                for (let oi = 0; oi < 3; oi++) {
+                    const sx = woundX + nx * (radius * offs[oi]), sy = woundY + ny * (radius * offs[oi]);
+                    gfx.moveTo(sx, sy); gfx.lineTo(sx + fx * len, sy + fy * len);
+                }
+            } else if (v === 5) {
+                gfx.lineStyle(2.0 * sc, 0x64748b, 1.0);
+                const offs = [-0.35, 0.35];
+                for (let oi = 0; oi < 2; oi++) {
+                    const sx = woundX + nx * (radius * offs[oi]), sy = woundY + ny * (radius * offs[oi]);
+                    const midX = sx + fx * (9 * sc), midY = sy + fy * (9 * sc);
+                    gfx.moveTo(sx, sy); gfx.lineTo(midX, midY);
+                    gfx.lineTo(midX + fx * (6 * sc) + nx * (5 * sc), midY + fy * (6 * sc) + ny * (5 * sc));
+                    gfx.moveTo(midX, midY);
+                    gfx.lineTo(midX + fx * (6 * sc) - nx * (5 * sc), midY + fy * (6 * sc) - ny * (5 * sc));
+                }
+            }
+        }
+    }
+
+    const _shadeAlphaScratch = { dorsalAlpha: 0.13, ventralAlpha: 0.12 };
+
+    function attach(Cls) {
+        class _DetailsExt {
+            _syncFactionShaderUniforms(ng, ent) {
+                const u = ng.bodyShader.uniforms;
+                const sVar = (ent.visualVariant && ent.visualVariant.shadingVariant !== undefined) ? ent.visualVariant.shadingVariant : 0;
+
+                if (ent.isZombie) {
+                    const pal = (ent.zombieProfile && ent.zombieProfile.palette)
+                        ? ent.zombieProfile.palette
+                        : { dorsal: '#15803d', belly: '#166534' };
+                    _setVec3FromHex(u.uDorsalColor, 0x021c0c);
+                    const bellyHex = _mixNum(_hexToNum(pal.belly, 0x166534), 0x166534, 0.32);
+                    _setVec3FromHex(u.uBellyColor, bellyHex);
+                    _setVec3FromHex(u.uHighlightColor, 0xd9f99d);
+                    u.uHighlightAlphas[0] = 0.16;
+                    u.uHighlightAlphas[1] = 0.24;
+                    u.uHighlightAlphas[2] = 0.32;
+                    u.uDorsalAlpha = 0.22;
+                    u.uVentralAlpha = 0.78;
+                    _setVec3FromHex(u.uTailDarkenColor, 0x021c0c);
+                    u.uTailDarkenAlpha = 0.38;
+                    _shadeAlphaScratch.dorsalAlpha = 0.22;
+                    _shadeAlphaScratch.ventralAlpha = 0.32;
+                    return _shadeAlphaScratch;
+                }
+
+                if (ent.isRobo || ent.isMothership) {
+                    const smooth = (typeof mechSmoothShadingEnabled !== 'undefined' && mechSmoothShadingEnabled);
+                    _setVec3FromHex(u.uDorsalColor, smooth ? 0xcbd5e1 : 0xffffff);
+                    _setVec3FromHex(u.uBellyColor, smooth ? 0x475569 : 0x18181b);
+                    _setVec3FromHex(u.uHighlightColor, 0xffffff);
+                    u.uHighlightAlphas[0] = 0.16;
+                    u.uHighlightAlphas[1] = 0.24;
+                    u.uHighlightAlphas[2] = 0.38;
+                    const da = smooth ? 0.32 : 0.16;
+                    const va = smooth ? 0.36 : 0.20;
+                    u.uDorsalAlpha = da;
+                    u.uVentralAlpha = va;
+                    _setVec3FromHex(u.uTailDarkenColor, 0x0f172a);
+                    u.uTailDarkenAlpha = 0.38;
+                    _shadeAlphaScratch.dorsalAlpha = da;
+                    _shadeAlphaScratch.ventralAlpha = va;
+                    return _shadeAlphaScratch;
+                }
+
+                const da = (sVar === 1 ? 0.17 : (sVar === 2 ? 0.10 : (sVar === 3 ? 0.14 : 0.13)));
+                const va = (sVar === 1 ? 0.09 : (sVar === 2 ? 0.16 : (sVar === 3 ? 0.14 : 0.12)));
+                _setVec3FromHex(u.uDorsalColor, 0x0f172a);
+                _setVec3FromHex(u.uBellyColor, 0xffffff);
+                _setVec3FromHex(u.uHighlightColor, 0xffffff);
+                u.uHighlightAlphas[0] = 0.14;
+                u.uHighlightAlphas[1] = 0.22;
+                u.uHighlightAlphas[2] = 0.34;
+                u.uDorsalAlpha = da;
+                u.uVentralAlpha = va;
+                u.uTailDarkenAlpha = 0.0;
+                _shadeAlphaScratch.dorsalAlpha = da;
+                _shadeAlphaScratch.ventralAlpha = va;
+                return _shadeAlphaScratch;
+            }
+
+            _syncBodyDetails(ng, ent, workNodes, tangents, leftBorder, rightBorder, count, tintNum) {
+                const gfx = ng.bodyFxGfx;
+                if (!gfx) return;
+                const hasLaceration = (ent.damagedCutIndex !== null && ent.damagedCutIndex !== undefined && ent.damagedCutIndex < count);
+                const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2) || (ent._isRagdollPiece && !ent.isHeadshot && !(ent.hasHead && ent.hasTail) && count >= 1 && ent.gibProfile);
+                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump);
+                if (!needsBodyGfx) {
+                    if (gfx._hasBodyFxContent) {
+                        gfx.clear();
+                        gfx._hasBodyFxContent = false;
+                    }
+                    gfx.visible = false;
+                    return;
+                }
+                gfx.clear();
+                gfx._hasBodyFxContent = true;
+                gfx.visible = true;
+
+                if (ent.isZombie) {
+                    const pal = (ent.zombieProfile && ent.zombieProfile.palette) ? ent.zombieProfile.palette : { eye: '#4ade80' };
+                    // 1. Exposed Ivory Ribs (segments 1..3)
+                    gfx.lineStyle(2.0, 0xf1f5f9, 0.85);
+                    const ribSegs = Math.min(count - 1, 3);
+                    for (let i = 1; i <= ribSegs; i++) {
+                        const n = workNodes[i], tNode = tangents[i];
+                        const sx = -tNode.ty, sy = tNode.tx, ribW = n.radius * 0.76;
+                        gfx.moveTo(n.x - sx * ribW, n.y - sy * ribW);
+                        gfx.lineTo(n.x + sx * ribW, n.y + sy * ribW);
+                    }
+                    // 2. Cysts
+                    if (ent.zombieProfile && ent.zombieProfile.cysts) {
+                        const cysts = ent.zombieProfile.cysts;
+                        for (let i = 0; i < cysts.length; i++) {
+                            const c = cysts[i];
+                            const si = Math.min(count - 1, c.segIndex);
+                            const n = workNodes[si], tNode = tangents[si];
+                            const sx = -tNode.ty, sy = tNode.tx;
+                            const cx = n.x + sx * (n.radius * 0.52) + Math.cos(c.angle) * c.offset;
+                            const cy = n.y + sy * (n.radius * 0.52) + Math.sin(c.angle) * c.offset;
+                            gfx.lineStyle(0.8, 0x000000, 0.45);
+                            gfx.beginFill(_hexToNum(c.color || pal.eye, 0x4ade80), 1.0);
+                            gfx.drawCircle(cx, cy, c.radius);
+                            gfx.endFill();
+                        }
+                    }
+                    // 3. Skin Lacerations & Wrinkles
+                    if (ent.zombieProfile && ent.zombieProfile.lacerations) {
+                        gfx.lineStyle(2.0, 0x881337, 0.85);
+                        const lacs = ent.zombieProfile.lacerations;
+                        for (let i = 0; i < lacs.length; i++) {
+                            const lac = lacs[i];
+                            const n = workNodes[Math.min(count - 1, lac.segIndex)];
+                            gfx.moveTo(n.x + lac.dx1, n.y + lac.dy1);
+                            gfx.lineTo(n.x + lac.dx2, n.y + lac.dy2);
+                        }
+                    }
+                    gfx.lineStyle(1.2, 0x0f172a, 0.42);
+                    for (let i = 1; i < count - 1; i += 2) {
+                        const n = workNodes[i], tNode = tangents[i];
+                        const sx = -tNode.ty, sy = tNode.tx, wLen = n.radius * 0.65 * 0.8;
+                        gfx.moveTo(n.x - sx * wLen, n.y - sy * wLen);
+                        gfx.quadraticCurveTo(n.x - tNode.tx * 3, n.y - tNode.ty * 3, n.x + sx * wLen, n.y + sy * wLen);
+                    }
+                    if (ent.zombieProfile && ent.zombieProfile.sores) {
+                        const sores = ent.zombieProfile.sores;
+                        for (let i = 0; i < sores.length; i++) {
+                            const sr = sores[i];
+                            const si = Math.min(count - 1, sr.segIndex);
+                            const n = workNodes[si], tNode = tangents[si];
+                            const sx = -tNode.ty, sy = tNode.tx;
+                            const px = n.x + sx * (n.radius * sr.offsetLat) + Math.cos(sr.angle) * 3;
+                            const py = n.y + sy * (n.radius * sr.offsetLat) + Math.sin(sr.angle) * 3;
+                            gfx.lineStyle(0.8, 0x450a0a, 1.0);
+                            gfx.beginFill(0x991b1b, 1.0);
+                            gfx.drawCircle(px, py, sr.radius);
+                            gfx.endFill();
+                        }
+                    }
+                } else if (ent.isRobo || ent.isMothership) {
+                    // Articulated chassis seams across joints (grouped lineStyle passes to minimize WebGL sub-paths)
+                    gfx.lineStyle(1.4, 0x0f172a, 0.42);
+                    for (let i = 1; i < count - 1; i++) {
+                        const lp = leftBorder[i], rp = rightBorder[i];
+                        gfx.moveTo(lp.x, lp.y); gfx.lineTo(rp.x, rp.y);
+                    }
+                    gfx.lineStyle(0.8, 0xffffff, 0.26);
+                    for (let i = 1; i < count - 1; i++) {
+                        const lp = leftBorder[i], rp = rightBorder[i], tNode = tangents[i];
+                        gfx.moveTo(lp.x + tNode.tx * 0.9, lp.y + tNode.ty * 0.9);
+                        gfx.lineTo(rp.x + tNode.tx * 0.9, rp.y + tNode.ty * 0.9);
+                    }
+                    // Dorsal power conduit + LEDs
+                    const conduitCol = ent.isMothership ? 0xf59e0b : 0x38bdf8;
+                    gfx.lineStyle(1.6, conduitCol, ent.isMothership ? 0.45 : 0.38);
+                    gfx.moveTo(workNodes[0].x, workNodes[0].y);
+                    for (let i = 1; i < count; i++) gfx.lineTo(workNodes[i].x, workNodes[i].y);
+                    gfx.lineStyle(0);
+                    gfx.beginFill(conduitCol, 1.0);
+                    for (let i = 1; i < count - 1; i += 2) {
+                        const n = workNodes[i];
+                        const rLed = Math.max(1.4, n.radius * 0.12);
+                        if (rLed <= 3.2) {
+                            gfx.drawPolygon([n.x, n.y - rLed, n.x + rLed, n.y, n.x, n.y + rLed, n.x - rLed, n.y]);
+                        } else {
+                            gfx.drawCircle(n.x, n.y, rLed);
+                        }
+                    }
+                    gfx.endFill();
+
+                    if (ent.isMothership) {
+                        gfx.lineStyle(2.2, 0xcbd5e1, 1.0);
+                        for (let i = 1; i < count; i += 2) {
+                            const n = workNodes[i], tNode = tangents[i];
+                            const sx = -tNode.ty, sy = tNode.tx, span = n.radius * 0.92, bow = n.radius * 0.12;
+                            gfx.moveTo(n.x - sx * span, n.y - sy * span);
+                            gfx.lineTo(n.x + tNode.tx * bow, n.y + tNode.ty * bow);
+                            gfx.lineTo(n.x + sx * span, n.y + sy * span);
+                        }
+                        gfx.lineStyle(0);
+                        gfx.beginFill(0xe2e8f0, 1.0);
+                        const msLats = [-0.55, -0.18, 0.18, 0.55];
+                        for (let i = 1; i < count; i += 2) {
+                            const n = workNodes[i], tNode = tangents[i];
+                            const sx = -tNode.ty, sy = tNode.tx;
+                            for (let li = 0; li < 4; li++) {
+                                const lat = msLats[li];
+                                const rx = n.x + sx * (n.radius * lat) + tNode.tx * 4;
+                                const ry = n.y + sy * (n.radius * lat) + tNode.ty * 4;
+                                gfx.drawRect(rx - 1.3, ry - 1.3, 2.6, 2.6);
+                            }
+                        }
+                        gfx.endFill();
+                    } else {
+                        gfx.lineStyle(2.0, 0x52525b, 1.0);
+                        for (let i = 1; i < count; i += 2) {
+                            const n = workNodes[i], tNode = tangents[i];
+                            const sx = -tNode.ty, sy = tNode.tx, span = n.radius * 0.92, bow = n.radius * 0.10;
+                            gfx.moveTo(n.x - sx * span, n.y - sy * span);
+                            gfx.lineTo(n.x + tNode.tx * bow, n.y + tNode.ty * bow);
+                            gfx.lineTo(n.x + sx * span, n.y + sy * span);
+                        }
+                        gfx.lineStyle(0);
+                        gfx.beginFill(0x475569, 1.0);
+                        const rLats = [-0.52, 0, 0.52];
+                        for (let i = 1; i < count; i++) {
+                            const n = workNodes[i], tNode = tangents[i];
+                            const sx = -tNode.ty, sy = tNode.tx;
+                            for (let li = 0; li < 3; li++) {
+                                const lat = rLats[li];
+                                const rx = n.x + sx * (n.radius * lat) - tNode.tx * 2;
+                                const ry = n.y + sy * (n.radius * lat) - tNode.ty * 2;
+                                gfx.drawRect(rx - 1.15, ry - 1.15, 2.3, 2.3);
+                            }
+                        }
+                        gfx.endFill();
+                    }
+                } else if (count > 3) {
+                    // Organic subtle flank muscle flex lines (3-point bow polyline keeps <100 verts for BatchRenderer)
+                    gfx.lineStyle(1.0, 0xffffff, 0.09);
+                    const midStart = Math.min(2, count - 1), midEnd = Math.min(count - 2, 6);
+                    for (let i = midStart; i <= midEnd; i += 2) {
+                        const n = workNodes[i], tNode = tangents[i];
+                        const sx = -tNode.ty, sy = tNode.tx, span = n.radius * 0.62;
+                        gfx.moveTo(n.x - sx * span, n.y - sy * span);
+                        gfx.lineTo(n.x + tNode.tx * 1.1, n.y + tNode.ty * 1.1);
+                        gfx.lineTo(n.x + sx * span, n.y + sy * span);
+                    }
+                }
+
+                // Harpoon wound laceration marks
+                if (ent.damagedCutIndex !== null && ent.damagedCutIndex !== undefined && ent.damagedCutIndex < count) {
+                    const boundNode = workNodes[ent.damagedCutIndex];
+                    if (boundNode) {
+                        const bt = tangents[ent.damagedCutIndex] || tangents[0];
+                        const bnx = -bt.ty, bny = bt.tx;
+                        const rx = boundNode.radius * 0.9;
+                        gfx.lineStyle(3.2, 0xb91c1c, 1.0);
+                        gfx.moveTo(boundNode.x - bnx * rx, boundNode.y - bny * rx);
+                        gfx.lineTo(boundNode.x + bnx * rx, boundNode.y + bny * rx);
+                        gfx.lineStyle(1.2, 0xef4444, 1.0);
+                        gfx.moveTo(boundNode.x - bnx * rx, boundNode.y - bny * rx);
+                        gfx.lineTo(boundNode.x + bnx * rx, boundNode.y + bny * rx);
+                    }
+                    gfx.lineStyle(1.6, 0xb91c1c, 0.55);
+                    for (let seg = ent.damagedCutIndex + 1; seg < count; seg++) {
+                        const node = workNodes[seg], prev = workNodes[seg - 1];
+                        const mx = (prev.x + node.x) * 0.5, my = (prev.y + node.y) * 0.5;
+                        gfx.moveTo(prev.x, prev.y);
+                        gfx.lineTo(mx, my);
+                    }
+                }
+
+                // Severed tail stump gibs (live whale) OR severed ragdoll cut gibs
+                if (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2) {
+                    const showGibs = (typeof shouldShowGibsFor === 'function')
+                        ? shouldShowGibsFor(ent.isPlayer, ent.isRobo, ent.isMothership)
+                        : (typeof gibsGlobalEnabled === 'undefined' || gibsGlobalEnabled);
+                    if (showGibs) {
+                        if (!ent.stumpGibProfile && typeof generateGibProfile === 'function') {
+                            ent.stumpGibProfile = generateGibProfile(ent.isRobo, ent.isMothership, ent.color, ent.isZombie);
+                        }
+                        const last = workNodes[count - 1], prev = workNodes[count - 2];
+                        _drawWoundGibsGfx(gfx, ent.stumpGibProfile, last.x, last.y, Math.atan2(last.y - prev.y, last.x - prev.x), last.radius, tintNum);
+                    }
+                } else if (ent._isRagdollPiece && !ent.isHeadshot && !(ent.hasHead && ent.hasTail) && count >= 1) {
+                    const showGibs = (typeof shouldShowGibsFor === 'function')
+                        ? shouldShowGibsFor(ent.isPlayer, ent.isRobo, ent.isMothership)
+                        : (typeof gibsGlobalEnabled === 'undefined' || gibsGlobalEnabled);
+                    if (showGibs && ent.gibProfile) {
+                        const woundIdx = ent.hasHead ? count - 1 : 0;
+                        const wn = workNodes[woundIdx];
+                        const tVec = tangents[woundIdx] || tangents[0];
+                        const baseAng = tVec ? Math.atan2(tVec.ty, tVec.tx) : (ent.angle || 0);
+                        const outAng = baseAng + (ent.hasHead ? Math.PI : 0);
+                        _drawWoundGibsGfx(gfx, ent.gibProfile, wn.x, wn.y, outAng, wn.radius, tintNum);
+                    }
+                }
+            }
+
+            _syncDodgeballJersey(ng, ent, workNodes, tangents, count, cosA, sinA) {
+                const isRagdoll = Boolean(ent._isRagdollPiece);
+                const keepCosmetics = !isRagdoll || (typeof ragdollKeepCosmeticsEnabled === 'undefined' || ragdollKeepCosmeticsEnabled);
+                const isDodgeballWhale = (!isRagdoll && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') || Boolean(ent.jerseyNumber) || Boolean(ent.visualVariant && ent.visualVariant.jerseyNumber);
+                const showJersey = keepCosmetics && isDodgeballWhale && !ent.isMothership && count >= 3;
+                if (!ng.jerseyGfx || !ng.jerseyNumSprite) return;
+
+                if (!showJersey) {
+                    ng.jerseyGfx.visible = false;
+                    ng.jerseyNumSprite.visible = false;
+                    return;
+                }
+
+                const endIdx = Math.min(count - 1, 6);
+                const nPts = endIdx; // segments 1..endIdx
+                if (nPts < 2) {
+                    ng.jerseyGfx.visible = false;
+                    ng.jerseyNumSprite.visible = false;
+                    return;
+                }
+
+                const team = ent.jerseyTeam || ent.team || 1;
+                const jNum = ent.jerseyNumber || (ent.isPlayer ? 1 : 2);
+                const isTeam1 = (team === 1);
+                const primaryCol = isTeam1 ? 0x2563eb : 0xdc2626;
+                const deeperCol = isTeam1 ? 0x1e40af : 0x991b1b;
+                const outlineCol = isTeam1 ? 0x172554 : 0x450a0a;
+                const flipperNodeIdx = (typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2;
+
+                for (let i = 0; i < nPts; i++) {
+                    const segIdx = 1 + i;
+                    const curr = workNodes[segIdx];
+                    const prev = workNodes[segIdx - 1];
+                    const dx = prev.x - curr.x, dy = prev.y - curr.y;
+                    const len = Math.hypot(dx, dy) || 1;
+                    const tx = dx / len, ty = dy / len;
+                    const nx = -ty, ny = tx;
+                    const r = (segIdx === flipperNodeIdx) ? (curr.radius * 0.54) : (curr.radius * 1.05 + 1.2);
+                    const lp = _jLeftPts[i], rp = _jRightPts[i];
+                    lp.x = curr.x + nx * r; lp.y = curr.y + ny * r; lp.nx = nx; lp.ny = ny; lp.tx = tx; lp.ty = ty; lp.r = r;
+                    rp.x = curr.x - nx * r; rp.y = curr.y - ny * r; rp.nx = -nx; rp.ny = -ny; rp.tx = tx; rp.ty = ty; rp.r = r;
+                    _jMidPts[i].x = curr.x; _jMidPts[i].y = curr.y;
+                    _jTangs[i].tx = tx; _jTangs[i].ty = ty; _jTangs[i].nx = nx; _jTangs[i].ny = ny;
+                }
+
+                if (nPts >= 3) {
+                    const r0 = _jRightPts[0], r1 = _jRightPts[1], r2 = _jRightPts[2];
+                    const rCx = (4 * r1.x - (r0.x + r2.x) * 0.5) / 3, rCy = (4 * r1.y - (r0.y + r2.y) * 0.5) / 3;
+                    const rSpan = Math.hypot(r2.x - r0.x, r2.y - r0.y) * 0.22;
+                    const t1 = _jTangs[1];
+                    _jArmR1.x = rCx + t1.tx * rSpan; _jArmR1.y = rCy + t1.ty * rSpan;
+                    _jArmR2.x = rCx - t1.tx * rSpan; _jArmR2.y = rCy - t1.ty * rSpan;
+
+                    const l0 = _jLeftPts[0], l1 = _jLeftPts[1], l2 = _jLeftPts[2];
+                    const lCx = (4 * l1.x - (l0.x + l2.x) * 0.5) / 3, lCy = (4 * l1.y - (l0.y + l2.y) * 0.5) / 3;
+                    const lSpan = Math.hypot(l2.x - l0.x, l2.y - l0.y) * 0.22;
+                    _jArmL1.x = lCx + t1.tx * lSpan; _jArmL1.y = lCy + t1.ty * lSpan;
+                    _jArmL2.x = lCx - t1.tx * lSpan; _jArmL2.y = lCy - t1.ty * lSpan;
+                }
+
+                const g = ng.jerseyGfx;
+                g.visible = true;
+                g.clear();
+                const collarCtrl = _jLeftPts[0].r * 0.40;
+                const colApX = _jMidPts[0].x - _jTangs[0].tx * collarCtrl;
+                const colApY = _jMidPts[0].y - _jTangs[0].ty * collarCtrl;
+                const hemCtrl = _jRightPts[nPts - 1].r * 0.25;
+                const hemApX = _jMidPts[nPts - 1].x - _jTangs[nPts - 1].tx * hemCtrl;
+                const hemApY = _jMidPts[nPts - 1].y - _jTangs[nPts - 1].ty * hemCtrl;
+
+                g.lineStyle(2.0, outlineCol, 1.0);
+                g.beginFill(primaryCol, 1.0);
+                g.moveTo(_jLeftPts[0].x, _jLeftPts[0].y);
+                g.quadraticCurveTo(colApX, colApY, _jRightPts[0].x, _jRightPts[0].y);
+                if (nPts >= 3) {
+                    g.bezierCurveTo(_jArmR1.x, _jArmR1.y, _jArmR2.x, _jArmR2.y, _jRightPts[2].x, _jRightPts[2].y);
+                    for (let i = 3; i < nPts; i++) {
+                        const prev = _jRightPts[i - 1], curr = _jRightPts[i];
+                        g.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+                    }
+                }
+                g.lineTo(_jRightPts[nPts - 1].x, _jRightPts[nPts - 1].y);
+                g.quadraticCurveTo(hemApX, hemApY, _jLeftPts[nPts - 1].x, _jLeftPts[nPts - 1].y);
+                if (nPts >= 3) {
+                    for (let i = nPts - 2; i >= 2; i--) {
+                        const next = _jLeftPts[i + 1], curr = _jLeftPts[i];
+                        g.quadraticCurveTo(next.x, next.y, (next.x + curr.x) * 0.5, (next.y + curr.y) * 0.5);
+                    }
+                    g.lineTo(_jLeftPts[2].x, _jLeftPts[2].y);
+                    g.bezierCurveTo(_jArmL2.x, _jArmL2.y, _jArmL1.x, _jArmL1.y, _jLeftPts[0].x, _jLeftPts[0].y);
+                } else {
+                    g.lineTo(_jLeftPts[0].x, _jLeftPts[0].y);
+                }
+                g.closePath();
+                g.endFill();
+
+                // Athletic white collar, hem & armhole trim
+                g.lineStyle(2.8, 0xffffff, 1.0);
+                g.moveTo(_jLeftPts[0].x, _jLeftPts[0].y);
+                g.quadraticCurveTo(colApX, colApY, _jRightPts[0].x, _jRightPts[0].y);
+                g.moveTo(_jRightPts[nPts - 1].x, _jRightPts[nPts - 1].y);
+                g.quadraticCurveTo(hemApX, hemApY, _jLeftPts[nPts - 1].x, _jLeftPts[nPts - 1].y);
+                if (nPts >= 3) {
+                    g.moveTo(_jRightPts[0].x, _jRightPts[0].y);
+                    g.bezierCurveTo(_jArmR1.x, _jArmR1.y, _jArmR2.x, _jArmR2.y, _jRightPts[2].x, _jRightPts[2].y);
+                    g.moveTo(_jLeftPts[2].x, _jLeftPts[2].y);
+                    g.bezierCurveTo(_jArmL2.x, _jArmL2.y, _jArmL1.x, _jArmL1.y, _jLeftPts[0].x, _jLeftPts[0].y);
+                }
+                if (nPts >= 4) {
+                    const mNode = _jMidPts[2], t = _jTangs[2], armR = _jLeftPts[2].r;
+                    g.lineStyle(1.4, deeperCol, 1.0);
+                    for (let side = -1; side <= 1; side += 2) {
+                        const sx = mNode.x + t.nx * (armR * 0.62 * side), sy = mNode.y + t.ny * (armR * 0.62 * side);
+                        g.moveTo(sx - t.tx * 5, sy - t.ty * 5);
+                        g.quadraticCurveTo(sx + t.nx * (4 * side), sy + t.ny * (4 * side), sx + t.tx * 6, sy + t.ty * 6);
+                        const cx = sx + t.tx * 4, cy = sy + t.ty * 4;
+                        g.moveTo(cx - 2.5, cy - 2.5); g.lineTo(cx + 2.5, cy + 2.5);
+                        g.moveTo(cx - 2.5, cy + 2.5); g.lineTo(cx + 2.5, cy - 2.5);
+                    }
+                }
+
+                // Dorsal number sprite (1..6)
+                const numClamped = Math.max(1, Math.min(6, Math.round(jNum)));
+                const tex = (this.jerseyNumTextures && this.jerseyNumTextures[numClamped]) ? this.jerseyNumTextures[numClamped] : null;
+                if (tex) {
+                    const nA = workNodes[Math.min(count - 1, 3)], nB = workNodes[Math.min(count - 1, Math.min(endIdx, 4))];
+                    const dirX = nA.x - nB.x, dirY = nA.y - nB.y;
+                    const spineAng = (Math.hypot(dirX, dirY) > 0.001) ? Math.atan2(dirY, dirX) : (ent.angle || 0);
+                    const fontSize = Math.max(14, Math.round((nA.radius || 24) * 0.78));
+                    ng.jerseyNumSprite.visible = true;
+                    ng.jerseyNumSprite.texture = tex;
+                    ng.jerseyNumSprite.position.set((nA.x + nB.x) * 0.5, (nA.y + nB.y) * 0.5);
+                    ng.jerseyNumSprite.rotation = spineAng + Math.PI * 0.5;
+                    ng.jerseyNumSprite.scale.set(fontSize / 40);
+                } else {
+                    ng.jerseyNumSprite.visible = false;
+                }
+            }
+
+            _syncFinsAndBoosters(ng, ent, workNodes, tangents, count, tintNum, shadeAlphas) {
+                const isRagdoll = Boolean(ent._isRagdollPiece);
+                const hasFins = isRagdoll ? Boolean(ent.hasFins) : true;
+                const showFins = hasFins && (typeof finsEnabled === 'undefined' || finsEnabled);
+                const baseWidth = ent.baseWidth || 28;
+
+                if (ent.isMothership) {
+                    ng.finLFill.visible = false; ng.finLRim.visible = false;
+                    ng.finRFill.visible = false; ng.finRRim.visible = false;
+                    if (ng.finLPanel) ng.finLPanel.visible = false;
+                    if (ng.finRPanel) ng.finRPanel.visible = false;
+                    if (ng.boosterL) ng.boosterL.visible = false;
+                    if (ng.boosterR) ng.boosterR.visible = false;
+                    if (ng.boosterFlameGfx) ng.boosterFlameGfx.visible = false;
+
+                    if (!showFins || count <= 6) {
+                        if (ng.shadWingGfx) ng.shadWingGfx.visible = false;
+                        return;
+                    }
+                    const fNode = workNodes[5], nextNode = workNodes[Math.min(count - 1, 8)];
+                    const segAng = (tangents[5] ? Math.atan2(tangents[5].ty, tangents[5].tx) : (ent.angle || 0));
+                    const fx = Math.cos(segAng), fy = Math.sin(segAng);
+                    const bgfx = ng.bodyFxGfx;
+                    const sgfx = ng.shadWingGfx;
+                    if (sgfx) { sgfx.clear(); sgfx.visible = true; }
+
+                    for (let side = -1; side <= 1; side += 2) {
+                        const fnx = -fy * side, fny = fx * side;
+                        const frX = fNode.x + fnx * (fNode.radius * 0.72) + fx * 10, frY = fNode.y + fny * (fNode.radius * 0.72) + fy * 10;
+                        const tX = fNode.x + fnx * (baseWidth * 1.65) - fx * 14, tY = fNode.y + fny * (baseWidth * 1.65) - fy * 14;
+                        const brX = nextNode.x + fnx * (nextNode.radius * 0.70), brY = nextNode.y + fny * (nextNode.radius * 0.70);
+                        const lmX = (frX + tX) * 0.5 + fnx * 6 + fx * 12, lmY = (frY + tY) * 0.5 + fny * 6 + fy * 12;
+                        const tmX = (brX + tX) * 0.5 - fnx * 4 - fx * 6, tmY = (brY + tY) * 0.5 - fny * 4 - fy * 6;
+
+                        if (bgfx) {
+                            bgfx.lineStyle(0);
+                            bgfx.beginFill(tintNum || 0x6b7280, 1.0);
+                            bgfx.moveTo(frX, frY); bgfx.quadraticCurveTo(lmX, lmY, tX, tY); bgfx.quadraticCurveTo(tmX, tmY, brX, brY); bgfx.closePath();
+                            bgfx.endFill();
+                            bgfx.lineStyle(1.6, 0x334155, 1.0);
+                            bgfx.moveTo(frX, frY); bgfx.quadraticCurveTo(lmX, lmY, tX, tY); bgfx.quadraticCurveTo(tmX, tmY, brX, brY);
+                            bgfx.lineStyle(1.6, 0xcbd5e1, 1.0);
+                            const ribs = [0.38, 0.68];
+                            for (let ri = 0; ri < 2; ri++) {
+                                const r = ribs[ri];
+                                bgfx.moveTo(frX + (tX - frX) * r, frY + (tY - frY) * r);
+                                bgfx.lineTo(brX + (tX - brX) * r, brY + (tY - brY) * r);
+                            }
+                        }
+                        if (sgfx) {
+                            sgfx.lineStyle(0); sgfx.beginFill(0x031424, 1.0);
+                            sgfx.moveTo(frX, frY); sgfx.quadraticCurveTo(lmX, lmY, tX, tY); sgfx.quadraticCurveTo(tmX, tmY, brX, brY); sgfx.closePath();
+                            sgfx.endFill();
+                        }
+                    }
+                    return;
+                }
+
+                if (ng.shadWingGfx) ng.shadWingGfx.visible = false;
+                ng.finLFill.visible = showFins && Boolean(this.finFillTexture);
+                ng.finLRim.visible = showFins && Boolean(this.finRimTexture);
+                ng.finRFill.visible = showFins && Boolean(this.finFillTexture);
+                ng.finRRim.visible = showFins && Boolean(this.finRimTexture);
+
+                if (!showFins || !this.finFillTexture) {
+                    if (ng.finLPanel) ng.finLPanel.visible = false;
+                    if (ng.finRPanel) ng.finRPanel.visible = false;
+                    if (ng.boosterL) ng.boosterL.visible = false;
+                    if (ng.boosterR) ng.boosterR.visible = false;
+                    if (ng.boosterFlameGfx) ng.boosterFlameGfx.visible = false;
+                    return;
+                }
+
+                const segIdxSetting = (ent._isRagdollPiece && ent.finNodeIndex !== undefined)
+                    ? ent.finNodeIndex
+                    : ((typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2);
+                const nodeIdx = Math.min(count - 1, Math.max(0, segIdxSetting));
+                const fNode = workNodes[nodeIdx], prevNode = workNodes[Math.max(0, nodeIdx - 1)], nextNode = workNodes[Math.min(count - 1, nodeIdx + 1)], headNode = workNodes[0];
+                const bodyDx = headNode.x - fNode.x, bodyDy = headNode.y - fNode.y;
+                const bodyDist = Math.hypot(bodyDx, bodyDy);
+                const bodyAng = bodyDist > 0.001 ? Math.atan2(bodyDy, bodyDx)
+                    : ((prevNode !== nextNode) ? Math.atan2(prevNode.y - nextNode.y, prevNode.x - nextNode.x) : (ent.angle || 0));
+                const fxB = Math.cos(bodyAng), fyB = Math.sin(bodyAng);
+                const nxB = -fyB, nyB = fxB;
+
+                const sizeMulti = (typeof finSizeMultiplier !== 'undefined') ? finSizeMultiplier : 1.0;
+                const finLen = baseWidth * 0.90 * sizeMulti;
+                const finScale = finLen / 50;
+                const finLat = fNode.radius * 0.78;
+                const finAngleL = (ent.finAngleLeft !== undefined ? ent.finAngleLeft : 1.57);
+                const finAngleR = (ent.finAngleRight !== undefined ? ent.finAngleRight : 1.57);
+
+                let ventralFinTint, dorsalFinTint, rimTint = 0xffffff;
+                if (ent.isZombie) {
+                    const pal = (ent.zombieProfile && ent.zombieProfile.palette) ? ent.zombieProfile.palette : { dorsal: '#15803d', belly: '#166534' };
+                    dorsalFinTint = _mixNum(_hexToNum(pal.dorsal, 0x15803d), 0x021c0c, 0.22);
+                    ventralFinTint = _mixNum(_hexToNum(pal.belly, 0x166534), 0x166534, 0.32);
+                    rimTint = 0x052e16;
+                } else if (ent.isRobo) {
+                    const smooth = (typeof mechSmoothShadingEnabled !== 'undefined' && mechSmoothShadingEnabled);
+                    dorsalFinTint = _mixNum(tintNum, smooth ? 0xcbd5e1 : 0xffffff, shadeAlphas.dorsalAlpha);
+                    ventralFinTint = _mixNum(tintNum, smooth ? 0x475569 : 0x18181b, shadeAlphas.ventralAlpha);
+                    rimTint = 0x18181b;
+                } else {
+                    ventralFinTint = this._tintColorLight(tintNum, shadeAlphas.ventralAlpha);
+                    dorsalFinTint = this._tintColorDark(tintNum, shadeAlphas.dorsalAlpha);
+                }
+
+                const lsx = fNode.x - nxB * finLat, lsy = fNode.y - nyB * finLat;
+                const lRot = bodyAng - (Math.PI - finAngleL);
+                ng.finLFill.position.set(lsx, lsy); ng.finLFill.rotation = lRot; ng.finLFill.scale.set(finScale, -finScale); ng.finLFill.tint = ventralFinTint;
+                ng.finLRim.position.set(lsx, lsy); ng.finLRim.rotation = lRot; ng.finLRim.scale.set(finScale, -finScale); ng.finLRim.tint = rimTint;
+
+                const rsx = fNode.x + nxB * finLat, rsy = fNode.y + nyB * finLat;
+                const rRot = bodyAng + (Math.PI - finAngleR);
+                ng.finRFill.position.set(rsx, rsy); ng.finRFill.rotation = rRot; ng.finRFill.scale.set(finScale, finScale); ng.finRFill.tint = dorsalFinTint;
+                ng.finRRim.position.set(rsx, rsy); ng.finRRim.rotation = rRot; ng.finRRim.scale.set(finScale, finScale); ng.finRRim.tint = rimTint;
+
+                // Robo flipper panels & under-wing rocket boosters + animated boost/sputter flames
+                const isRobo = Boolean(ent.isRobo);
+                if (ng.finLPanel) {
+                    ng.finLPanel.visible = isRobo && Boolean(this.roboFinPanelTexture);
+                    if (ng.finLPanel.visible) { ng.finLPanel.position.set(lsx, lsy); ng.finLPanel.rotation = lRot; ng.finLPanel.scale.set(finScale, -finScale); }
+                }
+                if (ng.finRPanel) {
+                    ng.finRPanel.visible = isRobo && Boolean(this.roboFinPanelTexture);
+                    if (ng.finRPanel.visible) { ng.finRPanel.position.set(rsx, rsy); ng.finRPanel.rotation = rRot; ng.finRPanel.scale.set(finScale, finScale); }
+                }
+                if (ng.boosterFlameGfx && ng.boosterFlameGfx._hasFlameContent) {
+                    ng.boosterFlameGfx.clear();
+                    ng.boosterFlameGfx._hasFlameContent = false;
+                }
+                if (!isRobo) {
+                    if (ng.boosterL) ng.boosterL.visible = false;
+                    if (ng.boosterR) ng.boosterR.visible = false;
+                    if (ng.boosterFlameGfx) ng.boosterFlameGfx.visible = false;
+                    return;
+                }
+
+                const isBoosting = Boolean(ent.isBoosting);
+                const isSputtering = Boolean(!isBoosting && ent.boosterSputterTimer > 0);
+                const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+                if (ng.boosterFlameGfx) {
+                    ng.boosterFlameGfx.visible = isBoosting || isSputtering;
+                    if (isBoosting || isSputtering) ng.boosterFlameGfx._hasFlameContent = true;
+                }
+
+                for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                    const side = sideIdx === 0 ? -1 : 1;
+                    const curAngle = side === 1 ? finAngleR : finAngleL;
+                    const sNx = nxB * side, sNy = nyB * side;
+                    const sockX = side < 0 ? lsx : rsx, sockY = side < 0 ? lsy : rsy;
+                    const finAxX = -fxB * Math.cos(curAngle) + sNx * Math.sin(curAngle);
+                    const finAxY = -fyB * Math.cos(curAngle) + sNy * Math.sin(curAngle);
+                    const fLeadX = fxB * Math.sin(curAngle) + sNx * Math.cos(curAngle);
+                    const fLeadY = fyB * Math.sin(curAngle) + sNy * Math.cos(curAngle);
+                    const finMidX = sockX + finAxX * (finLen * 0.44) - fLeadX * (finLen * 0.08);
+                    const finMidY = sockY + finAxY * (finLen * 0.44) - fLeadY * (finLen * 0.08);
+                    const tdx = -fLeadX * 0.70 - fxB * 0.30, tdy = -fLeadY * 0.70 - fyB * 0.30;
+                    const tLen = Math.hypot(tdx, tdy) || 1.0;
+                    const tx = tdx / tLen, ty = tdy / tLen, tnx = -ty, tny = tx;
+                    const bSprite = side < 0 ? ng.boosterL : ng.boosterR;
+                    if (bSprite && this.roboBoosterPodTexture) {
+                        bSprite.visible = true;
+                        bSprite.position.set(finMidX, finMidY);
+                        bSprite.rotation = Math.atan2(ty, tx);
+                        bSprite.scale.set(0.5 * finScale);
+                    }
+                    if ((isBoosting || isSputtering) && ng.boosterFlameGfx) {
+                        let fLenMul = 1.0, fAlpMul = 1.0, drawF = true;
+                        if (isSputtering) {
+                            const spNorm = Math.max(0, Math.min(1.0, ent.boosterSputterTimer / 0.45));
+                            const flicker = Math.sin(nowMs * 0.08 + side * 3.5) + Math.cos(nowMs * 0.14 - side * 2.1);
+                            if (flicker < -0.25) drawF = false;
+                            else {
+                                fLenMul = (0.20 + 0.60 * Math.max(0, flicker)) * spNorm;
+                                fAlpMul = (0.35 + 0.65 * Math.max(0, flicker)) * spNorm;
+                            }
+                        }
+                        if (drawF) {
+                            const bLen = finLen * 0.46, bW = fNode.radius * 0.22;
+                            const nzX = finMidX + tx * (bLen * 0.61), nzY = finMidY + ty * (bLen * 0.61);
+                            const fLen = finLen * (0.88 + Math.sin(nowMs * 0.05 + side * 1.5) * 0.18) * fLenMul;
+                            const tipX = nzX + tx * fLen, tipY = nzY + ty * fLen;
+                            const fg = ng.boosterFlameGfx;
+                            fg.lineStyle(0);
+                            fg.beginFill(0x38bdf8, 0.90 * fAlpMul);
+                            fg.moveTo(nzX + tnx * side * (bW * 1.3), nzY + tny * side * (bW * 1.3));
+                            fg.quadraticCurveTo(nzX + tx * (fLen * 0.5) + tnx * side * (bW * 1.6), nzY + ty * (fLen * 0.5) + tny * side * (bW * 1.6), tipX, tipY);
+                            fg.quadraticCurveTo(nzX + tx * (fLen * 0.5) - tnx * side * (bW * 1.6), nzY + ty * (fLen * 0.5) - tny * side * (bW * 1.6), nzX - tnx * side * (bW * 1.3), nzY - tny * side * (bW * 1.3));
+                            fg.closePath(); fg.endFill();
+
+                            const cLen = fLen * 0.48;
+                            fg.beginFill(0xf0f9ff, isSputtering ? (0.85 * fAlpMul) : 1.0);
+                            fg.moveTo(nzX + tnx * side * (bW * 0.75), nzY + tny * side * (bW * 0.75));
+                            fg.lineTo(nzX + tx * cLen, nzY + ty * cLen);
+                            fg.lineTo(nzX - tnx * side * (bW * 0.75), nzY - tny * side * (bW * 0.75));
+                            fg.closePath(); fg.endFill();
+                        }
+                    }
+                }
+            }
+
+            _syncTuskAndDecals(ng, ent, head, cosA, sinA, tuskLen, baseWidth) {
+                const snoutDist = head.radius * 0.85;
+                const rx = head.x + cosA * snoutDist;
+                const ry = head.y + sinA * snoutDist;
+
+                if (ng.tuskDecalGfx) ng.tuskDecalGfx.visible = false;
+                if (ent.isMothership) {
+                    ng.tusk.visible = false;
+                    return;
+                }
+
+                if (ent.isRobo && ent.isHarpoonWhale) {
+                    const docked = Boolean(!ent.harpoon || ent.harpoon.isDocked);
+                    const tex = docked ? (this.harpoonDockedTexture || this.tuskTexture) : (this.harpoonEmptyClampTexture || this.tuskTexture);
+                    ng.tusk.visible = Boolean(tex);
+                    if (tex) {
+                        ng.tusk.texture = tex;
+                        ng.tusk.anchor.set(docked ? (20 / 160) : 0.5, 0.5);
+                        ng.tusk.position.set(rx, ry);
+                        ng.tusk.rotation = ent.angle;
+                        ng.tusk.scale.set(0.5);
+                    }
+                    return;
+                }
+
+                if (ent.isRobo) {
+                    const tex = this.roboTuskTexture || this.tuskTexture;
+                    ng.tusk.visible = Boolean(tex) && tuskLen > 0;
+                    if (ng.tusk.visible) {
+                        ng.tusk.texture = tex;
+                        ng.tusk.anchor.set(24 / 256, 0.5);
+                        ng.tusk.position.set(rx, ry);
+                        ng.tusk.rotation = ent.angle;
+                        ng.tusk.scale.set(tuskLen / 192, baseWidth / 126.32);
+                    }
+                    return;
+                }
+
+                if (ent.isZombie) {
+                    const zIdx = Math.max(0, Math.min(5, ent.zombieTuskStyle || 0));
+                    const tex = (this.zombieTuskTextures && this.zombieTuskTextures[zIdx]) ? this.zombieTuskTextures[zIdx] : this.tuskTexture;
+                    ng.tusk.visible = Boolean(tex) && tuskLen > 0;
+                    if (ng.tusk.visible) {
+                        ng.tusk.texture = tex;
+                        ng.tusk.anchor.set(24 / 256, 0.5);
+                        ng.tusk.position.set(rx, ry);
+                        ng.tusk.rotation = ent.angle;
+                        ng.tusk.scale.set(tuskLen / 192, baseWidth / 126.32);
+                    }
+                    return;
+                }
+
+                // Standard Organic Ivory Tusk + 3-Tier Splatter/Wash Decals
+                ng.tusk.visible = Boolean(this.tuskTexture) && tuskLen > 0;
+                if (!ng.tusk.visible) return;
+                ng.tusk.texture = this.tuskTexture;
+                ng.tusk.anchor.set(6 / 128, 0.5);
+                ng.tusk.position.set(rx, ry);
+                ng.tusk.rotation = ent.angle;
+                ng.tusk.scale.set(tuskLen / 96, (baseWidth * 0.19) / 12);
+
+                const decalLvl = ent.tuskDecalDisplayLevel || 0;
+                const stainColors = ent.tuskStainColors;
+                const stainingActive = (typeof tuskStainingEnabled === 'undefined' || tuskStainingEnabled);
+                if (!ng.tuskDecalGfx || !stainingActive || decalLvl <= 0.001 || !stainColors || stainColors.length === 0) return;
+
+                const g = ng.tuskDecalGfx;
+                g.visible = true;
+                g.position.set(rx, ry);
+                g.rotation = ent.angle;
+
+                const len = tuskLen, halfBaseW = baseWidth * 0.19;
+                const lvl = Math.max(0, Math.min(3.0, decalLvl));
+                const spProg = (ent.tuskSplatterAnimTimer > 0) ? Math.min(1.0, Math.max(0, 1.0 - (ent.tuskSplatterAnimTimer / 0.35))) : 1.0;
+                const cNewCol = stainColors[stainColors.length - 1];
+                const cMidCol = stainColors.length >= 2 ? stainColors[stainColors.length - 2] : '';
+                const cOldCol = stainColors.length >= 3 ? stainColors[stainColors.length - 3] : '';
+                const decalKey = `${len.toFixed(1)}|${baseWidth.toFixed(1)}|${lvl.toFixed(3)}|${spProg.toFixed(3)}|${cNewCol}|${cMidCol}|${cOldCol}|${ent.latestPlasteredColor || ''}|${ent.tuskFadingColor || ''}`;
+                if (g._lastDecalKey === decalKey) {
+                    return;
+                }
+                g._lastDecalKey = decalKey;
+                g.clear();
+                const burstEase = spProg < 1.0 ? (1.0 - Math.pow(1.0 - spProg, 3)) : 1.0;
+                const totalCov = lvl <= 1.0 ? lvl * 0.15 : (lvl <= 2.0 ? 0.15 + (lvl - 1.0) * 0.30 : 0.45 + (lvl - 2.0) * 0.35);
+                const stainMinX = Math.max(0, len * (1.0 - totalCov));
+
+                const cNew = _hexToNum(stainColors[stainColors.length - 1], 0xef4444);
+                const cMid = stainColors.length >= 2 ? _hexToNum(stainColors[stainColors.length - 2], cNew) : cNew;
+                const cOld = stainColors.length >= 3 ? _hexToNum(stainColors[stainColors.length - 3], cMid) : cMid;
+                const colL3 = ent.latestPlasteredColor ? _hexToNum(ent.latestPlasteredColor, cNew) : cNew;
+
+                const drawWash = (x0, x1, colNum, peakA) => {
+                    const mn = Math.max(0, Math.min(len, x0)), mx = Math.max(mn, Math.min(len, x1));
+                    const fw = mx - mn;
+                    if (fw <= 0.001 || peakA <= 0.001) return;
+                    const m1 = mn + fw * 0.35, m2 = mn + fw * 0.70;
+                    const segs = [[mn, m1, 0.30], [m1, m2, 0.70], [m2, mx, 0.95]];
+                    g.lineStyle(0);
+                    for (let si = 0; si < 3; si++) {
+                        const xa = segs[si][0], xb = segs[si][1], wa = halfBaseW * (1 - xa / len), wb = halfBaseW * (1 - xb / len);
+                        g.beginFill(colNum, peakA * segs[si][2]);
+                        g.moveTo(xa, -wa); g.lineTo(xb, -wb); g.lineTo(xb, wb); g.lineTo(xa, wa); g.closePath();
+                        g.endFill();
+                    }
+                };
+
+                if (lvl <= 1.0) {
+                    drawWash(stainMinX, len, cNew, Math.min(0.65, 0.35 + lvl * 0.30));
+                } else if (lvl <= 2.0) {
+                    const b30 = len * 0.70;
+                    if (b30 + len * 0.02 > stainMinX) drawWash(stainMinX, b30 + len * 0.02, cMid, Math.min(0.60, 0.30 + (lvl - 1.0) * 0.30));
+                    const dCov2 = (0.15 + (lvl - 1.0) * 0.15) * (spProg < 1.0 ? Math.max(0.18, burstEase) : 1.0);
+                    const l2m = Math.max(b30, len * (1.0 - dCov2));
+                    if (len > l2m) drawWash(l2m, len, cNew, Math.max(0, Math.min(0.68, (lvl - 1.0) * 0.68)));
+                } else {
+                    const b60 = len * 0.40, b30 = len * 0.70, rFade = Math.max(0, Math.min(1.0, lvl - 2.0));
+                    if (b60 + len * 0.03 > stainMinX && rFade > 0.001) {
+                        if (ent.tuskFadingColor && spProg < 1.0) drawWash(stainMinX, b60 + len * 0.03, _hexToNum(ent.tuskFadingColor, cOld), (1.0 - spProg) * 0.55 * rFade);
+                        drawWash(stainMinX, b60 + len * 0.03, cOld, ((ent.tuskFadingColor && spProg < 1.0) ? spProg * 0.52 : 0.52) * rFade);
+                    }
+                    drawWash(Math.max(stainMinX, b60 - len * 0.02), b30 + len * 0.02, cMid, 0.60);
+                    const l3m = Math.max(b30, len * (1.0 - 0.30 * (spProg < 1.0 ? Math.max(0.18, burstEase) : 1.0)));
+                    if (len > l3m) drawWash(l3m, len, colL3, Math.max(0.55, Math.min(0.72, 0.55 + (lvl - 2.0) * 0.17)));
+                }
+
+                // Spearhead tip cap
+                const tipCov = Math.min(0.14, totalCov * 0.7), tipMinX = len * (1.0 - tipCov), tipMinW = halfBaseW * (1.0 - tipMinX / len);
+                if (tipMinW > 0.05) {
+                    const tipA = Math.min(0.95, 0.65 + lvl * 0.30);
+                    g.lineStyle(0);
+                    g.beginFill(cNew, tipA);
+                    g.moveTo(tipMinX, -tipMinW); g.lineTo(tipMinX + len * 0.018, -tipMinW * 0.45); g.lineTo(tipMinX - len * 0.008, 0);
+                    g.lineTo(tipMinX + len * 0.022, tipMinW * 0.50); g.lineTo(tipMinX, tipMinW);
+                    g.lineTo(len, 0); g.closePath(); g.endFill();
+
+                    const cX = tipMinX + (len - tipMinX) * 0.35, cW = halfBaseW * (1.0 - cX / len) * 0.75;
+                    g.beginFill(_darkenNum(cNew, 0.50), tipA * 0.65);
+                    g.moveTo(cX, -cW); g.lineTo(cX + len * 0.01, 0); g.lineTo(cX, cW); g.lineTo(len, 0); g.closePath(); g.endFill();
+                }
+
+                // Helical ridges & organic splatter blooms clamped cleanly inside tusk cone
+                const maxTier = lvl <= 1.0 ? 1 : (lvl <= 2.0 ? 2 : 3);
+                for (let r = 0; r < _DECAL_RIDGES.length; r++) {
+                    const rd = _DECAL_RIDGES[r];
+                    if (rd.tier > maxTier) continue;
+                    const cx = len * rd.u;
+                    if (cx < stainMinX) continue;
+                    const w = halfBaseW * (1.0 - rd.u * 0.72);
+                    const rc = (rd.u >= 0.70) ? colL3 : (rd.u >= 0.40 ? cMid : cOld);
+                    const fd = Math.min(1.0, (cx - stainMinX) / (len * 0.05));
+                    g.lineStyle(1.4, rc, 0.80 * fd);
+                    g.moveTo(cx - w * 0.55, -w);
+                    g.quadraticCurveTo(cx + w * 0.15, 0, cx + w * 0.55, w);
+                }
+                g.lineStyle(0);
+                for (let b = 0; b < _DECAL_BLOOMS.length; b++) {
+                    const bl = _DECAL_BLOOMS[b];
+                    if (bl.tier > maxTier) continue;
+                    const px = len * bl.nx;
+                    if (px < stainMinX) continue;
+                    const bc = (bl.nx >= 0.70) ? colL3 : (bl.nx >= 0.40 ? cMid : cOld);
+                    const fd = Math.min(1.0, (px - stainMinX) / (len * 0.04));
+                    const w = halfBaseW * (1.0 - bl.nx);
+                    const py = Math.max(-w * 0.65, Math.min(w * 0.65, bl.ny * w));
+                    const effR = Math.min(bl.baseR, Math.max(0.7, w * 0.72));
+                    g.beginFill(_darkenNum(bc, 0.52), 0.75 * fd);
+                    g.drawCircle(px, py, effR * 1.15);
+                    g.endFill();
+                    g.beginFill(bc, 0.92 * fd);
+                    g.drawCircle(px, py, effR * 0.9);
+                    for (let li = 0; li < bl.lobes.length; li++) {
+                        const lb = bl.lobes[li];
+                        const lpx = Math.max(0, Math.min(len - 1, px + lb.dx));
+                        const lw = halfBaseW * (1.0 - lpx / len);
+                        const lpy = Math.max(-lw * 0.72, Math.min(lw * 0.72, py + lb.dy));
+                        g.drawCircle(lpx, lpy, Math.min(lb.r, lw * 0.55));
+                    }
+                    g.endFill();
+                }
+            }
+
+            _drawCapeAndTailBandGfx(fx, ent, workNodes, tangents, count, isZ, isDodgeball) {
+                const v = ent.visualVariant;
+                if (!v) return;
+                const hasTail = (ent.hasTail !== undefined) ? Boolean(ent.hasTail) : (ent.isHealing === 0 && !ent.hasPermanentStump);
+                if (v.capeType > 0 && count > 4 && !isDodgeball) {
+                    const cType = v.capeType, nNeck = workNodes[1], nMid = workNodes[Math.min(count - 1, 4)], nBack = workNodes[Math.min(count - 1, 6)];
+                    const a1 = tangents[1] ? Math.atan2(tangents[1].ty, tangents[1].tx) : (ent.angle || 0);
+                    const a2 = tangents[Math.min(count - 1, 6)] ? Math.atan2(tangents[Math.min(count - 1, 6)].ty, tangents[Math.min(count - 1, 6)].tx) : (ent.angle || 0);
+                    const nx1 = -Math.sin(a1), ny1 = Math.cos(a1), nx2 = -Math.sin(a2), ny2 = Math.cos(a2);
+                    if (cType === 1) {
+                        fx.lineStyle(1.6, isZ ? 0x1c0404 : 0x7f1d1d, 1.0);
+                        fx.beginFill(isZ ? 0x450a0a : 0xdc2626, 1.0);
+                        fx.moveTo(nNeck.x + nx1 * (nNeck.radius * 0.72), nNeck.y + ny1 * (nNeck.radius * 0.72));
+                        fx.quadraticCurveTo(nMid.x + nx1 * (nMid.radius * 1.15), nMid.y + ny1 * (nMid.radius * 1.15), nBack.x + nx2 * (nBack.radius * 1.35), nBack.y + ny2 * (nBack.radius * 1.35));
+                        if (isZ) fx.lineTo(nBack.x + Math.cos(a2) * 6, nBack.y + Math.sin(a2) * 6);
+                        fx.lineTo(nBack.x - nx2 * (nBack.radius * 1.35), nBack.y - ny2 * (nBack.radius * 1.35));
+                        fx.quadraticCurveTo(nMid.x - nx1 * (nMid.radius * 1.15), nMid.y - ny1 * (nMid.radius * 1.15), nNeck.x - nx1 * (nNeck.radius * 0.72), nNeck.y - ny1 * (nNeck.radius * 0.72));
+                        fx.closePath(); fx.endFill();
+                    } else if (cType === 2) {
+                        fx.lineStyle(3.0, isZ ? 0x292524 : 0x1e293b, 1.0);
+                        const idxs = [1, 3];
+                        for (let k = 0; k < 2; k++) {
+                            const si = idxs[k];
+                            if (si < count) {
+                                const sn = workNodes[si], st = tangents[si], snx = -st.ty * sn.radius * 0.92, sny = st.tx * sn.radius * 0.92;
+                                fx.moveTo(sn.x - snx, sn.y - sny); fx.lineTo(sn.x + snx, sn.y + sny);
+                            }
+                        }
+                    } else if (cType === 3) {
+                        const bnx = nx1, bny = ny1, bfx = Math.cos(a1), bfy = Math.sin(a1);
+                        fx.lineStyle(1.5, isZ ? 0x451a03 : 0x78350f, 1.0);
+                        fx.beginFill(isZ ? 0x78350f : 0xf59e0b, 1.0);
+                        fx.moveTo(nNeck.x + bnx * (nNeck.radius * 0.85), nNeck.y + bny * (nNeck.radius * 0.85));
+                        fx.lineTo(nNeck.x - bfx * 14, nNeck.y - bfy * 14);
+                        fx.lineTo(nNeck.x - bnx * (nNeck.radius * 0.85), nNeck.y - bny * (nNeck.radius * 0.85));
+                        fx.closePath(); fx.endFill();
+                    }
+                }
+                if (v.hasTailBand && hasTail && count >= 3) {
+                    const tn = workNodes[count - 2], tPrev = workNodes[Math.max(0, count - 3)];
+                    const ta = Math.atan2(tPrev.y - tn.y, tPrev.x - tn.x);
+                    const tnx = -Math.sin(ta) * tn.radius * 0.95, tny = Math.cos(ta) * tn.radius * 0.95;
+                    fx.lineStyle(2.6, isZ ? 0x78350f : 0xfacc15, 1.0);
+                    fx.moveTo(tn.x - tnx, tn.y - tny); fx.lineTo(tn.x + tnx, tn.y + tny);
+                }
+            }
+
+            _syncAllWhaleDetails(ng, ent, workNodes, tangents, leftBorder, rightBorder, count, tintNum, shadeAlphas) {
+                const isRagdoll = Boolean(ent._isRagdollPiece);
+                const hasHead = (ent.hasHead !== undefined) ? Boolean(ent.hasHead) : true;
+                const keepCosmetics = !isRagdoll || (typeof ragdollKeepCosmeticsEnabled === 'undefined' || ragdollKeepCosmeticsEnabled);
+                const head = workNodes[0], n1 = workNodes[1] || head;
+                const baseWidth = ent.baseWidth || 28;
+                const tuskLen = ent.tuskLength || 42;
+                const headAng = (isRagdoll && tangents[0]) ? Math.atan2(tangents[0].ty, tangents[0].tx) : (ent.angle || 0);
+                const cosA = Math.cos(headAng), sinA = Math.sin(headAng);
+                const hPerpX = -sinA, hPerpY = cosA;
+
+                this._syncBodyDetails(ng, ent, workNodes, tangents, leftBorder, rightBorder, count, tintNum);
+                this._syncDodgeballJersey(ng, ent, workNodes, tangents, count, cosA, sinA);
+                this._syncFinsAndBoosters(ng, ent, workNodes, tangents, count, tintNum, shadeAlphas);
+
+                // Blowhole
+                if (!hasHead || ent.isMothership) {
+                    ng.blowhole.visible = false;
+                } else {
+                    const bhTex = ent.isRobo ? (this.roboBlowholeTexture || this.blowholeTexture)
+                        : (ent.isZombie ? (this.zombieBlowholeTexture || this.blowholeTexture) : this.blowholeTexture);
+                    ng.blowhole.visible = Boolean(bhTex);
+                    if (ng.blowhole.visible) {
+                        ng.blowhole.texture = bhTex;
+                        ng.blowhole.position.set(head.x * 0.65 + n1.x * 0.35, head.y * 0.65 + n1.y * 0.35);
+                        ng.blowhole.rotation = Math.atan2(head.y - n1.y, head.x - n1.x);
+                        ng.blowhole.scale.set(Math.max(2.4, baseWidth * 0.08) / 8.0, Math.max(1.6, baseWidth * 0.05) / 5.0);
+                    }
+                }
+
+                // Tusk + 3-Tier Decals
+                if (!hasHead) {
+                    ng.tusk.visible = false;
+                    if (ng.tuskDecalGfx) ng.tuskDecalGfx.visible = false;
+                } else {
+                    this._syncTuskAndDecals(ng, ent, head, cosA, sinA, tuskLen, baseWidth);
+                }
+
+                // Robo Head Grilles
+                if (hasHead && ent.isRobo && !ent.isMothership && this.roboHeadFillTextures && this.roboHeadFrameTextures) {
+                    const styleIdx = (ent.visualVariant && ent.visualVariant.roboHeadStyle !== undefined) ? (ent.visualVariant.roboHeadStyle % 4) : 0;
+                    const themeMain = ent.aiRole === 'HARVESTING' ? 0x22c55e : (ent.aiRole === 'ROBO_DEFEND' ? 0x0ea5e9 : 0xef4444);
+                    const scH = (head.radius / 28) * 0.5;
+                    if (ng.roboHeadFill) {
+                        ng.roboHeadFill.texture = this.roboHeadFillTextures[styleIdx];
+                        ng.roboHeadFill.visible = Boolean(ng.roboHeadFill.texture);
+                        ng.roboHeadFill.tint = themeMain;
+                        ng.roboHeadFill.position.set(head.x, head.y);
+                        ng.roboHeadFill.rotation = headAng;
+                        ng.roboHeadFill.scale.set(scH);
+                    }
+                    if (ng.roboHeadFrame) {
+                        ng.roboHeadFrame.texture = this.roboHeadFrameTextures[styleIdx];
+                        ng.roboHeadFrame.visible = Boolean(ng.roboHeadFrame.texture);
+                        ng.roboHeadFrame.position.set(head.x, head.y);
+                        ng.roboHeadFrame.rotation = headAng;
+                        ng.roboHeadFrame.scale.set(scH);
+                    }
+                } else {
+                    if (ng.roboHeadFill) ng.roboHeadFill.visible = false;
+                    if (ng.roboHeadFrame) ng.roboHeadFrame.visible = false;
+                }
+
+                const fx = ng.fxGfx;
+                const hasFxVector = Boolean(
+                    ent.isMothership ||
+                    (ent.isRobo && ent.visualVariant && ent.visualVariant.hasAngler && ent.visualVariant.anglerNodes && ent.visualVariant.anglerNodes.length > 1) ||
+                    (isRagdoll && ent.isZombie)
+                );
+                if (fx._hasFxContent || hasFxVector) {
+                    fx.clear();
+                    fx._hasFxContent = false;
+                }
+                fx.visible = true;
+                if (ng.hatSprite) ng.hatSprite.visible = false;
+                if (ng.stalkGlowSprite) ng.stalkGlowSprite.visible = false;
+
+                if (!hasHead) {
+                    ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
+                    if (!ent.isRobo && !ent.isMothership && keepCosmetics && ent.visualVariant && (ent.visualVariant.capeType > 0 || ent.visualVariant.hasTailBand)) {
+                        fx._hasFxContent = true;
+                        this._drawCapeAndTailBandGfx(fx, ent, workNodes, tangents, count, Boolean(ent.isZombie), (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL'));
+                    } else {
+                        fx.visible = false;
+                    }
+                    return;
+                }
+
+                // Eyes (Mothership / Robo / Zombie / Organic + Corpse Variants)
+                const isHurt = typeof ent.isInjured === 'function' ? ent.isInjured() : Boolean(ent.wasInjured || ent.isHurt || ent.isHealing === 1 || (ent.maxHealth > 1 && ent.health < ent.maxHealth));
+                let expr = 'NORMAL';
+                if (isRagdoll) expr = ent.hasPermanentDaze ? 'DAZED' : 'DEAD';
+                else if (ent.disorientTimer > 0) expr = 'DAZED';
+                else if (isHurt) expr = 'CRY';
+                else if (ent.isDashing) expr = (typeof ent.isDashTowardsWhale === 'function' && ent.isDashTowardsWhale()) ? 'ATTACK_DASH' : 'NEUTRAL_DASH';
+                else if (ent.rmbProtectTimer > 0) expr = 'RMB_DASH';
+
+                const eyeFwd = (ent.isRobo ? baseWidth * 0.16 : baseWidth * 0.22);
+                const eyeSide = (ent.isRobo ? baseWidth * 0.34 : baseWidth * 0.36);
+                const elx = head.x + cosA * eyeFwd - hPerpX * eyeSide, ely = head.y + sinA * eyeFwd - hPerpY * eyeSide;
+                const erx = head.x + cosA * eyeFwd + hPerpX * eyeSide, ery = head.y + sinA * eyeFwd + hPerpY * eyeSide;
+
+                if (ent.isMothership) {
+                    ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
+                } else if (ent.isRobo) {
+                    const lensCol = ent.aiRole === 'HARVESTING' ? 0x22c55e : (ent.aiRole === 'ROBO_DEFEND' ? 0x38bdf8 : 0xef4444);
+                    ng.pupL.visible = false; ng.pupR.visible = false;
+                    ng.eyeWL.texture = this.roboEyeLensTexture || this.eyeWhiteTexture;
+                    ng.eyeWR.texture = ng.eyeWL.texture;
+                    ng.eyeWL.tint = lensCol; ng.eyeWR.tint = lensCol;
+                    ng.eyeWL.visible = true; ng.eyeWR.visible = true;
+                    ng.eyeWL.position.set(elx, ely); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(0.25);
+                    ng.eyeWR.position.set(erx, ery); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(0.25);
+                } else if (ent.isZombie) {
+                    if (isRagdoll) {
+                        ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
+                        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                            const side = sideIdx === 0 ? -1 : 1;
+                            const ex = side < 0 ? elx : erx, ey = side < 0 ? ely : ery;
+                            fx.lineStyle(0); fx.beginFill(0x0f172a, 1.0); fx.drawCircle(ex, ey, 2.2); fx.endFill();
+                            fx.lineStyle(1.3, 0x1e293b, 1.0);
+                            fx.moveTo(ex - cosA * 2.2 - hPerpX * (side * 2.5), ey - sinA * 2.2 - hPerpY * (side * 2.5));
+                            fx.lineTo(ex + cosA * 2.2 + hPerpX * (side * 1.8), ey + sinA * 2.2 + hPerpY * (side * 1.8));
+                            if (side === -1) {
+                                fx.lineStyle(1.4, 0xdc2626, 1.0);
+                                fx.moveTo(ex + cosA * 3.5 - hPerpX * 3.0, ey + sinA * 3.5 - hPerpY * 3.0);
+                                fx.lineTo(ex - cosA * 3.5 + hPerpX * 3.0, ey - sinA * 3.5 + hPerpY * 3.0);
+                            }
+                        }
+                    } else {
+                        ng.pupL.visible = false; ng.pupR.visible = false;
+                        ng.eyeWL.tint = 0xffffff; ng.eyeWR.tint = 0xffffff;
+                        ng.eyeWL.texture = this.zombieEyeScratchTexture || this.eyePupilTexture;
+                        ng.eyeWR.texture = this.zombieEyeDotTexture || this.eyePupilTexture;
+                        ng.eyeWL.visible = Boolean(ng.eyeWL.texture);
+                        ng.eyeWR.visible = Boolean(ng.eyeWR.texture);
+                        ng.eyeWL.position.set(elx, ely); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(0.25, -0.25);
+                        ng.eyeWR.position.set(erx, ery); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(0.25, 0.25);
+                    }
+                } else if (expr === 'DEAD') {
+                    const dv = (ent.deathFaceVariant !== undefined) ? ent.deathFaceVariant : 0;
+                    ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
+                    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                        const side = sideIdx === 0 ? -1 : 1;
+                        const ex = side < 0 ? elx : erx, ey = side < 0 ? ely : ery;
+                        const oxSide = hPerpX * side, oySide = hPerpY * side;
+                        if (dv === 0) {
+                            fx.lineStyle(1.8, 0x0f172a, 1.0);
+                            fx.moveTo(ex - cosA * 3.4 - oxSide * 3.0, ey - sinA * 3.4 - oySide * 3.0);
+                            fx.lineTo(ex + cosA * 3.4 + oxSide * 3.0, ey + sinA * 3.4 + oySide * 3.0);
+                            fx.moveTo(ex + cosA * 3.4 - oxSide * 3.0, ey + sinA * 3.4 - oySide * 3.0);
+                            fx.lineTo(ex - cosA * 3.4 + oxSide * 3.0, ey - sinA * 3.4 + oySide * 3.0);
+                        } else if (dv === 1) {
+                            fx.lineStyle(0);
+                            fx.beginFill(0xffffff, 1.0); fx.drawCircle(ex, ey, 3.6); fx.endFill();
+                            fx.beginFill(0x0f172a, 1.0); fx.drawCircle(ex - cosA * 0.4, ey - sinA * 0.4, 2.3); fx.endFill();
+                        } else if (dv === 2) {
+                            const inX = -oxSide, inY = -oySide;
+                            fx.lineStyle(0);
+                            fx.beginFill(0xffffff, 1.0);
+                            fx.moveTo(ex - cosA * 3.5, ey - sinA * 3.5);
+                            fx.quadraticCurveTo(ex + oxSide * 3.6, ey + oySide * 3.6, ex + cosA * 3.5, ey + sinA * 3.5);
+                            fx.quadraticCurveTo(ex - inX * 0.4, ey - inY * 0.4, ex - cosA * 3.5, ey - sinA * 3.5);
+                            fx.closePath(); fx.endFill();
+                            fx.beginFill(0x0f172a, 1.0); fx.drawCircle(ex - cosA * 0.6 + oxSide * 1.0, ey - sinA * 0.6 + oySide * 1.0, 1.4); fx.endFill();
+                        } else {
+                            const inX = -oxSide, inY = -oySide;
+                            fx.lineStyle(1.8, 0x0f172a, 1.0);
+                            fx.moveTo(ex - cosA * 3.2, ey - sinA * 3.2);
+                            fx.quadraticCurveTo(ex - inX * 1.6, ey - inY * 1.6, ex + cosA * 3.2, ey + sinA * 3.2);
+                        }
+                    }
+                } else {
+                    let blinkRatio = 0;
+                    if (ent.isBlinking && ent.blinkDuration > 0) blinkRatio = Math.sin(Math.min(1.0, Math.max(0.0, ent.blinkElapsed / ent.blinkDuration)) * Math.PI);
+                    const isFullBlink = blinkRatio >= 0.85;
+                    let texL = this.eyeWhiteTexture, texR = this.eyeWhiteTexture;
+                    if (isFullBlink && this.eyeBlinkTexture) { texL = this.eyeBlinkTexture; texR = this.eyeBlinkTexture; }
+                    else if (expr === 'DAZED' && this.eyeDazedTexture) { texL = this.eyeDazedTexture; texR = this.eyeDazedTexture; }
+                    else if (expr === 'ATTACK_DASH' && this.eyeAttackTexture) { texL = this.eyeAttackTexture; texR = this.eyeAttackTexture; }
+                    else if (expr === 'NEUTRAL_DASH' && this.eyeNeutralTexture) { texL = this.eyeNeutralTexture; texR = this.eyeNeutralTexture; }
+                    else if (expr === 'RMB_DASH' && this.eyeRmbLeftTexture && this.eyeRmbRightTexture) { texL = this.eyeRmbLeftTexture; texR = this.eyeRmbRightTexture; }
+                    else if (expr === 'CRY' && this.eyeCryTexture) { texL = this.eyeCryTexture; texR = this.eyeCryTexture; }
+                    ng.eyeWL.tint = 0xffffff; ng.eyeWR.tint = 0xffffff;
+                    if (texL) ng.eyeWL.texture = texL;
+                    if (texR) ng.eyeWR.texture = texR;
+                    ng.eyeWL.visible = Boolean(ng.eyeWL.texture); ng.eyeWR.visible = Boolean(ng.eyeWR.texture);
+                    ng.eyeWL.position.set(elx, ely); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(0.25, -0.25);
+                    ng.eyeWR.position.set(erx, ery); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(0.25, 0.25);
+
+                    ng.pupL.visible = !isFullBlink && Boolean(this.eyePupilTexture);
+                    ng.pupR.visible = !isFullBlink && Boolean(this.eyePupilTexture);
+                    if (!isFullBlink) {
+                        const offX = (ent.pupilOffsetX !== undefined) ? ent.pupilOffsetX : cosA * 1.3;
+                        const offY = (ent.pupilOffsetY !== undefined) ? ent.pupilOffsetY : sinA * 1.3;
+                        if (expr === 'DAZED') {
+                            ng.pupL.position.set(elx - cosA * 1.0 - hPerpX * 1.8, ely - sinA * 1.0 - hPerpY * 1.8);
+                            ng.pupR.position.set(erx - cosA * 1.0 + hPerpX * 1.8, ery - sinA * 1.0 + hPerpY * 1.8);
+                            ng.pupL.scale.set(0.25 * (1.4 / 1.9)); ng.pupR.scale.set(0.25 * (1.4 / 1.9));
+                        } else {
+                            let pm = 1.0, om = 1.0, op = 0.0;
+                            if (expr === 'ATTACK_DASH' || expr === 'NEUTRAL_DASH') { pm = 1.8 / 1.9; om = 0.65; op = 0.6; }
+                            else if (expr === 'RMB_DASH') { pm = 1.8 / 1.9; om = 0.7; op = 0.5; }
+                            else if (expr === 'CRY') { pm = 1.6 / 1.9; om = 0.6; }
+                            ng.pupL.position.set(elx + offX * om - hPerpX * op, ely + offY * om - hPerpY * op);
+                            ng.pupR.position.set(erx + offX * om + hPerpX * op, ery + offY * om + hPerpY * op);
+                            ng.pupL.scale.set(0.25 * pm); ng.pupR.scale.set(0.25 * pm);
+                        }
+                    }
+                }
+
+                // Foregound FX: Mothership face/antenna, Robo angler, Zombie viscera, Organic/Zombie cosmetics, Cry tears
+                const nowSec = (typeof performance !== 'undefined' && performance.now) ? performance.now() * 0.001 : Date.now() * 0.001;
+                const nowMs = nowSec * 1000;
+                const v = ent.visualVariant;
+
+                if (ent.isMothership) {
+                    const msMain = ent.isHarvesting ? 0x22c55e : 0xef4444;
+                    const msDark = ent.isHarvesting ? 0x15803d : 0x7f1d1d;
+                    const mDist = head.radius * 0.58, mX = head.x + cosA * mDist, mY = head.y + sinA * mDist;
+                    const mHalfW = head.radius * 0.42, mDepth = head.radius * 0.30;
+                    fx.lineStyle(2.2, 0x18181b, 1.0);
+                    fx.beginFill(msMain, 1.0);
+                    _drawRotRect(fx, mX, mY, cosA, sinA, -mDepth * 0.35, -mHalfW, mDepth * 0.65, mHalfW);
+                    fx.endFill();
+                    fx.lineStyle(1.6, 0x18181b, 1.0);
+                    for (let r = -2; r <= 2; r++) {
+                        const yOff = r * (mHalfW * 0.38);
+                        fx.moveTo(mX + (-mDepth * 0.35) * cosA - yOff * sinA, mY + (-mDepth * 0.35) * sinA + yOff * cosA);
+                        fx.lineTo(mX + (mDepth * 0.65) * cosA - yOff * sinA, mY + (mDepth * 0.65) * sinA + yOff * cosA);
+                    }
+                    const meFwd = head.radius * 0.14, meSide = head.radius * 0.44;
+                    for (let side = -1; side <= 1; side += 2) {
+                        const ex = head.x + cosA * meFwd + hPerpX * (meSide * side), ey = head.y + sinA * meFwd + hPerpY * (meSide * side);
+                        fx.lineStyle(2.0, 0x18181b, 1.0);
+                        fx.beginFill(msDark, 1.0); fx.drawCircle(ex, ey, 9.5); fx.endFill();
+                        fx.lineStyle(1.0, 0x18181b, 1.0);
+                        fx.beginFill(msMain, 1.0);
+                        fx.moveTo(ex + cosA * 5.5, ey + sinA * 5.5);
+                        fx.lineTo(ex - cosA * 4.5 + hPerpX * (4.5 * side), ey - sinA * 4.5 + hPerpY * (4.5 * side));
+                        fx.lineTo(ex - cosA * 3.0 - hPerpX * (4.0 * side), ey - sinA * 3.0 - hPerpY * (4.0 * side));
+                        fx.closePath(); fx.endFill();
+                    }
+                    if (ent.antennaNodes && ent.antennaNodes.length > 1) {
+                        const an = ent.antennaNodes;
+                        fx.lineStyle(6.5, 0x18181b, 1.0);
+                        fx.moveTo(an[0].x - ent.x, an[0].y - ent.y);
+                        for (let i = 1; i < an.length; i++) fx.lineTo(an[i].x - ent.x, an[i].y - ent.y);
+                        fx.lineStyle(3.8, 0x64748b, 1.0);
+                        fx.moveTo(an[0].x - ent.x, an[0].y - ent.y);
+                        for (let i = 1; i < an.length; i++) fx.lineTo(an[i].x - ent.x, an[i].y - ent.y);
+                        const tip = an[an.length - 1], tx = tip.x - ent.x, ty = tip.y - ent.y;
+                        const active = Boolean(ent.isAlert || ent.isHarvesting);
+                        const pulseOn = active && (Math.floor(nowMs / (ent.isHarvesting ? 320 : 160)) % 2 === 0);
+                        const bulbCol = ent.isHarvesting ? (pulseOn ? 0x4ade80 : 0x15803d) : (ent.isAlert ? (pulseOn ? 0xff1e1e : 0x991b1b) : 0xdc2626);
+                        if (active && ng.stalkGlowSprite && this.glowDiscTexture) {
+                            ng.stalkGlowSprite.visible = true; ng.stalkGlowSprite.tint = msMain; ng.stalkGlowSprite.alpha = 0.75;
+                            ng.stalkGlowSprite.position.set(tx, ty); ng.stalkGlowSprite.scale.set(48 / 64);
+                        }
+                        fx.lineStyle(2.2, 0x18181b, 1.0); fx.beginFill(bulbCol, 1.0); fx.drawCircle(tx, ty, 9.0); fx.endFill();
+                        if (ent.isAlert) {
+                            fx.lineStyle(2.0, 0xdc2626, 1.0);
+                            for (let r = 0; r < 5; r++) {
+                                const ra = (r / 5) * Math.PI * 2 + nowMs * 0.003;
+                                fx.moveTo(tx + Math.cos(ra) * 13, ty + Math.sin(ra) * 13);
+                                fx.lineTo(tx + Math.cos(ra) * 20, ty + Math.sin(ra) * 20);
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if (ent.isRobo) {
+                    if (v && v.hasAngler && v.anglerNodes && v.anglerNodes.length > 1) {
+                        const aNodes = v.anglerNodes, isHarv = (ent.aiRole === 'HARVESTING'), isDef = (ent.aiRole === 'ROBO_DEFEND');
+                        const tMain = isHarv ? 0x22c55e : (isDef ? 0x0ea5e9 : 0xef4444);
+                        const tDark = isHarv ? 0x15803d : (isDef ? 0x0369a1 : 0x991b1b);
+                        const tGlow = isHarv ? 0x4ade80 : (isDef ? 0x38bdf8 : 0xff1e1e);
+                        fx.lineStyle(4.2, 0x18181b, 1.0);
+                        fx.moveTo(aNodes[0].x - ent.x, aNodes[0].y - ent.y);
+                        for (let i = 1; i < aNodes.length; i++) fx.lineTo(aNodes[i].x - ent.x, aNodes[i].y - ent.y);
+                        fx.lineStyle(2.4, 0x71717a, 1.0);
+                        fx.moveTo(aNodes[0].x - ent.x, aNodes[0].y - ent.y);
+                        for (let i = 1; i < aNodes.length; i++) fx.lineTo(aNodes[i].x - ent.x, aNodes[i].y - ent.y);
+                        const tip = aNodes[aNodes.length - 1], tx = tip.x - ent.x, ty = tip.y - ent.y;
+                        const active = Boolean(v.isAnglerActive || isHarv);
+                        const pulseOn = active && (Math.floor(nowMs / (isHarv ? 300 : 150)) % 2 === 0);
+                        const bSize = (typeof advRoboAnglerSize !== 'undefined') ? advRoboAnglerSize : 5;
+                        if (active && ng.stalkGlowSprite && this.glowDiscTexture) {
+                            ng.stalkGlowSprite.visible = true; ng.stalkGlowSprite.tint = tGlow; ng.stalkGlowSprite.alpha = 0.70;
+                            ng.stalkGlowSprite.position.set(tx, ty); ng.stalkGlowSprite.scale.set((bSize * 5) / 64);
+                        }
+                        fx.lineStyle(1.6, 0x18181b, 1.0); fx.beginFill(active ? (pulseOn ? tGlow : tDark) : tMain, 1.0); fx.drawCircle(tx, ty, bSize); fx.endFill();
+                        if (active) {
+                            fx.lineStyle(1.6, tMain, 1.0);
+                            for (let r = 0; r < 5; r++) {
+                                const ra = (r / 5) * Math.PI * 2 + nowMs * 0.004;
+                                fx.moveTo(tx + Math.cos(ra) * (bSize + 3), ty + Math.sin(ra) * (bSize + 3));
+                                fx.lineTo(tx + Math.cos(ra) * (bSize + 8), ty + Math.sin(ra) * (bSize + 8));
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                // Organic & Zombie Cosmetics + Zombie Viscera + Crying Tears
+                const isZ = Boolean(ent.isZombie);
+                const hasTail = (ent.hasTail !== undefined) ? Boolean(ent.hasTail) : (ent.isHealing === 0 && !ent.hasPermanentStump);
+                const showScars = Boolean(keepCosmetics && v && v.scars && v.scars.length > 0 && (typeof cosmeticsOrganicScars === 'undefined' || cosmeticsOrganicScars));
+                const showDecal = Boolean(keepCosmetics && v && v.faceDecal > 0 && (typeof cosmeticsOrganicDecals === 'undefined' || cosmeticsOrganicDecals));
+                const showClothes = Boolean(keepCosmetics && v && (typeof cosmeticsOrganicClothes === 'undefined' || cosmeticsOrganicClothes));
+                const isDodgeball = (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL');
+
+                if (showScars) {
+                    fx.lineStyle(isZ ? 2.4 : 1.8, isZ ? 0x450a0a : 0x0f172a, isZ ? 0.85 : 0.55);
+                    for (let si = 0; si < v.scars.length; si++) {
+                        const sc = v.scars[si], idx = Math.min(count - 1, Math.max(1, Math.floor(sc.segRatio * count)));
+                        const n = workNodes[idx], prev = workNodes[idx - 1];
+                        const sAng = Math.atan2(prev.y - n.y, prev.x - n.x) + sc.tilt;
+                        const scos = Math.cos(sAng), ssin = Math.sin(sAng), snx = -ssin, sny = scos;
+                        const scx = n.x + snx * (n.radius * sc.latOffset * 0.5), scy = n.y + sny * (n.radius * sc.latOffset * 0.5);
+                        const halfL = Math.min(sc.len * 0.5, n.radius * 0.72);
+                        fx.moveTo(scx - snx * halfL, scy - sny * halfL); fx.lineTo(scx + snx * halfL, scy + sny * halfL);
+                        for (let ti = -1; ti <= 1; ti += 2) {
+                            const tx = scx + snx * (halfL * ti * 0.4), ty = scy + sny * (halfL * ti * 0.4);
+                            fx.moveTo(tx - scos * 2.5, ty - ssin * 2.5); fx.lineTo(tx + scos * 2.5, ty + ssin * 2.5);
+                        }
+                    }
+                }
+                if (showDecal) {
+                    const dec = v.faceDecal;
+                    if (dec === 1) {
+                        fx.lineStyle(isZ ? 2.4 : 2.0, isZ ? 0x7f1d1d : 0x1e293b, 1.0);
+                        fx.moveTo(erx - cosA * 7 - hPerpX * 3, ery - sinA * 7 - hPerpY * 3);
+                        fx.lineTo(erx + cosA * 7 + hPerpX * 3, ery + sinA * 7 + hPerpY * 3);
+                    } else if (dec === 2) {
+                        fx.lineStyle(1.8, isZ ? 0x1c1917 : 0x111827, 1.0);
+                        fx.moveTo(head.x + cosA * (head.radius * 0.5) - hPerpX * (head.radius * 0.85), head.y + sinA * (head.radius * 0.5) - hPerpY * (head.radius * 0.85));
+                        fx.lineTo(head.x - cosA * (head.radius * 0.1) + hPerpX * (head.radius * 0.92), head.y - sinA * (head.radius * 0.1) + hPerpY * (head.radius * 0.92));
+                        fx.lineStyle(0); fx.beginFill(isZ ? 0x292524 : 0x111827, 1.0); fx.drawCircle(elx, ely, 4.6); fx.endFill();
+                        if (isZ) { fx.lineStyle(1.0, 0x7f1d1d, 1.0); fx.moveTo(elx - 3, ely - 3); fx.lineTo(elx + 3, ely + 3); }
+                    } else if (dec === 3) {
+                        fx.lineStyle(2.2, isZ ? 0xa8a29e : 0xffffff, isZ ? 0.65 : 0.78);
+                        for (let s = -1; s <= 1; s += 2) for (let k = 0; k < 2; k++) {
+                            const off = k === 0 ? -3 : 2;
+                            const sx = head.x + cosA * off + hPerpX * (head.radius * 0.48 * s), sy = head.y + sinA * off + hPerpY * (head.radius * 0.48 * s);
+                            fx.moveTo(sx, sy); fx.lineTo(sx + hPerpX * (head.radius * 0.36 * s), sy + hPerpY * (head.radius * 0.36 * s));
+                        }
+                    } else if (dec === 4) {
+                        fx.lineStyle(isZ ? 1.0 : 0, isZ ? 0x450a0a : 0, 1.0);
+                        fx.beginFill(isZ ? 0x78716c : 0xffffff, isZ ? 0.60 : 0.72);
+                        fx.moveTo(head.x + cosA * (head.radius * 0.62), head.y + sinA * (head.radius * 0.62));
+                        fx.lineTo(head.x + cosA * (head.radius * 0.32) + hPerpX * 4.5, head.y + sinA * (head.radius * 0.32) + hPerpY * 4.5);
+                        fx.lineTo(head.x + cosA * (head.radius * 0.05), head.y + sinA * (head.radius * 0.05));
+                        fx.lineTo(head.x + cosA * (head.radius * 0.32) - hPerpX * 4.5, head.y + sinA * (head.radius * 0.32) - hPerpY * 4.5);
+                        fx.closePath(); fx.endFill();
+                    }
+                }
+                if (showClothes) {
+                    this._drawCapeAndTailBandGfx(fx, ent, workNodes, tangents, count, isZ, isDodgeball);
+                    if (v.hatType > 0 && ng.hatSprite) {
+                        const arr = isZ ? this.hatZombieTextures : this.hatTextures;
+                        const ht = arr ? arr[v.hatType] : null;
+                        if (ht) {
+                            ng.hatSprite.visible = true; ng.hatSprite.texture = ht;
+                            ng.hatSprite.position.set(head.x - cosA * (head.radius * 0.15), head.y - sinA * (head.radius * 0.15));
+                            ng.hatSprite.rotation = headAng;
+                            ng.hatSprite.scale.set(0.5, v.hatType === 3 ? (0.5 * (head.radius / 28)) : 0.5);
+                        }
+                    }
+                }
+                if (isZ && ent.visceraNodes && ent.visceraNodes.length > 1) {
+                    const vn = ent.visceraNodes;
+                    fx.lineStyle(4.8, 0xbe185d, 1.0);
+                    fx.moveTo(vn[0].x - ent.x, vn[0].y - ent.y);
+                    for (let i = 1; i < vn.length; i++) fx.lineTo(vn[i].x - ent.x, vn[i].y - ent.y);
+                    fx.lineStyle(3.0, 0xf472b6, 1.0);
+                    fx.moveTo(vn[0].x - ent.x, vn[0].y - ent.y);
+                    for (let i = 1; i < vn.length; i++) fx.lineTo(vn[i].x - ent.x, vn[i].y - ent.y);
+                    fx.lineStyle(0);
+                    for (let i = 1; i < vn.length; i++) {
+                        const r = vn[i].radius || 2.8, vx = vn[i].x - ent.x, vy = vn[i].y - ent.y;
+                        fx.beginFill(0xbe185d, 1.0); fx.drawCircle(vx, vy, r + 0.8); fx.endFill();
+                        fx.beginFill(0xf472b6, 1.0); fx.drawCircle(vx, vy, r); fx.endFill();
+                    }
+                }
+                if (!isZ && ((expr === 'CRY') || isHurt || Boolean(ent.wasInjured))) {
+                    const headBackDist = Math.max(16.0, baseWidth * 0.72), flankSpread = Math.max(2.0, baseWidth * 0.08), midDist = headBackDist * 0.48;
+                    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                        const side = sideIdx === 0 ? -1 : 1, eX = side < 0 ? elx : erx, eY = side < 0 ? ely : ery;
+                        const oX = hPerpX * side, oY = hPerpY * side;
+                        const tsX = eX + oX * 2.4 - cosA * 0.8, tsY = eY + oY * 2.4 - sinA * 0.8;
+                        const teX = tsX - cosA * headBackDist + oX * flankSpread, teY = tsY - sinA * headBackDist + oY * flankSpread;
+                        const tmX = tsX - cosA * midDist + oX * Math.max(3.0, baseWidth * 0.16), tmY = tsY - sinA * midDist + oY * Math.max(3.0, baseWidth * 0.16);
+                        fx.lineStyle(Math.max(1.8, baseWidth * 0.055), 0x38bdf8, 0.42);
+                        fx.moveTo(tsX, tsY); fx.quadraticCurveTo(tmX, tmY, teX, teY);
+                        fx.lineStyle(Math.max(0.9, baseWidth * 0.026), 0xbae6fd, 0.75);
+                        fx.moveTo(tsX, tsY); fx.quadraticCurveTo(tmX, tmY, teX, teY);
+                        fx.lineStyle(0);
+                        for (let d = 0; d < 3; d++) {
+                            const p = (nowSec * 1.6 + d * 0.3333) % 1.0, ip = 1.0 - p;
+                            const dx = ip * ip * tsX + 2 * ip * p * tmX + p * p * teX, dy = ip * ip * tsY + 2 * ip * p * tmY + p * p * teY;
+                            const sw = Math.sin(p * Math.PI), dr = (1.2 + sw * 1.4) * Math.max(0.7, baseWidth / 28.0), da = Math.min(1.0, sw * 1.5);
+                            fx.beginFill(0x38bdf8, da); fx.drawCircle(dx, dy, dr); fx.endFill();
+                            fx.beginFill(0xffffff, da); fx.drawCircle(dx - cosA * (dr * 0.3), dy - sinA * (dr * 0.3), dr * 0.45); fx.endFill();
+                        }
+                    }
+                }
+                if (ent.isMothership || ent.isRobo || ent.isZombie || expr === 'DEAD') {
+                    fx._hasFxContent = true;
+                } else if (showScars || showDecal || (showClothes && v && (v.capeType > 0 || v.hasTailBand)) || (isZ && ent.visceraNodes && ent.visceraNodes.length > 1) || ((expr === 'CRY') || isHurt || Boolean(ent.wasInjured))) {
+                    fx._hasFxContent = true;
+                } else if (!fx._hasFxContent) {
+                    fx.visible = false;
+                }
+            }
+        }
+        Cls.prototype._syncFactionShaderUniforms = _DetailsExt.prototype._syncFactionShaderUniforms;
+        Cls.prototype._syncBodyDetails = _DetailsExt.prototype._syncBodyDetails;
+        Cls.prototype._syncDodgeballJersey = _DetailsExt.prototype._syncDodgeballJersey;
+        Cls.prototype._syncFinsAndBoosters = _DetailsExt.prototype._syncFinsAndBoosters;
+        Cls.prototype._syncTuskAndDecals = _DetailsExt.prototype._syncTuskAndDecals;
+        Cls.prototype._drawCapeAndTailBandGfx = _DetailsExt.prototype._drawCapeAndTailBandGfx;
+        Cls.prototype._syncAllWhaleDetails = _DetailsExt.prototype._syncAllWhaleDetails;
+    }
+
+    if (typeof module === 'object' && module.exports) module.exports = attach;
+    else if (root.PixiWhaleMeshRenderer) attach(root.PixiWhaleMeshRenderer);
+    else root._attachPixiWhaleDetails = attach;
+}(typeof self !== 'undefined' ? self : this));

@@ -1,0 +1,464 @@
+// Narwhal Dash, Retract, Sensing, Kills & Death
+Narwhal.prototype.dash = function() {
+    if (this.isMothership) return;
+    if (this.rmbDashBufferTimer > 0) return;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+
+    // Holding a dodgeball: firing the ball launches it with correlated dash
+    if (this.heldDodgeball) {
+        if (this.ballPickupTimer > 0) {
+            return;
+        }
+        if (this.isPlayer && this.requireNewClickToThrow) {
+            return;
+        }
+        if (typeof isWhaleInEnemyDodgeballSide === 'function' && isWhaleInEnemyDodgeballSide(this)) {
+            if (!this.dodgeballDenyShakeTimer || this.dodgeballDenyShakeTimer <= 0) {
+                this.dodgeballDenyShakeElapsed = 0.0;
+            }
+            this.dodgeballDenyShakeTimer = 0.7;
+            if (this.isPlayer) {
+                this.requireNewClickToThrow = true;
+            }
+            return;
+        }
+        const ball = this.heldDodgeball;
+        this.heldDodgeball = null;
+        ball.launch();
+        return;
+    }
+
+    if (this.isRobo) {
+        const hasFuel = (this.isPlayer && cheatInfiniteDashes) || (this.fuel !== undefined ? this.fuel > 5 : this.chargeMeter >= 0.15);
+        if (hasFuel && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+            this.isBoosting = true;
+            this.isDashing = true;
+            this.boostBurnTimer = 0.65;
+            this.dashWindupTimer = 0;
+            this.retractWindupTimer = 0;
+            this.dashSettleTimer = 0;
+            this.retractSettleTimer = 0;
+
+            if (!(this.isPlayer && cheatInfiniteDashes)) {
+                this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 100) - 20);
+                this.chargeMeter = (this.fuel / (this.maxFuel || 100)) * this.maxCharges;
+                if (this.fuel <= 0) {
+                    this.fuel = 0;
+                    this.boostLockoutTimer = 2.0;
+                    this.isBoosting = false;
+                    this.isDashing = false;
+                    this.boostBurnTimer = 0;
+                }
+            }
+
+            if (!this.hasHowledForDash) {
+                this.emitStateSound('windup_dash');
+            }
+            this.hasHowledForDash = false;
+
+            const bufferMulti = (!this.isPlayer) ? (typeof aiDashBufferMultiplier !== 'undefined' ? aiDashBufferMultiplier : 1.15) : 1.0;
+            this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
+            if (this.isPlayer) {
+                isInputRetracting = false;
+            }
+
+            const healingPenalty = this.getDynamicHealingMultiplier();
+            const boostImpulse = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * 0.42 * this.speedMulti * globalBaseSpeed * healingPenalty;
+            this.vx += Math.cos(this.angle) * boostImpulse;
+            this.vy += Math.sin(this.angle) * boostImpulse;
+
+            if (this.isPlayer && typeof sfx !== 'undefined' && typeof sfx.playRoboBoost === 'function') {
+                sfx.playRoboBoost();
+            } else if (this.isPlayer && typeof sfx !== 'undefined' && typeof sfx.playDash === 'function') {
+                sfx.playDash();
+            }
+        }
+        return;
+    }
+
+    const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
+    if (hasCharges && !this.isDashing && !this.isDead && this.disorientTimer <= 0) {
+        if (!(this.isPlayer && cheatInfiniteDashes)) {
+            const availableCharges = Math.floor(this.chargeMeter);
+            if (availableCharges <= 1) {
+                this.chargeMeter = 0.0;
+            } else {
+                this.chargeMeter = availableCharges - 1.0;
+            }
+        }
+        this.isDashing = true;
+        this.dashTimer = advDashDuration;
+        this.dashWindupTimer = 0;
+        this.retractWindupTimer = 0;
+        this.dashSettleTimer = 0;
+        this.retractSettleTimer = 0;
+
+        if (!this.hasHowledForDash) {
+            this.emitStateSound('windup_dash');
+        }
+        this.hasHowledForDash = false;
+
+        // 0.50s buffer after LMB that prevents RMB reverse dash (AI bots have 15% longer buffer)
+        const bufferMulti = (!this.isPlayer) ? (typeof aiDashBufferMultiplier !== 'undefined' ? aiDashBufferMultiplier : 1.15) : 1.0;
+        this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
+        if (this.isPlayer) {
+            isInputRetracting = false;
+        }
+
+        const healingPenalty = this.getDynamicHealingMultiplier();
+        const factionDashMulti = this.getFactionDashSpeedMultiplier();
+        const dashImpulse = advDashImpulse * this.speedMulti * globalBaseSpeed * healingPenalty * factionDashMulti;
+        this.vx += Math.cos(this.angle) * dashImpulse;
+        this.vy += Math.sin(this.angle) * dashImpulse;
+
+        if (siltDisturbanceEnabled && siltTriggerDashStart) {
+            const tailNode = (this.nodes && this.nodes.length > 0) ? this.nodes[this.nodes.length - 1] : { x: this.x, y: this.y };
+            spawnSiltBurst(tailNode.x, tailNode.y, siltAmount, this.angle + Math.PI, Math.PI * 0.85, 1.25, true, this.vx, this.vy);
+        }
+
+        if (this.isPlayer && typeof sfx !== 'undefined' && typeof sfx.playDash === 'function') {
+            sfx.playDash();
+        }
+    }
+}
+
+Narwhal.prototype.emitStateSound = function(state, opts = {}) {
+    if (typeof sfx === 'undefined' || !sfx || typeof sfx.playFactionStateSound !== 'function') return;
+    const faction = this.isRobo ? 'robo' : (this.isZombie ? 'zombie' : 'organic');
+    sfx.playFactionStateSound(faction, state, this.x, this.y, opts);
+}
+
+Narwhal.prototype.onDamaged = function() {
+    this.emitStateSound('damaged');
+}
+
+Narwhal.prototype.checkPlayerDetection = function(target) {
+    if (!target || !target.isPlayer || this.isPlayer || this.isDead) return;
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const lastAlert = this.lastPlayerAlertTime || 0;
+    if (now - lastAlert > 4500) {
+        this.lastPlayerAlertTime = now;
+        this.emitStateSound('detect_player');
+    }
+}
+
+Narwhal.prototype.startBotDashWindup = function() {
+    if (this.isMothership) return;
+    if (this.rmbDashBufferTimer > 0) return;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+    if (this.heldDodgeball) {
+        if (this.ballPickupTimer > 0) {
+            return;
+        }
+        this.dash();
+        return;
+    }
+    const hasCharges = this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0);
+    if (hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0 && this.disorientTimer <= 0 && !this.isDead) {
+        this.dashWindupTimer = this.archetype.windup;
+        this.dashLockedHeading = this.angle;
+        this.hasHowledForDash = true;
+        this.emitStateSound('windup_dash');
+    }
+}
+
+Narwhal.prototype.startBotRetractWindup = function() {
+    if (this.isMothership) return;
+    if (this.lmbDashBufferTimer > 0) return;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+    const hasCharges = (this.isPlayer && cheatInfiniteDashes) || (this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0));
+    if (hasCharges && !this.isRetracting && !this.isRetroBoosting && this.retractWindupTimer <= 0 && this.dashWindupTimer <= 0 && this.disorientTimer <= 0 && !this.isDead) {
+        const windup = (this.archetype && typeof this.archetype.windup === 'number') ? this.archetype.windup : 0.14;
+        this.retractWindupTimer = windup;
+        this.retractLockedHeading = this.angle;
+    }
+}
+
+Narwhal.prototype.retract = function() {
+    if (this.isMothership) return;
+    if (this.lmbDashBufferTimer > 0) return;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+
+    if (this.isRobo) {
+        if (this.isPlayer) {
+            const hasFuel = (typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes) || (this.fuel !== undefined ? this.fuel > 0 : true);
+            if (hasFuel && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+                this.isRoboProtecting = true;
+                this.isRetroBoosting = false;
+                this.isRetracting = false;
+                this.protectionTimer = Math.max(this.protectionTimer || 0, (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50);
+                this.vx = 0;
+                this.vy = 0;
+                if (this.nodes) {
+                    for (let n of this.nodes) { n.vx = 0; n.vy = 0; }
+                }
+                if (!(typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) {
+                    this.fuel = Math.max(0, this.fuel - 10);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    if (this.fuel <= 0) {
+                        this.fuel = 0;
+                        this.boostLockoutTimer = 2.0;
+                        this.protectionTimer = 0;
+                        this.isRoboProtecting = false;
+                    }
+                }
+                isInputDashing = false;
+            }
+            return;
+        }
+
+        const hasFuel = (this.fuel !== undefined ? this.fuel > 5 : this.chargeMeter >= 0.15);
+        if (hasFuel && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+            this.isRetroBoosting = true;
+            this.isRetracting = true;
+            this.boostBurnTimer = 0.50;
+            this.retractWindupTimer = 0;
+            this.dashWindupTimer = 0;
+            this.retractSettleTimer = 0;
+            this.dashSettleTimer = 0;
+            this.protectionTimer = Math.max(this.protectionTimer || 0, (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50);
+
+            this.vx = 0;
+            this.vy = 0;
+            if (this.nodes) {
+                for (let n of this.nodes) { n.vx = 0; n.vy = 0; }
+            }
+
+            this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 70) - 20);
+            this.chargeMeter = (this.fuel / (this.maxFuel || 70)) * this.maxCharges;
+            if (this.fuel <= 0) {
+                this.fuel = 0;
+                this.boostLockoutTimer = 2.0;
+                this.isRetroBoosting = false;
+                this.isRetracting = false;
+                this.boostBurnTimer = 0;
+            }
+
+            const healingPenalty = this.getDynamicHealingMultiplier();
+            const retroImpulse = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * 0.35 * this.speedMulti * globalBaseSpeed * healingPenalty;
+            this.vx -= Math.cos(this.angle) * retroImpulse;
+            this.vy -= Math.sin(this.angle) * retroImpulse;
+
+            const bufferMulti = (typeof aiDashBufferMultiplier !== 'undefined' ? aiDashBufferMultiplier : 1.15);
+            this.rmbDashBufferTimer = (typeof rmbDashBufferDuration !== 'undefined' ? rmbDashBufferDuration : 0.50) * bufferMulti;
+        }
+        return;
+    }
+
+    const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
+    if (hasCharges && !this.isRetracting && !this.isDead && this.disorientTimer <= 0) {
+        if (!(this.isPlayer && cheatInfiniteDashes)) {
+            const availableCharges = Math.floor(this.chargeMeter);
+            if (availableCharges <= 1) {
+                this.chargeMeter = 0.0;
+            } else {
+                this.chargeMeter = availableCharges - 1.0;
+            }
+        }
+        this.isRetracting = true;
+        this.isRmbDashing = true;
+        this.retractTimer = advDashDuration;
+        this.retractWindupTimer = 0;
+        this.dashWindupTimer = 0;
+        this.retractSettleTimer = 0;
+        this.dashSettleTimer = 0;
+
+        // RMB dash gives 0.50 seconds of protection
+        const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
+        this.protectionTimer = Math.max(this.protectionTimer || 0, protDur);
+
+        // Zero existing speed and momentum so backwards velocity is not counteracted by current forwards velocity
+        this.vx = 0;
+        this.vy = 0;
+        if (this.nodes) {
+            for (let n of this.nodes) {
+                n.vx = 0;
+                n.vy = 0;
+            }
+        }
+
+        const healingPenalty = this.getDynamicHealingMultiplier();
+        const retractImpulse = advDashImpulse * this.speedMulti * globalBaseSpeed * healingPenalty;
+        this.vx -= Math.cos(this.angle) * retractImpulse;
+        this.vy -= Math.sin(this.angle) * retractImpulse;
+        this.fastRechargePool = 1.0;
+
+        // 0.50s buffer after RMB that prevents LMB dash (AI bots have 15% longer buffer)
+        const bufferMulti = (!this.isPlayer) ? (typeof aiDashBufferMultiplier !== 'undefined' ? aiDashBufferMultiplier : 1.15) : 1.0;
+        this.rmbDashBufferTimer = (typeof rmbDashBufferDuration !== 'undefined' ? rmbDashBufferDuration : 0.50) * bufferMulti;
+
+        // RMB dash creates the same FX as LMB dash: start silt burst and water surge audio
+        if (siltDisturbanceEnabled && siltTriggerDashStart) {
+            spawnSiltBurst(this.x, this.y, siltAmount, this.angle, Math.PI * 0.85, 1.25, true, this.vx, this.vy);
+        }
+
+        if (this.isPlayer) {
+            isInputDashing = false;
+            if (typeof sfx !== 'undefined' && typeof sfx.playDash === 'function') {
+                sfx.playDash();
+            }
+        }
+    }
+}
+
+Narwhal.prototype.canSense = function(target) {
+    if (!target || target.isDead || target.invulnTimer > 0) return false;
+    if (target.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) return false;
+    const d = dist(this.x, this.y, target.x, target.y);
+    if (d > advVisionDist) return false;
+
+    if (this.isMothership) return d <= advMothershipAlertRad;
+    if (typeof advVisionCone === 'undefined' || advVisionCone >= 360) return true;
+
+    if (this.bumpMemoryTimer > 0 && this.lastBumpedEntity === target) return true;
+    if (target.isDashing && d <= 260) return true;
+
+    const angToTarget = angleBetween(this.x, this.y, target.x, target.y);
+    const angleDiff = Math.abs(normalizeAngle(angToTarget - this.angle));
+    return angleDiff <= (advVisionCone * Math.PI / 180);
+}
+
+
+Narwhal.prototype.addKill = function() {
+    this.kills++;
+    // Killing other whales no longer grants an automatic level upgrade;
+    // levels must be gained through collecting XP orbs!
+
+    // 3-kill HP regen mechanic: killing 3 enemies regens 1 HP
+    this.killsTowardsHpRegen = (this.killsTowardsHpRegen || 0) + 1;
+    if (this.killsTowardsHpRegen >= 3) {
+        this.killsTowardsHpRegen = 0;
+        if (this.health < this.maxHealth) {
+            this.health = Math.min(this.maxHealth, this.health + 1);
+        }
+    }
+
+    if ((this.isPlayer || (this.isReinforcementAI && typeof player !== 'undefined' && player && !player.isDead)) && (currentMode === 'HARVEST' || currentMode === 'ROBO')) {
+        const targetPlayer = this.isPlayer ? this : player;
+        targetPlayer.maxReinforcements = advMaxReinforce;
+        targetPlayer.killsTowardsReinforce++;
+        if (targetPlayer.killsTowardsReinforce >= advKillsPerReinforce) {
+            targetPlayer.killsTowardsReinforce = 0;
+            if (targetPlayer.reinforcements < targetPlayer.maxReinforcements) {
+                targetPlayer.reinforcements++;
+                updateReinforcementHUD();
+            }
+        }
+    }
+}
+
+Narwhal.prototype.die = function() {
+    if (this.isDead) return;
+    this.isDead = true;
+
+    if (typeof recordDodgeballElimination === 'function') {
+        recordDodgeballElimination(this);
+    } else if (typeof window !== 'undefined' && typeof window.recordDodgeballElimination === 'function') {
+        window.recordDodgeballElimination(this);
+    } else if (typeof globalThis !== 'undefined' && typeof globalThis.recordDodgeballElimination === 'function') {
+        globalThis.recordDodgeballElimination(this);
+    }
+
+    if (this.heldDodgeball) {
+        this.heldDodgeball.carrier = null;
+        this.heldDodgeball.state = 'NEUTRAL';
+        this.heldDodgeball.team = 0;
+        this.heldDodgeball.spinCharge = 0;
+        this.heldDodgeball.vx = (this.vx || 0) * 0.75;
+        this.heldDodgeball.vy = (this.vy || 0) * 0.75;
+        const cSpd = Math.hypot(this.vx || 0, this.vy || 0);
+        if (cSpd > 20) {
+            this.heldDodgeball.spinSpeed = (this.vx >= 0 ? 1 : -1) * Math.min(10, cSpd / (this.heldDodgeball.radius || 21));
+        }
+        this.heldDodgeball.hasTouchedGround = true;
+        this.heldDodgeball.wasHighElev = false;
+        this.heldDodgeball = null;
+    }
+    this.isDodgeballCharging = false;
+    this.dodgeballBarFade = 0.0;
+    this.lastThrownDodgeball = null;
+
+    this.retainedDeathXp = Math.round(this.getTotalXpGained() * 0.60);
+    this.isRetracting = false;
+    this.isRmbDashing = false;
+    this.retractWindupTimer = 0;
+    this.dashSettleTimer = 0;
+    this.retractSettleTimer = 0;
+    this.lmbDashBufferTimer = 0;
+    this.rmbDashBufferTimer = 0;
+    this.disorientTimer = 0;
+    this.dazeEffectFadeTimer = 0;
+    this.deathBubbleTimer = deathBubbleDuration;
+    this.deathBubbleAccum = 0;
+
+    this.emitStateSound('death');
+
+    if (typeof sfx !== 'undefined' && sfx && (typeof currentMode === 'undefined' || currentMode !== 'DODGEBALL')) {
+        if (this.isRobo || this.isMothership) {
+            if (typeof sfx.playMetalRipAt === 'function') sfx.playMetalRipAt(this.x, this.y, true);
+            else if (typeof sfx.playDeath === 'function') sfx.playDeath(this.x, this.y, true);
+        } else {
+            if (typeof sfx.playMeatySliceAt === 'function') sfx.playMeatySliceAt(this.x, this.y, true);
+            else if (typeof sfx.playDeath === 'function') sfx.playDeath(this.x, this.y, false);
+        }
+    }
+
+    if (this.isMothership) {
+        if (currentMode === 'ROBO' && !this.isManual && isMissionActive) {
+            let remainingMotherships = 0;
+            for (let i = 0; i < entities.length; i++) {
+                const e = entities[i];
+                if (e && e.isMothership && !e.isDead && !e.isManual && e !== this) remainingMotherships++;
+            }
+            if (remainingMotherships === 0) {
+                triggerVictory();
+            } else {
+            }
+        } else if (currentMode === 'HARVEST') {
+            harvestMothershipsKilledCount = (typeof harvestMothershipsKilledCount !== 'undefined') ? harvestMothershipsKilledCount + 1 : 1;
+            const delay = (typeof harvestMothershipRespawnDelay !== 'undefined') ? harvestMothershipRespawnDelay : 5.0;
+            harvestMothershipRespawnTimer = delay;
+        }
+        return;
+    }
+
+    if (this.isZombie) {
+        let livingZombies = 0;
+        for (let i = 0; i < entities.length; i++) {
+            const e = entities[i];
+            if (e && e.isZombie && !e.isDead && e !== this) livingZombies++;
+        }
+        const respawnDelay = (livingZombies <= zombieFastRespawnThreshold) ? zombieFastRespawnTime : zombieSlowRespawnTime;
+        if (this.isPlayer) {
+            isInputDashing = false;
+            isInputRetracting = false;
+            playerDeathTimer = respawnDelay;
+            if (typeof sfx !== 'undefined' && sfx && typeof sfx.stopSwimming === 'function') {
+                sfx.stopSwimming();
+            }
+            if (typeof sfx !== 'undefined' && sfx && typeof sfx.stopDazeSFX === 'function') {
+                sfx.stopDazeSFX();
+            }
+            return;
+        } else if (!this.isManual && currentMode === 'INFECTION') {
+            zombieRespawnQueue.push({
+                timer: respawnDelay,
+                level: this.level
+            });
+            return;
+        }
+    }
+
+    if (this.isPlayer) {
+        isInputDashing = false;
+        isInputRetracting = false;
+        playerDeathTimer = playerRespawnDelaySetting;
+        if (typeof sfx !== 'undefined' && sfx && typeof sfx.stopSwimming === 'function') {
+            sfx.stopSwimming();
+        }
+        if (typeof sfx !== 'undefined' && sfx && typeof sfx.stopDazeSFX === 'function') {
+            sfx.stopDazeSFX();
+        }
+    }
+}
+

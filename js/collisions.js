@@ -1,0 +1,273 @@
+const _aliveScratch = [];
+const _spawnSpark = (x, y, vx, vy, color) => (typeof getPooledSpark === 'function') ? getPooledSpark(x, y, vx, vy, color) : new Spark(x, y, vx, vy, color);
+const _spawnBubble = (x, y, vx, vy, impactSpd, isDash) => (typeof getPooledBubbleParticle === 'function') ? getPooledBubbleParticle(x, y, vx, vy, impactSpd, isDash) : new BubbleParticle(x, y, vx, vy, impactSpd, isDash);
+const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === 'function') ? getPooledBloodDroplet(x, y, vx, vy, color) : new BloodDroplet(x, y, vx, vy, color);
+
+function resolveCollisions() {
+    _aliveScratch.length = 0;
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (e && !e.isDead) {
+            // Compute tight per-entity spine AABB once per collision step
+            const nodes = e.nodes;
+            if (nodes && nodes.length > 0) {
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                for (let n = 0; n < nodes.length; n++) {
+                    const nd = nodes[n];
+                    const r = nd.radius || 14;
+                    if (nd.x - r < minX) minX = nd.x - r;
+                    if (nd.x + r > maxX) maxX = nd.x + r;
+                    if (nd.y - r < minY) minY = nd.y - r;
+                    if (nd.y + r > maxY) maxY = nd.y + r;
+                }
+                e._bbMinX = minX;
+                e._bbMaxX = maxX;
+                e._bbMinY = minY;
+                e._bbMaxY = maxY;
+            } else {
+                const bw = e.baseWidth || 28;
+                e._bbMinX = e.x - bw;
+                e._bbMaxX = e.x + bw;
+                e._bbMinY = e.y - bw;
+                e._bbMaxY = e.y + bw;
+            }
+            _aliveScratch.push(e);
+        }
+    }
+    const alive = _aliveScratch;
+    const count = alive.length;
+
+    // In-place X-axis insertion sort (zero allocations, O(N) on coherent frames) for sweep-and-prune
+    for (let i = 1; i < count; i++) {
+        const cur = alive[i];
+        const cx = cur.x;
+        let j = i - 1;
+        while (j >= 0 && alive[j].x > cx) {
+            alive[j + 1] = alive[j];
+            j--;
+        }
+        alive[j + 1] = cur;
+    }
+
+    const needBloodQuery = Boolean(count > 5 && typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodCollisionsOn !== 'undefined' && bloodCollisionsOn && typeof bloodDroplets !== 'undefined' && bloodDroplets && bloodDroplets.length > 0);
+    const needRagdollQuery = Boolean(count > 5 && typeof ragdollCollisionsOn !== 'undefined' && ragdollCollisionsOn && typeof ragdollPieces !== 'undefined' && ragdollPieces && ragdollPieces.length > 0);
+    if ((needBloodQuery || needRagdollQuery) && typeof rebuildEntitySpatialIndex === 'function') {
+        rebuildEntitySpatialIndex(alive);
+    }
+
+    if (typeof resolveObstacleCollisions === "function") resolveObstacleCollisions(alive, count);
+    // 1. Alive-to-Alive Soft Body Repulsion (Sweep-and-Prune + Tight Spine AABB Culling)
+    const hasDensity = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled);
+    const hasSfx = (typeof sfx !== 'undefined' && sfx);
+    for (let i = 0; i < count; i++) {
+        const a = alive[i];
+        const aNodes = a.nodes;
+        const aLen = aNodes.length;
+        const aBbMinX = a._bbMinX, aBbMaxX = a._bbMaxX, aBbMinY = a._bbMinY, aBbMaxY = a._bbMaxY;
+        const aDens = (hasDensity && typeof a.getDensity === 'function') ? a.getDensity() : 1.0;
+
+        for (let j = i + 1; j < count; j++) {
+            const b = alive[j];
+            if (b.x - a.x > 360) break;
+            if (b._bbMinX > aBbMaxX || b._bbMaxX < aBbMinX || b._bbMinY > aBbMaxY || b._bbMaxY < aBbMinY) continue;
+
+            const bNodes = b.nodes;
+            const bLen = bNodes.length;
+            let massWeightA = 1.0;
+            let massWeightB = 1.0;
+            if (hasDensity) {
+                const bDens = (typeof b.getDensity === 'function') ? b.getDensity() : 1.0;
+                massWeightA = Math.max(0.20, Math.min(2.5, (bDens / (aDens + bDens)) * 2));
+                massWeightB = Math.max(0.20, Math.min(2.5, (aDens / (aDens + bDens)) * 2));
+            }
+
+            for (let naIdx = 0; naIdx < aLen; naIdx++) {
+                const na = aNodes[naIdx];
+                const naR = na.radius;
+                for (let nbIdx = 0; nbIdx < bLen; nbIdx++) {
+                    const nb = bNodes[nbIdx];
+                    const minDist = naR + nb.radius;
+                    const dx = nb.x - na.x;
+                    if (dx > minDist || dx < -minDist) continue;
+                    const dy = nb.y - na.y;
+                    if (dy > minDist || dy < -minDist) continue;
+                    const d2 = dx * dx + dy * dy;
+
+                    if (d2 < minDist * minDist && d2 > 0.0001) {
+                        const d = Math.sqrt(d2);
+                        const overlap = minDist - d;
+                        const invD = 1.0 / d;
+                        const nx = dx * invD;
+                        const ny = dy * invD;
+
+                        const push = overlap * 0.22;
+                        const weightA = (1.0 - (naIdx / aLen) * 0.4) * massWeightA;
+                        const weightB = (1.0 - (nbIdx / bLen) * 0.4) * massWeightB;
+
+                        // Sound effects for body collisions and rubbing (measured from approach velocity)
+                        if (hasSfx) {
+                            const dvx = a.vx - b.vx;
+                            const dvy = a.vy - b.vy;
+                            const relSpeedSq = dvx * dvx + dvy * dvy;
+                            if (relSpeedSq > 100) {
+                                const relSpeed = Math.sqrt(relSpeedSq);
+                                const midX = (na.x + nb.x) * 0.5;
+                                const midY = (na.y + nb.y) * 0.5;
+                                const isRoboWhale = (a.archetype === 'ROBO' || b.archetype === 'ROBO' || a.isRobo || b.isRobo);
+                                if (relSpeed > 55) {
+                                    sfx.playBodyBumpAt(midX, midY, relSpeed, isRoboWhale);
+                                } else if (overlap > 1.2) {
+                                    sfx.playBodyRubAt(midX, midY, relSpeed, isRoboWhale);
+                                }
+                            }
+                        }
+
+                        a.vx -= nx * push * 6 * weightA;
+                        a.vy -= ny * push * 6 * weightA;
+                        b.vx += nx * push * 6 * weightB;
+                        b.vy += ny * push * 6 * weightB;
+
+                        a.bumpMemoryTimer = 1.5;
+                        a.lastBumpedEntity = b;
+                        b.bumpMemoryTimer = 1.5;
+                        b.lastBumpedEntity = a;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (typeof resolveTuskCombatCollisions === "function") resolveTuskCombatCollisions(alive, count);
+    // 4. Blood Particle Collisions (Spatial Query & Bounding Early-Outs)
+    if (bloodyEffectEnabled && bloodCollisionsOn && bloodDroplets.length > 0) {
+        for (let dIdx = 0; dIdx < bloodDroplets.length; dIdx++) {
+            const drop = bloodDroplets[dIdx];
+            if (drop.life <= 0) continue;
+
+            const candidateWhales = (count > 5 && typeof getNearbyEntities === 'function')
+                ? getNearbyEntities(drop.x, drop.y, 160)
+                : alive;
+
+            for (let eIdx = 0; eIdx < candidateWhales.length; eIdx++) {
+                const ent = candidateWhales[eIdx];
+                if (ent.isDead) continue;
+                if (Math.abs(drop.x - ent.x) > 180 || Math.abs(drop.y - ent.y) > 180) continue;
+
+                for (let nIdx = 0; nIdx < ent.nodes.length; nIdx++) {
+                    const node = ent.nodes[nIdx];
+                    const r = node.radius + drop.size;
+                    const dx = drop.x - node.x;
+                    if (Math.abs(dx) > r) continue;
+                    const dy = drop.y - node.y;
+                    if (Math.abs(dy) > r) continue;
+                    const d2 = dx * dx + dy * dy;
+
+                    if (d2 < r * r && d2 > 0.0001) {
+                        const d = Math.sqrt(d2);
+                        const nx = dx / d;
+                        const ny = dy / d;
+                        drop.x = node.x + nx * (r + 1.2);
+                        drop.y = node.y + ny * (r + 1.2);
+                        const dot = drop.vx * nx + drop.vy * ny;
+                        drop.vx = (drop.vx - 1.6 * dot * nx) * 0.72 + ent.vx * 0.35;
+                        drop.vy = (drop.vy - 1.6 * dot * ny) * 0.72 + ent.vy * 0.35;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (typeof resolveMineralDepositCollisions === "function") resolveMineralDepositCollisions(alive, count);
+    // 5. Ragdoll vs Entity Collisions (with spatial broadphase & AABB pruning)
+    if (ragdollCollisionsOn) {
+        for (let pIdx = 0; pIdx < ragdollPieces.length; pIdx++) {
+            const piece = ragdollPieces[pIdx];
+            if (piece.life <= 0 || !piece.nodes || piece.nodes.length === 0) continue;
+            let wasBumped = false;
+            const pHead = piece.nodes[0];
+            const candRagWhales = (count > 5 && typeof getNearbyEntities === 'function')
+                ? getNearbyEntities(pHead.x, pHead.y, 320)
+                : alive;
+
+            for (let eIdx = 0; eIdx < candRagWhales.length; eIdx++) {
+                const ent = candRagWhales[eIdx];
+                if (Math.abs(pHead.x - ent.x) > 360 || Math.abs(pHead.y - ent.y) > 360) continue;
+                const tusk = ent.getTuskLine();
+                for (let rnIdx = 0; rnIdx < piece.nodes.length; rnIdx++) {
+                    const rn = piece.nodes[rnIdx];
+                    const hitR = rn.radius + 8;
+                    const tdx = tusk.tipX - rn.x;
+                    if (Math.abs(tdx) >= hitR) continue;
+                    const tdy = tusk.tipY - rn.y;
+                    if (Math.abs(tdy) >= hitR) continue;
+                    if (tdx * tdx + tdy * tdy < hitR * hitR) {
+                        const pushAngle = ent.angle;
+                        const impX = Math.cos(pushAngle) * 75 * globalBounce;
+                        const impY = Math.sin(pushAngle) * 75 * globalBounce;
+                        for (let nIdx = 0; nIdx < piece.nodes.length; nIdx++) {
+                            const n = piece.nodes[nIdx];
+                            n.vx += impX;
+                            n.vy += impY;
+                        }
+                        ent.vx -= Math.cos(pushAngle) * 30;
+                        ent.vy -= Math.sin(pushAngle) * 30;
+                        wasBumped = true;
+                        break;
+                    }
+                }
+
+                for (let enIdx = 0; enIdx < ent.nodes.length; enIdx++) {
+                    const en = ent.nodes[enIdx];
+                    for (let rnIdx = 0; rnIdx < piece.nodes.length; rnIdx++) {
+                        const rn = piece.nodes[rnIdx];
+                        const minDist = en.radius + rn.radius;
+                        const dx = rn.x - en.x;
+                        if (Math.abs(dx) >= minDist) continue;
+                        const dy = rn.y - en.y;
+                        if (Math.abs(dy) >= minDist) continue;
+                        const d2 = dx * dx + dy * dy;
+
+                        if (d2 < minDist * minDist && d2 > 0.0001) {
+                            const d = Math.sqrt(d2);
+                            const overlap = minDist - d;
+                            const nx = dx / d;
+                            const ny = dy / d;
+
+                            for (let nIdx = 0; nIdx < piece.nodes.length; nIdx++) {
+                                const n = piece.nodes[nIdx];
+                                n.x += nx * overlap * 0.35;
+                                n.y += ny * overlap * 0.35;
+                                n.vx += nx * 18;
+                                n.vy += ny * 18;
+                            }
+                            rn.x += nx * overlap * 0.35;
+                            rn.y += ny * overlap * 0.35;
+                            en.x -= nx * overlap * 0.25;
+                            en.y -= ny * overlap * 0.25;
+                            wasBumped = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (wasBumped && typeof piece.solveConstraints === 'function') {
+                piece.solveConstraints();
+            }
+        }
+    }
+
+    if (typeof checkWhaleFishCollisions === 'function') {
+        checkWhaleFishCollisions();
+    }
+    if (typeof checkWhaleCrabCollisions === 'function') {
+        checkWhaleCrabCollisions();
+    }
+    if (typeof checkWhaleFaunaPushCollisions === 'function') {
+        checkWhaleFaunaPushCollisions(true);
+    }
+    if (typeof projectileManager !== 'undefined' && projectileManager) {
+        const stepDt = (typeof dt !== 'undefined') ? dt : 0.016;
+        projectileManager.update(stepDt, alive, obstacles);
+    }
+}

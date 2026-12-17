@@ -1,0 +1,12 @@
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Backups and temporary files
+*.bak
+*.tmp
+*.log
+
+# Dependencies
+node_modules/

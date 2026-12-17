@@ -1,0 +1,578 @@
+:root,
+body.menu-bg-light {
+    --stone-bg: #ffffff;
+    --stone-surface: #eef3f7;
+    --stone-surface-alt: #e3ebf2;
+    --stone-header-top: #d6e1ea;
+    --stone-header-bot: #bfcdd9;
+    --stone-border: #7a8d9e;
+    --stone-border-strong: #4c5c6b;
+    --stone-text: #162330;
+    --stone-text-muted: #4a5d6e;
+    --stone-highlight: rgba(255, 255, 255, 0.8);
+    --sea-accent: #0e7490;
+    --sea-accent-hover: #0b5d74;
+    --sea-accent-soft: #dff1f6;
+    --moss-accent: #15803d;
+    --moss-accent-hover: #166534;
+    --moss-accent-soft: #dcfce7;
+    --slider-track: #c5d3df;
+    --slider-thumb: #4c5c6b;
+    --slider-thumb-ring: #ffffff;
+    --hud-bg: rgba(246, 250, 253, 0.93);
+    --hud-text: #162330;
+    --hud-muted: #4e6173;
+    --kbd-bg: #e3ebf2;
+    --kbd-border: #7a8d9e;
+    --kbd-text: #162330;
+    --scroll-track: #e3ebf2;
+    --scroll-thumb-top: #7a8d9e;
+    --scroll-thumb-bot: #586a7a;
+}
+
+body.menu-bg-dark {
+    --stone-bg: #1e2430;
+    --stone-surface: #242c3b;
+    --stone-surface-alt: #161b24;
+    --stone-header-top: #3e4b5e;
+    --stone-header-bot: #293342;
+    --stone-border: #354256;
+    --stone-border-strong: #11161f;
+    --stone-text: #f1f5f9;
+    --stone-text-muted: #94a3b8;
+    --stone-highlight: rgba(255, 255, 255, 0.14);
+    --sea-accent: #38bdf8;
+    --sea-accent-hover: #0ea5e9;
+    --sea-accent-soft: #1a354d;
+    --moss-accent: #22c55e;
+    --moss-accent-hover: #16a34a;
+    --moss-accent-soft: #113a26;
+    --slider-track: #141922;
+    --slider-thumb: #64748b;
+    --slider-thumb-ring: #e2e8f0;
+    --hud-bg: rgba(22, 27, 36, 0.92);
+    --hud-text: #f1f5f9;
+    --hud-muted: #94a3b8;
+    --kbd-bg: #161b24;
+    --kbd-border: #354256;
+    --kbd-text: #38bdf8;
+    --scroll-track: #161b24;
+    --scroll-thumb-top: #475569;
+    --scroll-thumb-bot: #334155;
+}
+
+body, html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: #c4c4c4;
+    touch-action: none;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    color: var(--stone-text);
+}
+
+canvas {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 0;
+}
+
+#ui-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.pointer-events-auto {
+    pointer-events: auto;
+}
+
+#settingsWindow {
+    position: fixed;
+    top: 70px;
+    left: 16px;
+    z-index: 60;
+    width: 400px;
+    min-width: 300px;
+    max-width: 94vw;
+    min-height: 290px;
+    max-height: 88vh;
+    resize: both;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+#settingsWindow.hidden {
+    display: none !important;
+}
+
+#settingsHeader {
+    cursor: move;
+}
+
+.glow-red {
+    text-shadow: 0 0 12px rgba(239, 68, 68, 0.75);
+}
+
+.glow-blue {
+    text-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+}
+
+/* ==========================================================================
+   STONE-CARVED & SEA CONTROLS (Replaces OS Defaults & Flat SaaS Controls)
+   ========================================================================== */
+
+/* 1. Custom Pebble-Knob Range Sliders (per mockup) */
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--slider-track);
+    border: 1px solid var(--stone-border);
+    outline: none;
+    cursor: pointer;
+    margin: 5px 0;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: transparent;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--slider-thumb);
+    border: 2px solid var(--slider-thumb-ring);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+    margin-top: -6px;
+    cursor: pointer;
+    transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    background: var(--sea-accent);
+}
+
+input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--slider-track);
+    border: 1px solid var(--stone-border);
+}
+
+input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--slider-thumb);
+    border: 2px solid var(--slider-thumb-ring);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+}
+
+/* 2. Custom Carved-Stone Checkboxes */
+input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 17px;
+    height: 17px;
+    min-width: 17px;
+    border-radius: 4px;
+    border: 2px solid var(--stone-border);
+    background-color: var(--stone-bg);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.15);
+    cursor: pointer;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+input[type="checkbox"]:hover {
+    border-color: var(--sea-accent);
+}
+
+input[type="checkbox"]:checked {
+    background-color: var(--moss-accent);
+    border-color: var(--stone-border-strong);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3.5 8.5 6.5 11.5 12.5 4.5'/%3E%3C/svg%3E");
+    background-size: 13px 13px;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+/* 3. Custom Stone-Bevel Select Dropdowns */
+select {
+    background-color: var(--stone-surface-alt) !important;
+    color: var(--stone-text) !important;
+    border: 2px solid var(--stone-border) !important;
+    border-radius: 7px !important;
+    box-shadow: inset 0 1px 0 var(--stone-highlight), 0 1px 2px rgba(0, 0, 0, 0.12);
+    font-weight: 700;
+}
+
+select:focus {
+    outline: none;
+    border-color: var(--sea-accent) !important;
+}
+
+select option {
+    background-color: var(--stone-bg) !important;
+    color: var(--stone-text) !important;
+}
+
+/* 4. Stone Cards, Sections & Details */
+.stone-card {
+    background-color: var(--stone-surface) !important;
+    border: 2px solid var(--stone-border) !important;
+    border-radius: 10px !important;
+    color: var(--stone-text) !important;
+    box-shadow: inset 0 1px 0 var(--stone-highlight);
+}
+
+.stone-subcard {
+    background-color: var(--stone-bg) !important;
+    border: 1.5px solid var(--stone-border) !important;
+    border-radius: 8px !important;
+    color: var(--stone-text) !important;
+}
+
+/* 5. Stone Buttons & Selectors */
+.stone-btn {
+    background-color: var(--stone-surface-alt);
+    border: 2px solid var(--stone-border);
+    border-radius: 8px;
+    color: var(--stone-text);
+    font-weight: 700;
+    box-shadow: inset 0 1px 0 var(--stone-highlight), 0 2px 0 var(--stone-border-strong);
+    transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+    cursor: pointer;
+}
+
+.stone-btn:hover:not(:disabled) {
+    background-color: var(--stone-surface);
+    border-color: var(--sea-accent);
+}
+
+.stone-btn:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.stone-btn.is-active,
+.mode-select-btn.is-active,
+.map-select-btn.is-active {
+    background-color: var(--sea-accent-soft) !important;
+    border-color: var(--sea-accent) !important;
+    color: var(--sea-accent) !important;
+    box-shadow: inset 0 1px 0 var(--stone-highlight), 0 0 0 1px var(--sea-accent);
+}
+
+.stone-btn-sea {
+    background: linear-gradient(180deg, #0e86a6 0%, #0e7490 100%) !important;
+    border: 2px solid #164e63 !important;
+    border-radius: 8px;
+    color: #ffffff !important;
+    font-weight: 800;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 0 #083344 !important;
+    cursor: pointer;
+}
+
+.stone-btn-sea:hover:not(:disabled) {
+    background: linear-gradient(180deg, #0ea5c6 0%, #0e86a6 100%) !important;
+}
+
+.stone-btn-sea:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.stone-btn-moss {
+    background: linear-gradient(180deg, #16a34a 0%, #15803d 100%) !important;
+    border: 2px solid #14532d !important;
+    border-radius: 8px;
+    color: #ffffff !important;
+    font-weight: 800;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 0 #052e16 !important;
+    cursor: pointer;
+}
+
+.stone-btn-moss:hover:not(:disabled) {
+    background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%) !important;
+}
+
+.stone-btn-moss:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.stone-btn-amber {
+    background: linear-gradient(180deg, #d97706 0%, #b45309 100%) !important;
+    border: 2px solid #78350f !important;
+    border-radius: 8px;
+    color: #ffffff !important;
+    font-weight: 800;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 0 #451a03 !important;
+    cursor: pointer;
+}
+
+.stone-btn-crimson {
+    background: linear-gradient(180deg, #e11d48 0%, #be123c 100%) !important;
+    border: 2px solid #881337 !important;
+    border-radius: 8px;
+    color: #ffffff !important;
+    font-weight: 800;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 #4c0519 !important;
+    cursor: pointer;
+}
+
+/* ==========================================================================
+   LIGHT & DARK VARIANT SURFACE MAPPING (All Menus, Settings & HUD)
+   ========================================================================== */
+
+body.menu-bg-dark #settingsWindow,
+body.menu-bg-dark #themeMenuPanel,
+body.menu-bg-dark #mainMenuScreen > div,
+body.menu-bg-dark #bootupWizardCard,
+body.menu-bg-dark #victoryModal,
+body.menu-bg-dark #gameOverModal {
+    background-color: #1e2430 !important;
+    color: #f1f5f9 !important;
+    border-color: #2e3848 !important;
+}
+
+body.menu-bg-light #settingsWindow,
+body.menu-bg-light #themeMenuPanel,
+body.menu-bg-light #mainMenuScreen > div,
+body.menu-bg-light #bootupWizardCard,
+body.menu-bg-light #victoryModal,
+body.menu-bg-light #gameOverModal {
+    background-color: #ffffff !important;
+    color: #162330 !important;
+    border-color: #7a8d9e !important;
+}
+
+/* Unify inner cards across Settings & Menus into carved stone surfaces */
+#settingsWindow div[class*="bg-"][class*="-50"],
+#settingsWindow details,
+#mainMenuScreen .stone-card,
+#mainMenuAISliders,
+#themeMenuPanel .stone-card,
+#subWaterShaderSliders {
+    background-color: var(--stone-surface) !important;
+    border: 1.5px solid var(--stone-border) !important;
+    border-radius: 10px !important;
+    color: var(--stone-text) !important;
+}
+
+body.menu-bg-dark #settingsWindow label.bg-white,
+#settingsWindow label.bg-white,
+#settingsWindow div.bg-white,
+#settingsWindow label[class*="bg-white"],
+#settingsWindow div[class*="bg-white"] {
+    background-color: var(--stone-bg) !important;
+    border-color: var(--stone-border) !important;
+    color: var(--stone-text) !important;
+}
+
+#settingsWindow div[class*="border-"],
+#settingsWindow details .border-t {
+    border-color: var(--stone-border) !important;
+}
+
+/* Uniform crisp typography across Light & Dark */
+#settingsWindow label,
+#settingsWindow span,
+#mainMenuScreen label,
+#themeMenuPanel label,
+#themeMenuPanel span {
+    color: var(--stone-text);
+}
+
+#settingsWindow p,
+#mainMenuScreen p,
+#themeMenuPanel p,
+#bootupWizardCard p,
+.stone-muted {
+    color: var(--stone-text-muted) !important;
+}
+
+body.menu-bg-dark #settingsWindow h1,
+body.menu-bg-dark #settingsWindow h2,
+body.menu-bg-dark #mainMenuScreen h1,
+body.menu-bg-dark #mainMenuScreen h2,
+body.menu-bg-dark #themeMenuPanel h1,
+body.menu-bg-dark #themeMenuPanel h2,
+body.menu-bg-dark details summary,
+body.menu-bg-dark .font-black {
+    color: #f8fafc !important;
+}
+
+body.menu-bg-dark .text-blue-900,
+body.menu-bg-dark .text-blue-950,
+body.menu-bg-dark .text-sky-900,
+body.menu-bg-dark .text-sky-950 { color: #7dd3fc !important; }
+body.menu-bg-dark .text-indigo-900,
+body.menu-bg-dark .text-indigo-950 { color: #a5b4fc !important; }
+body.menu-bg-dark .text-cyan-900,
+body.menu-bg-dark .text-cyan-950 { color: #67e8f9 !important; }
+body.menu-bg-dark .text-rose-900,
+body.menu-bg-dark .text-rose-950 { color: #fda4af !important; }
+body.menu-bg-dark .text-amber-900,
+body.menu-bg-dark .text-amber-950 { color: #fcd34d !important; }
+body.menu-bg-dark .text-emerald-900,
+body.menu-bg-dark .text-emerald-950 { color: #6ee7b7 !important; }
+body.menu-bg-dark .text-teal-900,
+body.menu-bg-dark .text-teal-950 { color: #5eead4 !important; }
+body.menu-bg-dark .text-yellow-900,
+body.menu-bg-dark .text-yellow-950 { color: #fde047 !important; }
+body.menu-bg-dark .text-purple-900,
+body.menu-bg-dark .text-purple-950 { color: #d8b4fe !important; }
+body.menu-bg-dark .text-violet-900,
+body.menu-bg-dark .text-violet-950 { color: #c4b5fd !important; }
+body.menu-bg-dark .text-slate-800,
+body.menu-bg-dark .text-slate-900,
+body.menu-bg-dark .text-gray-800,
+body.menu-bg-dark .text-gray-900 { color: #f8fafc !important; }
+
+body.menu-bg-dark #settingsWindow .text-gray-500,
+body.menu-bg-dark #settingsWindow .text-slate-500,
+body.menu-bg-dark #settingsWindow .text-gray-600,
+body.menu-bg-dark #settingsWindow .text-slate-600,
+body.menu-bg-dark #settingsWindow .text-gray-700,
+body.menu-bg-dark #mainMenuScreen .text-gray-500,
+body.menu-bg-dark #mainMenuScreen .text-slate-500,
+body.menu-bg-dark #mainMenuScreen .text-gray-600,
+body.menu-bg-dark #mainMenuScreen .text-slate-600,
+body.menu-bg-dark #themeMenuPanel .text-gray-500,
+body.menu-bg-dark #themeMenuPanel .text-slate-500,
+body.menu-bg-dark #themeMenuPanel .text-gray-600,
+body.menu-bg-dark #bootupWizardCard .text-slate-500,
+body.menu-bg-dark #bootupWizardCard .text-slate-600 {
+    color: #94a3b8 !important;
+}
+
+body.menu-bg-dark .font-mono.text-blue-600 { color: #60a5fa !important; }
+body.menu-bg-dark .font-mono.text-cyan-700 { color: #38bdf8 !important; }
+body.menu-bg-dark .font-mono.text-emerald-700,
+body.menu-bg-dark .font-mono.text-emerald-600 { color: #34d399 !important; }
+body.menu-bg-dark .font-mono.text-amber-700,
+body.menu-bg-dark .font-mono.text-amber-800,
+body.menu-bg-dark .font-mono.text-amber-600 { color: #fbbf24 !important; }
+body.menu-bg-dark .font-mono.text-rose-600,
+body.menu-bg-dark .font-mono.text-rose-700 { color: #fb7185 !important; }
+body.menu-bg-dark .font-mono.text-indigo-600,
+body.menu-bg-dark .font-mono.text-indigo-700 { color: #818cf8 !important; }
+body.menu-bg-dark .font-mono.text-sky-600,
+body.menu-bg-dark .font-mono.text-sky-700 { color: #38bdf8 !important; }
+body.menu-bg-dark .font-mono.text-teal-700,
+body.menu-bg-dark .font-mono.text-teal-600 { color: #2dd4bf !important; }
+body.menu-bg-dark .font-mono.text-yellow-700,
+body.menu-bg-dark .font-mono.text-yellow-600 { color: #facc15 !important; }
+body.menu-bg-dark .font-mono.text-purple-700,
+body.menu-bg-dark .font-mono.text-purple-600 { color: #c084fc !important; }
+body.menu-bg-dark .font-mono.text-violet-700,
+body.menu-bg-dark .font-mono.text-violet-600 { color: #a78bfa !important; }
+body.menu-bg-dark .font-mono.text-orange-700 { color: #fb923c !important; }
+body.menu-bg-dark .font-mono.text-gray-900 { color: #f8fafc !important; }
+body.menu-bg-dark .font-mono.text-red-600,
+body.menu-bg-dark .font-mono.text-red-700 { color: #f87171 !important; }
+
+/* Bootup Wizard Choice Cards */
+.bootup-choice-card {
+    background-color: var(--stone-surface);
+    border: 2px solid var(--stone-border);
+    border-radius: 12px;
+    color: var(--stone-text);
+    box-shadow: inset 0 1px 0 var(--stone-highlight), 0 3px 0 var(--stone-border-strong);
+    transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.08s ease;
+    cursor: pointer;
+}
+
+.bootup-choice-card:hover {
+    border-color: var(--sea-accent);
+    background-color: var(--stone-bg);
+}
+
+.bootup-choice-card:active {
+    transform: translateY(1px);
+}
+
+body.menu-bg-dark .bootup-choice-card {
+    background-color: #242c3b !important;
+    border-color: #354256 !important;
+    color: #e2e8f0 !important;
+}
+
+body.menu-bg-dark .bootup-choice-card:hover {
+    border-color: #38bdf8 !important;
+    background-color: #293346 !important;
+}
+
+/* Custom Stone & Moss Scrollbar */
+::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--scroll-track);
+    border-radius: 6px;
+    border: 1.5px solid var(--stone-border);
+    margin: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, var(--scroll-thumb-top) 0%, var(--scroll-thumb-bot) 100%);
+    border-radius: 6px;
+    border: 2px solid var(--scroll-track);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--sea-accent);
+}
+
+/* Dodgeball Mode Screen-Space Countdown ("3, 2, 1, GO!"): Pure White Text with Thin Black Outline, No Effects */
+.dodgeball-countdown-text {
+    color: #ffffff !important;
+    -webkit-text-stroke: 2px #000000;
+    paint-order: stroke fill;
+    text-shadow: none !important;
+    filter: none !important;
+}
+
+/* Dodgeball Mode Dead State: "Click to control a bot" Flashing Prompt (0.7s flash cycle) */
+@keyframes dodgeball-prompt-flash {
+    0%, 49.9% {
+        opacity: 1;
+    }
+    50%, 100% {
+        opacity: 0;
+    }
+}
+
+.dodgeball-control-prompt {
+    color: #ffffff !important;
+    -webkit-text-stroke: 1.5px #000000;
+    text-stroke: 1.5px #000000;
+    paint-order: stroke fill;
+    text-shadow: none !important;
+    filter: none !important;
+    animation: dodgeball-prompt-flash 0.7s infinite;
+}

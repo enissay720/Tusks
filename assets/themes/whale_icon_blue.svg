@@ -1,0 +1,42 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 68 56' width='68' height='56' style='overflow:visible;'>
+  <defs>
+    <filter id='shadow-1-a' x='-15%' y='-15%' width='130%' height='130%'>
+      <feDropShadow dx='0' dy='1.5' stdDeviation='1.2' flood-color='#0f172a' flood-opacity='0.25' />
+    </filter>
+  </defs>
+  <g transform='translate(34, 29) rotate(-38) translate(-34, -26)' filter='url(#shadow-1-a)'>
+    <!-- Tusk -->
+    <polygon points='3,26 20,22.8 20,29.2' fill='#f8fafc' stroke='#0f172a' stroke-width='1.8' stroke-linejoin='round' />
+    <line x1='8.5' y1='24.8' x2='10.5' y2='27.2' stroke='#cbd5e1' stroke-width='1.2' stroke-linecap='round' />
+    <line x1='13.5' y1='24.2' x2='15.5' y2='27.8' stroke='#cbd5e1' stroke-width='1.2' stroke-linecap='round' />
+
+    <!-- Whale Body -->
+    <path d='M 20,26 C 20,18.5 25,16.5 30,16.5 C 36,16.5 41.5,18.2 46,20.6 C 49,22.2 51,23.2 52,23.2 C 54,19.6 57.5,16 63,14.5 C 61.5,20 59,24.6 57,26 C 59,27.4 61.5,32 63,37.5 C 57.5,36 54,32.4 52,28.8 C 51,28.8 49,29.8 46,31.4 C 41.5,33.8 36,35.5 30,35.5 C 25,35.5 20,33.5 20,26 Z' fill='#cbd5e1' stroke='#0f172a' stroke-width='2.2' stroke-linejoin='round' />
+
+    <!-- Whale Dorsal Shading -->
+    <path d='M 24,17.2 C 29,17 36,17.5 45,21 C 42,19.5 35,18.5 29,18.5 Z' fill='#94a3b8' opacity='0.45' />
+
+    <!-- Whale White Underbelly -->
+    <path d='M 22,28.5 C 25.5,33.5 31,34.8 37,34.5 C 42.5,34 46,31.5 46,31.5 C 41,30 34,29 29,28.5 Z' fill='#f8fafc' opacity='0.8' />
+
+    <!-- Team Jersey / Uniform -->
+    <path d='M 28,16.8 C 33,16.8 38.2,18.2 43.5,19.8 L 43.5,32.2 C 38.2,33.8 33,35.2 28,35.2 C 26.5,32 26.5,20 28,16.8 Z' fill='#2563eb' stroke='#0f172a' stroke-width='1.8' stroke-linejoin='round' />
+
+    <!-- Jersey Bottom / Side Shadow -->
+    <path d='M 28.5,29.5 C 33,31.5 38,32.5 43,32.2 L 43,30 C 38,30.5 33,29.5 28.5,28 Z' fill='#1d4ed8' opacity='0.7' />
+
+    <!-- Jersey Top Highlight -->
+    <path d='M 28,17.2 C 33,17.2 38,18.5 43,20.2' stroke='#60a5fa' stroke-width='1.3' fill='none' stroke-linecap='round' />
+
+    <!-- Jersey White Collar Piping -->
+    <line x1='28' y1='17.5' x2='28' y2='34.5' stroke='#ffffff' stroke-width='1.8' stroke-linecap='round' />
+
+    <!-- Pectoral Fin -->
+    <path d='M 33,26.5 C 35.5,29 38,35 43.5,36.8 C 40.8,33.2 38.5,30 36,26.5 Z' fill='#94a3b8' stroke='#0f172a' stroke-width='1.8' stroke-linejoin='round' />
+
+    <!-- Organic Whale Eye (Alert, Glossy Sclera + Pupil Tracking) -->
+    <circle cx='24.5' cy='21.8' r='3.2' fill='#ffffff' stroke='#0f172a' stroke-width='1.2' />
+    <circle cx='23.4' cy='21.4' r='1.7' fill='#0f172a' />
+    <circle cx='22.8' cy='20.8' r='0.7' fill='#ffffff' />
+  </g>
+</svg>

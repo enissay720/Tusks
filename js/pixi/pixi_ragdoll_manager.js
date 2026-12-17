@@ -1,0 +1,676 @@
+/**
+ * js/pixi/pixi_ragdoll_manager.js
+ * Manages native WebGL ragdoll piece rendering, local canvas caching,
+ * resting piece optimizations, 3D sinking descent curves, and floor shadow projection.
+ */
+
+(function (root, factory) {
+    if (typeof define === 'function' && define.amd) {
+        define(['./pixi_utils', './pixi_whale_mesh_renderer'], factory);
+    } else if (typeof module === 'object' && module.exports) {
+        let meshRenderer = null;
+        try { meshRenderer = require('./pixi_whale_mesh_renderer'); } catch (e) {}
+        module.exports = factory(require('./pixi_utils'), meshRenderer);
+    } else {
+        root.PixiRagdollManager = factory(root.PixiUtils, root.PixiWhaleMeshRenderer);
+    }
+}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PixiWhaleMeshRenderer) {
+    const hexToNumber = (PixiUtils && PixiUtils.hexToNumber) ? PixiUtils.hexToNumber : function (hexStr, defaultHex = 0xffffff) {
+        if (!hexStr) return defaultHex;
+        if (typeof hexStr === 'number') return hexStr;
+        if (typeof hexStr === 'string' && hexStr.charCodeAt(0) === 35 && hexStr.length === 7) {
+            return parseInt(hexStr.substring(1), 16) || defaultHex;
+        }
+        return defaultHex;
+    };
+
+    function calculateRagdollBoxSize(piece) {
+        if (!piece) return 480;
+        const nodeCount = (piece.nodes && piece.nodes.length) ? piece.nodes.length : 4;
+        const baseWidth = piece.baseWidth || 28;
+        const segDist = typeof advSegmentSpacing !== 'undefined' ? advSegmentSpacing : 12;
+
+        const spineReach = (nodeCount + 2.5) * segDist + (baseWidth * 3.0);
+        const tuskReach = (piece.tuskLength || 0) * 1.5 + (baseWidth * 2.0);
+        const maxReach = Math.max(spineReach, tuskReach, baseWidth * 3.5, piece.isMothership ? 540 : 200);
+
+        const needed = Math.max(piece.isMothership ? 1280 : 480, Math.ceil(((maxReach * 2) + 96) / 32) * 32);
+        return Math.min(2048, needed);
+    }
+
+    class PixiRagdollManager {
+        constructor(ragdollLayer, shadowLayer, dpr = 1, meshRenderer = null) {
+            this.ragdollLayer = ragdollLayer;
+            this.shadowLayer = shadowLayer;
+            this.dpr = dpr;
+            this.meshRenderer = meshRenderer;
+            if (!this.meshRenderer) {
+                const MeshClass = PixiWhaleMeshRenderer || (typeof root !== 'undefined' && root.PixiWhaleMeshRenderer) || (typeof window !== 'undefined' && window.PixiWhaleMeshRenderer);
+                if (MeshClass) this.meshRenderer = new MeshClass();
+            }
+
+            this.activeRagdollCaches = new Map();
+            this._seenPieces = new Set();
+            this._pruneScratch = [];
+            this._pruneRagdollCb = (cache, piece) => {
+                if (!this._seenPieces.has(piece) || (piece.life <= 0 && !piece.isDematerializing && !piece.isSwimmingToWall) || piece.hasBurstIntoOrbs) {
+                    this._pruneScratch.push(piece);
+                }
+            };
+            this._tempShadowNodes = [];
+            this._fishAnglesScratch = [];
+            this._fishLeftScratch = [];
+            this._fishRightScratch = [];
+            this._xpFilterRect = (typeof PIXI !== 'undefined' && PIXI.Rectangle) ? new PIXI.Rectangle(0, 0, 256, 256) : null;
+
+            this.dazeGraphics = (typeof PIXI !== 'undefined' && PIXI.Graphics) ? new PIXI.Graphics() : null;
+            if (this.dazeGraphics && this.ragdollLayer && typeof this.ragdollLayer.addChild === 'function') {
+                this.ragdollLayer.addChild(this.dazeGraphics);
+            }
+            this.hudGraphics = (typeof PIXI !== 'undefined' && PIXI.Graphics) ? new PIXI.Graphics() : null;
+            if (this.hudGraphics && this.ragdollLayer && typeof this.ragdollLayer.addChild === 'function') {
+                this.ragdollLayer.addChild(this.hudGraphics);
+            }
+            this.xpDissolveFilter = null;
+            this._xpFilterArray = null;
+
+            this.initXpDissolveShader();
+        }
+
+        setDpr(dpr) {
+            this.dpr = dpr;
+        }
+
+        initXpDissolveShader() {
+            if (typeof PIXI === 'undefined' || typeof PIXI.Filter !== 'function') return;
+
+            try {
+                // GLSL Fragment Shader: Pure-energy conversion & smooth radiant XP dissolution
+                const fragmentShader = `
+                    precision mediump float;
+                    varying vec2 vTextureCoord;
+                    uniform sampler2D uSampler;
+                    uniform float uTime;
+                    uniform float uPulsePhase;
+                    uniform float uProgress;
+                    uniform vec2 uResolution;
+
+                    // Pseudo-random smooth gradient hash
+                    float hash(vec2 p) {
+                        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                    }
+
+                    // Hermite cubic value noise for silky smooth continuity (no 8-bit blocky pixelation)
+                    float smoothNoise(vec2 p) {
+                        vec2 i = floor(p);
+                        vec2 f = fract(p);
+                        vec2 u = f * f * (3.0 - 2.0 * f);
+                        return mix(mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+                                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+                    }
+
+                    // Multi-octave Fractional Brownian Motion for fluid, ethereal plasma energy currents
+                    float fbm(vec2 p) {
+                        float v = 0.0;
+                        v += 0.500 * smoothNoise(p); p *= 2.02;
+                        v += 0.250 * smoothNoise(p); p *= 2.03;
+                        v += 0.125 * smoothNoise(p);
+                        return v;
+                    }
+
+                    void main(void) {
+                        vec4 color = texture2D(uSampler, vTextureCoord);
+                        if (color.a < 0.005) {
+                            gl_FragColor = color;
+                            return;
+                        }
+
+                        // 1. Signature XP Orb pulsating hues: emerald (#22c55e) -> lime (#84cc16) -> gold (#eab308)
+                        vec3 emerald = vec3(0.133, 0.773, 0.369);
+                        vec3 lime    = vec3(0.518, 0.800, 0.086);
+                        vec3 gold    = vec3(0.918, 0.702, 0.031);
+                        vec3 coreHot = vec3(0.996, 0.941, 0.541);
+
+                        float t = (sin(uPulsePhase) + 1.0) * 0.5;
+                        vec3 pulseCol = mix(emerald, lime, smoothstep(0.0, 0.5, t));
+                        pulseCol = mix(pulseCol, gold, smoothstep(0.5, 1.0, t));
+                        vec3 coreCol = mix(vec3(0.525, 0.937, 0.675), coreHot, t);
+
+                        // 2. Dynamic flowing energy field (smooth fluid plasma waves)
+                        vec2 flowUv = vTextureCoord * 7.0 + vec2(sin(uTime * 2.2 + vTextureCoord.y * 3.5) * 0.20, -uTime * 1.5);
+                        float energyFlow = fbm(flowUv);
+
+                        // 3. Ethereal vaporization threshold (smooth, fluid dissolution, not 8-bit blocky)
+                        float dissolve = smoothstep(0.0, 0.20, energyFlow - uProgress * 1.18);
+                        if (dissolve <= 0.001) {
+                            discard;
+                        }
+
+                        // 4. Incandescent energy core: body transforms into pure glowing light
+                        float energyHeating = uProgress * 0.85 + 0.35 * sin(uPulsePhase * 1.4);
+                        vec3 energized = mix(color.rgb, pulseCol, 0.82);
+                        energized = mix(energized, coreCol, energyHeating * energyFlow);
+
+                        // 5. Radiant burning energy contour edge
+                        float edgeGlow = smoothstep(0.0, 0.18, energyFlow - uProgress * 1.18) * (1.0 - smoothstep(0.18, 0.36, energyFlow - uProgress * 1.18));
+                        energized += coreCol * (edgeGlow * 2.6) + vec3(1.0, 1.0, 1.0) * (edgeGlow * 1.2);
+
+                        // 6. Smooth radiant diamond star sparkles (continuous wave rays, zero blocky pixelation)
+                        float s1 = sin(vTextureCoord.x * 42.0 + uTime * 6.5) * sin(vTextureCoord.y * 42.0 - uTime * 4.8);
+                        float s2 = cos(vTextureCoord.x * 35.0 - uTime * 5.2) * cos(vTextureCoord.y * 35.0 + uTime * 5.8);
+                        float sparkle = pow(max(0.0, s1), 12.0) * 3.5 + pow(max(0.0, s2), 14.0) * 2.5;
+                        energized += vec3(1.0, 1.0, 0.95) * sparkle;
+
+                        float finalAlpha = color.a * dissolve;
+                        gl_FragColor = vec4(energized * finalAlpha, finalAlpha);
+                    }
+                `;
+
+                this.xpDissolveFilter = new PIXI.Filter(null, fragmentShader, {
+                    uTime: 0,
+                    uPulsePhase: 0,
+                    uProgress: 0,
+                    uResolution: [1, 1]
+                });
+                this._xpFilterArray = [this.xpDissolveFilter];
+            } catch (err) {
+                console.warn('[PixiRagdollManager] XP Dissolve Shader compile fallback:', err);
+                this.xpDissolveFilter = null;
+                this._xpFilterArray = null;
+            }
+        }
+
+        _drawSimpleVectorPiece(cache, piece, pieceAlpha, shadOffX, shadOffY, pieceShadAlpha, zScale) {
+            if (!cache.gfx && typeof PIXI !== 'undefined' && PIXI.Graphics) {
+                cache.gfx = new PIXI.Graphics();
+                if (this.ragdollLayer) this.ragdollLayer.addChild(cache.gfx);
+                cache.shadowGfx = new PIXI.Graphics();
+                if (this.shadowLayer) this.shadowLayer.addChild(cache.shadowGfx);
+            }
+            const g = cache.gfx;
+            const sg = cache.shadowGfx;
+            if (!g) return;
+
+            const head = piece.nodes[0] || piece;
+            const dynShadows = (typeof dynamicShadowsEnabled === 'undefined' || dynamicShadowsEnabled);
+
+            if (piece.isMineralFragment) {
+                if (!cache.hasDrawnOnce) {
+                    const r = head.radius || 10;
+                    g.clear();
+                    g.lineStyle(1.4, 0x334155, 1.0);
+                    g.beginFill(hexToNumber(piece.color, 0x475569), 1.0);
+                    g.moveTo(-r * 0.8, -r * 0.6);
+                    g.lineTo(r * 0.9, -r * 0.4);
+                    g.lineTo(r * 0.6, r * 0.8);
+                    g.lineTo(-r * 0.7, r * 0.7);
+                    g.closePath();
+                    g.endFill();
+                    if (piece.gemColor) {
+                        g.lineStyle(0);
+                        g.beginFill(hexToNumber(piece.gemColor, 0x10b981), 1.0);
+                        g.drawCircle(0, 0, r * 0.38);
+                        g.endFill();
+                    }
+                    if (sg) {
+                        sg.clear();
+                        sg.beginFill(0x0f172a, 1.0);
+                        sg.moveTo(-r * 0.8, -r * 0.6);
+                        sg.lineTo(r * 0.9, -r * 0.4);
+                        sg.lineTo(r * 0.6, r * 0.8);
+                        sg.lineTo(-r * 0.7, r * 0.7);
+                        sg.closePath();
+                        sg.endFill();
+                    }
+                    cache.hasDrawnOnce = true;
+                }
+                g.visible = true;
+                g.position.set(head.x, head.y);
+                g.rotation = piece.angle || 0;
+                g.scale.set(zScale);
+                g.alpha = pieceAlpha;
+                if (sg) {
+                    sg.visible = dynShadows;
+                    sg.position.set(head.x + shadOffX, head.y + shadOffY);
+                    sg.rotation = piece.angle || 0;
+                    sg.scale.set(zScale);
+                    sg.alpha = pieceShadAlpha;
+                }
+                return;
+            }
+
+            if (piece.isCrabRagdoll) {
+                if (!cache.hasDrawnOnce) {
+                    const col = hexToNumber(piece.crabColor, 0xc2410c);
+                    const sz = piece.crabSize || 12;
+                    const drawCrab = (target, isShad) => {
+                        target.clear();
+                        if (piece.isCrabBody) {
+                            target.lineStyle(isShad ? 0 : 1.2, 0x0f172a, 1.0);
+                            target.beginFill(isShad ? 0x0f172a : col, 1.0);
+                            target.drawEllipse(0, 0, sz * 1.35, sz * 0.95);
+                            target.endFill();
+                            if (!isShad) {
+                                target.lineStyle(0);
+                                target.beginFill(0x020617, 1.0);
+                                target.drawCircle(sz * 0.65, -4.0, 1.8);
+                                target.drawCircle(sz * 0.65, 4.0, 1.8);
+                                target.endFill();
+                            }
+                            if (piece.intactLegs) {
+                                target.lineStyle(2.2, isShad ? 0x0f172a : col, 1.0);
+                                for (let l = 0; l < 6; l++) {
+                                    if (!piece.intactLegs[l]) continue;
+                                    const side = (l < 3) ? -1 : 1;
+                                    const along = ((l % 3) - 1) * 0.45 * sz;
+                                    target.moveTo(along, side * sz * 0.62);
+                                    target.lineTo(along + 2.0, side * sz * 1.25);
+                                }
+                            }
+                        } else if (piece.isCrabLeg) {
+                            target.lineStyle(2.4, isShad ? 0x0f172a : col, 1.0);
+                            target.moveTo(-sz * 0.4, 0);
+                            target.lineTo(0, -sz * 0.35);
+                            target.lineTo(sz * 0.5, sz * 0.25);
+                            if (!isShad) {
+                                target.lineStyle(0);
+                                target.beginFill(0x0f172a, 1.0);
+                                target.drawCircle(0, -sz * 0.35, 1.6);
+                                target.endFill();
+                            }
+                        }
+                    };
+                    drawCrab(g, false);
+                    if (sg) drawCrab(sg, true);
+                    cache.hasDrawnOnce = true;
+                }
+                g.visible = true;
+                g.position.set(head.x, head.y);
+                g.rotation = piece.angle || 0;
+                g.scale.set(zScale);
+                g.alpha = pieceAlpha;
+                if (sg) {
+                    sg.visible = dynShadows;
+                    sg.position.set(head.x + shadOffX, head.y + shadOffY);
+                    sg.rotation = piece.angle || 0;
+                    sg.scale.set(zScale);
+                    sg.alpha = pieceShadAlpha;
+                }
+                return;
+            }
+
+            // Fish ragdoll spine polygon (world-relative to piece.x, piece.y)
+            const pal = piece.palette || { head: '#38bdf8', body: '#0284c7', fin: '#0369a1', belly: '#7dd3fc' };
+            const nLen = piece.nodes.length;
+            const ox = piece.x, oy = piece.y;
+            const segAngles = this._fishAnglesScratch;
+            const leftPts = this._fishLeftScratch;
+            const rightPts = this._fishRightScratch;
+            segAngles.length = nLen;
+            for (let i = 0; i < nLen; i++) {
+                if (i === 0 && nLen > 1) segAngles[i] = Math.atan2(piece.nodes[0].y - piece.nodes[1].y, piece.nodes[0].x - piece.nodes[1].x);
+                else if (i > 0) segAngles[i] = Math.atan2(piece.nodes[i - 1].y - piece.nodes[i].y, piece.nodes[i - 1].x - piece.nodes[i].x);
+                else segAngles[i] = piece.angle || 0;
+
+                const ang = segAngles[i], nx = -Math.sin(ang), ny = Math.cos(ang), rad = Math.max(3.5, piece.nodes[i].radius || 6);
+                if (!leftPts[i]) leftPts[i] = { x: 0, y: 0 };
+                if (!rightPts[i]) rightPts[i] = { x: 0, y: 0 };
+                leftPts[i].x = (piece.nodes[i].x - ox) - nx * rad; leftPts[i].y = (piece.nodes[i].y - oy) - ny * rad;
+                rightPts[i].x = (piece.nodes[i].x - ox) + nx * rad; rightPts[i].y = (piece.nodes[i].y - oy) + ny * rad;
+            }
+
+            const bodyHex = hexToNumber(pal.body, 0x0284c7);
+            const finHex = hexToNumber(pal.fin, 0x0369a1);
+            const traceFish = (target, colHex, strokeHex, lineW) => {
+                target.clear();
+                target.lineStyle(lineW, strokeHex, 1.0);
+                target.beginFill(colHex, 1.0);
+                if (piece.hasHead) {
+                    const hn = piece.nodes[0], ha = segAngles[0];
+                    target.moveTo((hn.x - ox) + Math.cos(ha) * (hn.radius * 1.25), (hn.y - oy) + Math.sin(ha) * (hn.radius * 1.25));
+                } else {
+                    target.moveTo(leftPts[0].x, leftPts[0].y);
+                }
+                for (let p = 0; p < nLen; p++) target.lineTo(leftPts[p].x, leftPts[p].y);
+                if (piece.hasTail) target.lineTo(piece.nodes[nLen - 1].x - ox, piece.nodes[nLen - 1].y - oy);
+                for (let p = nLen - 1; p >= 0; p--) target.lineTo(rightPts[p].x, rightPts[p].y);
+                target.closePath();
+                target.endFill();
+                for (let s = 0; s < nLen; s++) {
+                    target.lineStyle(0); target.beginFill(colHex, 1.0);
+                    target.drawCircle(piece.nodes[s].x - ox, piece.nodes[s].y - oy, (piece.nodes[s].radius || 6) * 0.94);
+                    target.endFill();
+                }
+            };
+            traceFish(g, bodyHex, finHex, 1.3);
+            if (pal.belly && nLen >= 2) {
+                g.lineStyle(1.4, hexToNumber(pal.belly, 0x7dd3fc), 1.0);
+                g.moveTo(piece.nodes[0].x - ox, piece.nodes[0].y - oy);
+                for (let s = 1; s < nLen; s++) g.lineTo(piece.nodes[s].x - ox, piece.nodes[s].y - oy);
+            }
+            if (piece.hasHead) {
+                const hn = piece.nodes[0], ha = segAngles[0], hr = hn.radius || 6;
+                g.lineStyle(0); g.beginFill(hexToNumber(pal.head, 0x38bdf8), 1.0);
+                g.drawCircle(hn.x - ox + Math.cos(ha) * 1.5, hn.y - oy + Math.sin(ha) * 1.5, hr * 0.85); g.endFill();
+                g.beginFill(0x0f172a, 1.0);
+                g.drawCircle((hn.x - ox) + Math.cos(ha + 0.6) * (hr * 0.55), (hn.y - oy) + Math.sin(ha + 0.6) * (hr * 0.55), 1.4); g.endFill();
+            }
+            if (piece.hasTail) {
+                const tn = piece.nodes[nLen - 1], ta = segAngles[nLen - 1], fl = (tn.radius || 5) * 2.3;
+                const tx = tn.x - ox, ty = tn.y - oy;
+                g.lineStyle(0); g.beginFill(finHex, 1.0);
+                g.moveTo(tx, ty);
+                g.lineTo(tx - Math.cos(ta - 0.55) * fl, ty - Math.sin(ta - 0.55) * fl);
+                g.lineTo(tx - Math.cos(ta) * (fl * 0.68), ty - Math.sin(ta) * (fl * 0.68));
+                g.lineTo(tx - Math.cos(ta + 0.55) * fl, ty - Math.sin(ta + 0.55) * fl);
+                g.closePath(); g.endFill();
+            }
+            const cn = piece.hasHead ? piece.nodes[nLen - 1] : piece.nodes[0];
+            g.lineStyle(1.0, 0x991b1b, 1.0); g.beginFill(0xdc2626, 1.0);
+            g.drawCircle(cn.x - ox, cn.y - oy, (cn.radius || 5) * 0.72); g.endFill();
+            g.visible = true; g.position.set(ox, oy); g.rotation = 0; g.scale.set(zScale); g.alpha = pieceAlpha;
+
+            if (sg) {
+                traceFish(sg, 0x0f172a, 0x0f172a, 0);
+                sg.visible = dynShadows; sg.position.set(ox + shadOffX, oy + shadOffY); sg.rotation = 0; sg.scale.set(zScale); sg.alpha = pieceShadAlpha;
+            }
+        }
+
+        _drawHeadHud(piece, headX, headY) {
+            if (!this.hudGraphics || !piece.hasHead || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isMineralFragment || piece.hasBurstIntoOrbs) return;
+            if (!piece.maxCharges || piece.maxCharges <= 0) return;
+            const hg = this.hudGraphics;
+            if (piece.isRobo) {
+                const posX = headX + 36, tankW = 12, tankH = 44, startY = headY - tankH / 2;
+                const ratio = Math.max(0, Math.min(1.0, (typeof piece.fuel === 'number' ? piece.fuel : ((piece.chargeMeter || 0) / piece.maxCharges) * 100) / (piece.maxFuel || 100)));
+                hg.lineStyle(1.4, 0x1e293b, 0.90);
+                hg.beginFill(0x0f172a, 0.80);
+                hg.drawRoundedRect(posX, startY, tankW, tankH, 4);
+                hg.endFill();
+                if (ratio > 0.005) {
+                    const innerH = (tankH - 8) * ratio;
+                    hg.lineStyle(0);
+                    hg.beginFill(ratio > 0.30 ? 0xf97316 : 0xef4444, 0.90);
+                    hg.drawRoundedRect(posX + 1.5, startY + tankH - 4 - innerH, tankW - 3, innerH, 2);
+                    hg.endFill();
+                }
+                return;
+            }
+            const sqSize = 10, gap = 5, totalH = piece.maxCharges * sqSize + (piece.maxCharges - 1) * gap;
+            const posX = headX + 36, startY = headY - totalH / 2;
+            for (let i = 0; i < piece.maxCharges; i++) {
+                const sqY = startY + i * (sqSize + gap);
+                const isCharged = (piece.chargeMeter || 0) >= (i + 1);
+                let fillCol = 0xffffff, strokeCol = 0x111111, emptyCol = 0x4b5563;
+                if (piece.team === 1 && !piece.isPlayer) { fillCol = 0x38bdf8; strokeCol = 0x0369a1; emptyCol = 0x1e293b; }
+                else if (piece.team === 2) { fillCol = 0xef4444; strokeCol = 0x991b1b; emptyCol = 0x1e293b; }
+                hg.lineStyle(1.6, strokeCol, 1.0);
+                hg.beginFill(isCharged ? fillCol : emptyCol, 1.0);
+                hg.drawRect(posX, sqY, sqSize, sqSize);
+                hg.endFill();
+            }
+        }
+
+        updateRagdolls(camera, width, height, piecesList = null) {
+            if (this.dazeGraphics) this.dazeGraphics.clear();
+            if (this.hudGraphics) this.hudGraphics.clear();
+            const list = piecesList || (typeof ragdollPieces !== 'undefined' ? ragdollPieces : null);
+            if (!list) return;
+            const pad = 240;
+            const viewL = camera.x - pad;
+            const viewR = camera.x + width + pad;
+            const viewT = camera.y - pad;
+            const viewB = camera.y + height + pad;
+
+            const dazeEnabled = (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled);
+            const orbTime = Date.now() * 0.005;
+            let hasDazeStarsDrawn = false;
+
+            const seenPieces = this._seenPieces;
+            seenPieces.clear();
+
+            for (let i = 0; i < list.length; i++) {
+                const piece = list[i];
+                if ((piece.life <= 0 && !piece.isDematerializing && !piece.isSwimmingToWall) || !piece.nodes || piece.nodes.length === 0) continue;
+                seenPieces.add(piece);
+
+                const isVisible = (piece.x >= viewL && piece.x <= viewR && piece.y >= viewT && piece.y <= viewB);
+
+                let cache = this.activeRagdollCaches.get(piece);
+                if (!cache) {
+                    cache = {
+                        boxSize: calculateRagdollBoxSize(piece),
+                        nativeGroup: null,
+                        gfx: null,
+                        shadowGfx: null,
+                        hasDrawnOnce: false,
+                        isSettled: false
+                    };
+                    this.activeRagdollCaches.set(piece, cache);
+                }
+
+                if (!isVisible || piece.hasBurstIntoOrbs) {
+                    if (cache.gfx) cache.gfx.visible = false;
+                    if (cache.shadowGfx) cache.shadowGfx.visible = false;
+                    if (this.meshRenderer) this.meshRenderer.hideNativeWhale(cache);
+                    continue;
+                }
+
+                const headNode = piece.nodes[0] || piece;
+                const corpseAlpha = (piece.corpseAlpha !== undefined) ? Math.max(0, Math.min(1.0, piece.corpseAlpha)) : 1.0;
+                const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0))));
+                const zLowerRatio = 1.0 - Math.pow(sinkProgress, 1.25);
+                const zScale = 1.0 - 0.07 * zLowerRatio;
+
+                const floorOffsetRatio = 0.38;
+                const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
+                const offX = 10 * currentElev;
+                const offY = 14 * currentElev;
+                const fadeAlpha = (piece.isDematerializing ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0) * corpseAlpha;
+                const contactDarken = 1.0 + (1.0 - sinkProgress) * 0.25;
+                const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
+                const pieceShadAlpha = Math.max(0.02, Math.min(0.55, gOpacity * 0.75 * contactDarken * fadeAlpha));
+                const shadZScale = zScale * (1.0 + 0.015 * sinkProgress);
+
+                const isSimplePiece = Boolean(piece.isMineralFragment || piece.isFishRagdoll || piece.isCrabRagdoll);
+                let targetDisplay = null;
+
+                if (isSimplePiece) {
+                    this._drawSimpleVectorPiece(cache, piece, corpseAlpha, offX, offY, pieceShadAlpha, zScale);
+                    targetDisplay = cache.gfx;
+                } else if (this.meshRenderer && this.ragdollLayer) {
+                    piece._isRagdollPiece = true;
+                    piece.corpseAlpha = corpseAlpha;
+                    const ok = this.meshRenderer.syncNativeWhale(
+                        cache, piece, this.ragdollLayer, this.shadowLayer,
+                        zScale, offX, offY, pieceShadAlpha, shadZScale,
+                        false, false
+                    );
+                    if (ok && cache.nativeGroup && cache.nativeGroup.container) {
+                        cache.nativeGroup.container.alpha = corpseAlpha;
+                        targetDisplay = cache.nativeGroup.container;
+                    }
+                }
+
+                // Pure WebGL GLSL XP Dissolve Shader (scoped tight filterArea per GEMINI.md FBO scissoring rule)
+                if (targetDisplay) {
+                    if (piece.isDematerializing && this.xpDissolveFilter) {
+                        const p = Math.max(0, Math.min(1.0, 1.0 - (piece.dematerializeTimer / piece.dematerializeDuration)));
+                        const nowSec = (typeof performance !== 'undefined' && performance.now ? performance.now() * 0.001 : Date.now() * 0.001);
+                        let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+                        const padFbo = (piece.baseWidth || 28) * 2.5 + 48;
+                        for (let ni = 0; ni < piece.nodes.length; ni++) {
+                            const nd = piece.nodes[ni];
+                            if (nd.x < minX) minX = nd.x;
+                            if (nd.y < minY) minY = nd.y;
+                            if (nd.x > maxX) maxX = nd.x;
+                            if (nd.y > maxY) maxY = nd.y;
+                        }
+                        const sx = Math.max(0, Math.floor((minX - camera.x - padFbo)));
+                        const sy = Math.max(0, Math.floor((minY - camera.y - padFbo)));
+                        const sr = Math.min(width, Math.ceil((maxX - camera.x + padFbo)));
+                        const sb = Math.min(height, Math.ceil((maxY - camera.y + padFbo)));
+                        const sw = Math.max(16, sr - sx);
+                        const sh = Math.max(16, sb - sy);
+
+                        this.xpDissolveFilter.uniforms.uTime = nowSec;
+                        this.xpDissolveFilter.uniforms.uPulsePhase = piece.dematerializePulsePhase || 0;
+                        this.xpDissolveFilter.uniforms.uProgress = p;
+                        this.xpDissolveFilter.uniforms.uResolution = [sw, sh];
+                        if (this._xpFilterRect) {
+                            this._xpFilterRect.x = sx;
+                            this._xpFilterRect.y = sy;
+                            this._xpFilterRect.width = sw;
+                            this._xpFilterRect.height = sh;
+                            targetDisplay.filterArea = this._xpFilterRect;
+                        }
+                        if (targetDisplay.filters !== this._xpFilterArray) {
+                            targetDisplay.filters = this._xpFilterArray;
+                        }
+                    } else if (targetDisplay.filters) {
+                        targetDisplay.filters = null;
+                        targetDisplay.filterArea = null;
+                    }
+                }
+
+                this._drawHeadHud(piece, headNode.x, headNode.y);
+
+                if (dazeEnabled && piece.hasPermanentDaze && piece.hasHead && !piece.isMothership && this.dazeGraphics && corpseAlpha > 0.01) {
+                    const headX = headNode.x;
+                    const headY = headNode.y;
+                    this.dazeGraphics.lineStyle(1.0, 0xca8a04, corpseAlpha);
+                    this.dazeGraphics.beginFill(0xfde047, corpseAlpha);
+                    for (let st = 0; st < 3; st++) {
+                        const starAng = orbTime + (st * Math.PI * 2 / 3);
+                        const starX = headX + Math.cos(starAng) * 26;
+                        const starY = headY + Math.sin(starAng) * 14 - 15;
+                        this.dazeGraphics.drawCircle(starX, starY, 3.5);
+                    }
+                    this.dazeGraphics.endFill();
+                    hasDazeStarsDrawn = true;
+                }
+            }
+
+            if (hasDazeStarsDrawn && this.dazeGraphics && this.ragdollLayer && this.ragdollLayer.children && typeof this.ragdollLayer.setChildIndex === 'function') {
+                const topIdx = this.ragdollLayer.children.length - 1;
+                if (this.ragdollLayer.children[topIdx] !== this.dazeGraphics) {
+                    this.ragdollLayer.setChildIndex(this.dazeGraphics, topIdx);
+                }
+            }
+
+            // Cleanup expired ragdolls (Zero-allocation reusable callback)
+            const ragdollPrune = this._pruneScratch;
+            ragdollPrune.length = 0;
+            this.activeRagdollCaches.forEach(this._pruneRagdollCb);
+            for (let i = 0; i < ragdollPrune.length; i++) {
+                const piece = ragdollPrune[i];
+                const cache = this.activeRagdollCaches.get(piece);
+                if (cache) {
+                    if (cache.gfx) {
+                        if (this.ragdollLayer && typeof this.ragdollLayer.removeChild === 'function') this.ragdollLayer.removeChild(cache.gfx);
+                        if (typeof cache.gfx.destroy === 'function') cache.gfx.destroy({ children: true });
+                    }
+                    if (cache.shadowGfx) {
+                        if (this.shadowLayer && typeof this.shadowLayer.removeChild === 'function') this.shadowLayer.removeChild(cache.shadowGfx);
+                        if (typeof cache.shadowGfx.destroy === 'function') cache.shadowGfx.destroy({ children: true });
+                    }
+                    if (cache.nativeGroup && this.meshRenderer) {
+                        this.meshRenderer.destroyNativeWhale(cache, this.ragdollLayer, this.shadowLayer);
+                    }
+                    this.activeRagdollCaches.delete(piece);
+                }
+            }
+        }
+
+        renderRagdollShadow(ctx, piece) {
+            const baseShadX = 10;
+            const baseShadY = 14;
+            const floorOffsetRatio = 0.38;
+            const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0))));
+            const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
+            const offX = baseShadX * currentElev;
+            const offY = baseShadY * currentElev;
+
+            const fadeAlpha = piece.isDematerializing ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0;
+            const contactDarken = 1.0 + (1.0 - sinkProgress) * 0.25;
+            const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
+            const pieceShadAlpha = Math.max(0.02, Math.min(0.55, gOpacity * 0.75 * contactDarken * fadeAlpha));
+            const pieceShadColor = `rgba(15, 23, 42, ${pieceShadAlpha})`;
+
+            this._tempShadowNodes.length = piece.nodes.length;
+            for (let nIdx = 0; nIdx < piece.nodes.length; nIdx++) {
+                const n = piece.nodes[nIdx];
+                if (!this._tempShadowNodes[nIdx]) this._tempShadowNodes[nIdx] = { x: 0, y: 0, radius: 0, angle: 0 };
+                this._tempShadowNodes[nIdx].x = n.x + offX;
+                this._tempShadowNodes[nIdx].y = n.y + offY;
+                this._tempShadowNodes[nIdx].radius = n.radius;
+                this._tempShadowNodes[nIdx].angle = n.angle;
+            }
+
+            if (piece.hasFins && !piece.isMothership && piece.nodes.length >= 2 && (typeof finsEnabled === 'undefined' || finsEnabled)) {
+                const finNodeIdx = Math.min(piece.nodes.length - 1, Math.max(0, piece.finNodeIndex !== undefined ? piece.finNodeIndex : (piece.hasHead ? 2 : 1)));
+                if (typeof drawNarwhalPectoralFins === 'function') {
+                    drawNarwhalPectoralFins(ctx, this._tempShadowNodes, piece.nodes[0].angle !== undefined ? piece.nodes[0].angle : piece.angle, piece.baseWidth, pieceShadColor, 1.48, 1.48, { isShadow: true, nodeIndex: finNodeIdx });
+                }
+            }
+
+            if (typeof drawNarwhalSilhouette === 'function') {
+                drawNarwhalSilhouette(ctx, this._tempShadowNodes, pieceShadColor, {
+                    hasHead: piece.hasHead,
+                    hasTail: piece.hasTail,
+                    facingAngle: piece.nodes[0].angle !== undefined ? piece.nodes[0].angle : piece.angle,
+                    isShadow: true
+                });
+            }
+
+            if (piece.hasHead && !piece.isMothership && piece.tuskLength > 0 && piece.nodes.length >= 1) {
+                const head = this._tempShadowNodes[0];
+                const facing = piece.nodes[0].angle !== undefined ? piece.nodes[0].angle : piece.angle;
+                const snoutDist = head.radius * 0.85;
+                const rootX = head.x + Math.cos(facing) * snoutDist;
+                const rootY = head.y + Math.sin(facing) * snoutDist;
+                const tipX = rootX + Math.cos(facing) * piece.tuskLength;
+                const tipY = rootY + Math.sin(facing) * piece.tuskLength;
+                ctx.strokeStyle = pieceShadColor;
+                ctx.lineWidth = piece.baseWidth * 0.28;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(rootX, rootY);
+                ctx.lineTo(tipX, tipY);
+                ctx.stroke();
+            }
+        }
+
+        destroy() {
+            if (this.dazeGraphics) {
+                if (this.ragdollLayer && typeof this.ragdollLayer.removeChild === 'function') this.ragdollLayer.removeChild(this.dazeGraphics);
+                if (typeof this.dazeGraphics.destroy === 'function') this.dazeGraphics.destroy();
+                this.dazeGraphics = null;
+            }
+            if (this.hudGraphics) {
+                if (this.ragdollLayer && typeof this.ragdollLayer.removeChild === 'function') this.ragdollLayer.removeChild(this.hudGraphics);
+                if (typeof this.hudGraphics.destroy === 'function') this.hudGraphics.destroy();
+                this.hudGraphics = null;
+            }
+            for (const cache of this.activeRagdollCaches.values()) {
+                if (cache.gfx) {
+                    if (this.ragdollLayer && typeof this.ragdollLayer.removeChild === 'function') this.ragdollLayer.removeChild(cache.gfx);
+                    if (typeof cache.gfx.destroy === 'function') cache.gfx.destroy({ children: true });
+                }
+                if (cache.shadowGfx) {
+                    if (this.shadowLayer && typeof this.shadowLayer.removeChild === 'function') this.shadowLayer.removeChild(cache.shadowGfx);
+                    if (typeof cache.shadowGfx.destroy === 'function') cache.shadowGfx.destroy({ children: true });
+                }
+                if (cache.nativeGroup && this.meshRenderer) {
+                    this.meshRenderer.destroyNativeWhale(cache, this.ragdollLayer, this.shadowLayer);
+                }
+            }
+            this.activeRagdollCaches.clear();
+            this.xpDissolveFilter = null;
+            this._xpFilterArray = null;
+        }
+    }
+
+    PixiRagdollManager.calculateRagdollBoxSize = calculateRagdollBoxSize;
+    return PixiRagdollManager;
+}));

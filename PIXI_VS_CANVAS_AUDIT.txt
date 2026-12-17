@@ -1,0 +1,234 @@
+================================================================================
+NARWHALE 1.4.4: PIXIJS WEBGL VS CANVAS 2D SYSTEM AUDIT & ARCHITECTURE SPEC
+================================================================================
+Document Version: 1.0.0
+Date: October 24, 2026
+Purpose: Comprehensive audit of all rendering, FX, shaders, and entity systems
+         identifying what is implemented in Native PixiJS (WebGL), what operates
+         as Hybrid Raster-to-Texture, and what remains in Canvas 2D / DOM.
+
+--------------------------------------------------------------------------------
+1. ARCHITECTURE OVERVIEW & HYBRID STRATEGY
+--------------------------------------------------------------------------------
+The game operates on a high-throughput hybrid rendering pipeline designed to
+transition Narwhale.io from legacy Canvas 2D to hardware-accelerated PixiJS (WebGL).
+
+- Active WebGL Pipeline: Managed by `RendererPixi` (js/renderer_pixi.js) and 6
+  modular subsystem managers (js/pixi/pixi_*.js) rendering to #pixiCanvas.
+- Canvas 2D Fallback Pipeline: Maintained in full in js/main.js & js/rendering.js
+  rendering to #gameCanvas (opacity: 0 when Pixi is active, automatically
+  restored to opacity: 1 if WebGL fails or is toggled off).
+- Regression Stability: All 285 automated regression tests pass against this dual
+  architecture without logic, AI, or physics changes.
+
+--------------------------------------------------------------------------------
+2. 100% NATIVE PIXIJS (WEBGL GPU ACCELERATED)
+--------------------------------------------------------------------------------
+These features are rendered directly by PixiJS on the GPU without intermediate
+Canvas 2D drawing loops during gameplay:
+
+A. GPU Particle Containers (High-Throughput Batching):
+   1. Blood Droplets (4,000 capacity ParticleContainer):
+      - Atlas-baked textures (blood smear teardrop & circular dot/puddle).
+      - GPU-batched matrix transforms, alpha dissipation, and dynamic tinting.
+      - Zero per-frame CPU heap allocations.
+   2. Bubble Particles (2,000 capacity ParticleContainer):
+      - Atlas-baked iridescent bubbles and cavitation burst shockwaves.
+      - GPU-batched scaling, wobble rotation, and alpha dissipation.
+      - Zero per-frame CPU heap allocations.
+   3. Silt / Benthic Sediment (1,500 capacity ParticleContainer):
+      - 4 distinct sand grain/texture profiles (coarse, vortex spiral, dense clump,
+        and soft cloud).
+      - GPU-batched positioning, rotation, and fading.
+
+B. Native Vector Geometry (PIXI.Graphics with ADD Blend Mode):
+   4. Tusk Slipstream Crescent Ribbon FX:
+      - Dedicated PIXI.Graphics node with PIXI.BLEND_MODES.ADD in fxLayer.
+      - 12-frame rolling ring buffer tracking tusk tip and base in world coordinates.
+      - Tusk-to-tusk collision activation gate: Strictly unlocked for 2 seconds
+        following a clash strike; turning during this window activates the swoosh ribbon.
+      - Catmull-Rom spline interpolation eliminating sharp polygonal kinks.
+      - Teardrop width profile: profile = sin(t^0.45 * PI) (starts sharp at tip t=0,
+        swells to max at t=0.25, tapers to point at tail t=1.0).
+      - Dual-layer blade: Outer pale ice-cyan arc (0xC8F6FF, 26px max width) +
+        inner pure white razor edge (0xFFFFFF, 9px max width).
+   5. Dedicated Tusk Clash Strike FX (Fat Crescent with Motion Trail):
+      - Rendered natively in PIXI.Graphics with wide fat crescent profile (19px
+        belly thickness, R=38px), soft cyan root glow aura, and 2 trailing motion
+        trail crescent echoes.
+      - Animates at collision coordinates for 1.4 seconds. Exactly 1 crescent
+        rendered per strike.
+   6. Animated Sword Strike Slice FX (Tusk-to-Body Only):
+      - Rendered natively in PIXI.Graphics with segment-color fill, velocity-proportional
+        thickness, thin black outline, crescent woosh decay, and trailing blur echos.
+   7. Electric Lightning Arcs:
+      - Rendered natively in PIXI.Graphics with recursive fractal jagged segments,
+        plasma core filaments, and random micro-jitter.
+   7. Antenna Rays & Beacons:
+      - Rendered natively in PIXI.Graphics.
+   8. Whale Dash Blur Ghost Trails:
+      - Speed-proportional motion blur trailing echos rendered natively in
+        PIXI.Graphics with segment attenuation and speed scaling.
+   9. Arena Boundary Border:
+      - Rendered natively in PIXI.Graphics with inner/outer themed border lines.
+
+C. Underwater Fauna (Wildlife):
+   10. Mechanical IK Crabs:
+       - 100% native PIXI.Graphics vector rendering.
+       - 6 articulated 2-segment inverse kinematics (IK) walking legs with knee
+         rivets, lifting step cycles, and mechanical pistons.
+       - Articulated chelae pincer claws with dynamic snapping dactyls.
+       - Directional eyestalks and ground contact shadows.
+   11. Tropical Schooling Fish:
+       - 100% native PIXI.Graphics vector rendering.
+       - Hydrodynamic multi-segment spine hull.
+       - Fluttering forked caudal tails, water-drag swept pectoral fins, sclera eyes,
+         and depth-projected shadows.
+
+D. Sea Foliage (Dynamic Dual-Layer Depth Occlusion):
+   12. Sea Grass:
+       - 100% native PIXI.Graphics vector rendering with quadratic swaying curves.
+   13. Sea Kelp Stalks:
+       - 100% native PIXI.Graphics vector rendering with multi-joint stem nodes,
+         swaying canopy bulbs, and side leaves.
+   14. Foliage Depth Occlusion:
+       - Dual-layer rendering: Background foliage renders beneath whales, while a
+         configurable percentage (foliageOverWhalesRatio) renders in the foreground
+         above whales.
+
+E. WebGL Post-Processing Shaders & Screen Overlays:
+   15. Native WebGL GLSL Vignette Shader:
+       - Custom PIXI.Filter fragment shader running on the GPU.
+       - Aspect-ratio corrected Hermite radial depth darkening.
+       - Runtime configurable: intensity, radius, softness, and color.
+   16. Native WebGL GLSL Water Light Warp / Refraction Shader:
+       - Custom PIXI.Filter fragment shader simulating aquatic light bending,
+         refraction waves, and caustics distortion.
+   17. Screen Water Shader Profiles:
+       - 3 procedural profiles (Turbulent Surf, Sunlit Reef Caustics, Abyssal God-rays).
+       - Floating marine snow particulate drifts with phase oscillation.
+   18. Dynamic Point Light Bloom & Cast Shadows:
+       - Point light bloom and directional obstacle shadow casting rendered natively
+         via PIXI.Graphics in shadowLayer.
+
+F. World-Space Telemetry Policy:
+   19. No Overhead Entity Text Popups:
+       - Per GEMINI.md Visual Feedback & UI Design Standards, overhead world-space
+         floating text popups above whales, mines, or obstacles are prohibited.
+       - State feedback (daze stars/orbs, shields, dodgeball charge, fuel, impacts)
+         is rendered exclusively via WebGL FX, entity shaders, audio, and screen-space HUD.
+   20. Dodgeball Mode & Harpoon WebGL Layers:
+       - SpeedBall afterimage echoes, ball shadows, cursor reticles, trajectory dashes,
+         tusk scrape brushes, and Dodgeball Hit Star Burst FX render via PixiOverlayManager
+         and PixiCombatVfxManager (`js/pixi/`).
+       - Corpse permanent daze orbs render natively via `PixiRagdollManager.dazeGraphics`.
+
+--------------------------------------------------------------------------------
+3. HYBRID RASTER-TO-TEXTURE (CANVAS 2D PROCEDURAL -> PIXIJS GPU SPRITES)
+--------------------------------------------------------------------------------
+These entities use Canvas 2D rendering routines to draw their intricate procedural
+geometry, but are uploaded to GPU Textures and managed as PIXI.Sprite nodes inside
+the PixiJS scene graph (benefiting from GPU matrix transforms, 3D Z-elevation scaling,
+and GPU-tinted shadow projection):
+
+A. Living Narwhals (Tiered Native WebGL + Tight-Rect Hybrid):
+   - Standard Organic Whales: Rendered natively on GPU via `PixiWhaleMeshRenderer`
+     (`PIXI.SimpleRope` spine strip + pre-baked fins, fluke, borderless eyes,
+     ivory tusk, and pooled ADD-blended shield aura) with ZERO per-frame Canvas2D
+     rasterization or `texSubImage2D` bus transfers.
+   - Complex Skins (Robo plates, Mothership, Zombie viscera, Hats/Scars, Dodgeball
+     Jerseys, Tusk Decals): Tight-rect dirty-bounded Canvas2D buffer (`ent.draw`)
+     using zero-alloc scratches and pre-baked glow stamps (`drawGlowStamp`, zero
+     `ctx.shadowBlur`), uploaded to `PIXI.Sprite` + GPU-tinted shadow sprite.
+
+B. Severed Ragdoll Pieces:
+   - Sliced whale segments, severed heads, and intact corpses rendered each frame
+     via piece.draw(cache.ctx2d) into an offscreen canvas.
+   - Utilizes banded vertebrae bones (drawBandedBone) and gibs (renderSegmentGibs).
+   - Uploaded to PIXI.Texture and rendered as PIXI.Sprite in ragdollLayer with
+     gravitational seabed descent shadows.
+
+C. Obstacles (Walls, Coral, Rocks, Sunken Ships):
+   - Baked once upon creation onto an offscreen canvas (obs.cacheSprite()).
+   - Uploaded to PIXI.Texture and managed as persistent PIXI.Sprite in propLayer.
+   - Zero per-frame canvas re-draws during gameplay.
+
+D. Mineral Deposits (Crystals):
+   - Rendered onto an offscreen canvas and cached.
+   - Re-rasterized only when dirty (dep.isDirty, damage hit flash, or grace period).
+   - Uploaded to PIXI.Texture and displayed as PIXI.Sprite in whaleLayer.
+
+E. Arena Floor Chunks (Sand Dunes, Caustic Grid, Deep Sea Trench):
+   - 4 large arena quadrants baked via Canvas 2D (drawThemeArenaFloor) to offscreen
+     canvases on startup / theme switch.
+   - Uploaded to PIXI.Texture and rendered as 4 PIXI.Sprite chunks in floorLayer.
+
+F. Environment Decor Chunks (Pebbles, Starfish, Seashells):
+   - Pre-baked via Canvas 2D (buildDecorChunks) into offscreen canvases.
+   - Uploaded to PIXI.Texture and rendered as PIXI.Sprite chunks in propLayer.
+
+--------------------------------------------------------------------------------
+4. NOT IN PIXIJS (OUTSIDE PIXIJS WEBGL)
+--------------------------------------------------------------------------------
+These systems are completely outside the PixiJS WebGL renderer:
+
+A. DOM HTML5 & Tailwind CSS UI:
+   - Main menu, pause menu, bootup preference wizard, themes menu, sliders,
+     faction selection, controls guide, and in-game HUD (leaderboard table,
+     health bar, stamina/dash squares, kill feed).
+   - Rendered natively by the browser DOM over the top of the canvas layers.
+
+B. Placement Mode Text Overlay:
+   - While the placement mode targeting circle cursor is drawn in PixiJS, the
+     informational text ("Multi-Deploy: ... [L-Click: Spawn]") is rendered via
+     Canvas 2D text rendering in the overlay path.
+
+C. Legacy Canvas 2D Fallback Engine:
+   - The original pure Canvas 2D rendering loop in js/main.js (drawArenaBackground,
+     shadows, particle loops, and entity drawing) is fully maintained on #gameCanvas
+     for headless testing, legacy browsers, and fallback if WebGL is unavailable.
+
+--------------------------------------------------------------------------------
+5. SUMMARY MATRIX: PIXI VS CANVAS 2D
+--------------------------------------------------------------------------------
+Feature / Component            | Native PixiJS (WebGL) | Hybrid (Raster->Tex) | Canvas 2D Only
+--------------------------------------------------------------------------------
+Blood Particles                | YES (ParticleContainer)| NO                   | Fallback only
+Bubble Particles               | YES (ParticleContainer)| NO                   | Fallback only
+Silt / Sediment Particles      | YES (ParticleContainer)| NO                   | Fallback only
+Tusk Slipstream Ribbon FX      | YES (PIXI.Graphics)    | NO                   | Fallback only
+Tusk Clash Strike FX           | YES (PIXI.Graphics)    | NO                   | Fallback only
+Animated Sword Slice FX (Body) | YES (PIXI.Graphics)    | NO                   | Fallback only
+Electric Lightning Arcs        | YES (PIXI.Graphics)    | NO                   | Fallback only
+Antenna Rays                   | YES (PIXI.Graphics)    | NO                   | Fallback only
+Dash Blur Ghost Trails         | YES (PIXI.Graphics)    | NO                   | Fallback only
+Mechanical IK Crabs            | YES (PIXI.Graphics)    | NO                   | Fallback only
+Tropical Schooling Fish        | YES (PIXI.Graphics)    | NO                   | Fallback only
+Sea Grass & Kelp Foliage       | YES (PIXI.Graphics)    | NO                   | Fallback only
+Foliage Dual-Layer Occlusion   | YES (Scene graph depth)| NO                   | Fallback only
+GLSL Vignette Shader Filter    | YES (PIXI.Filter)      | NO                   | Fallback only
+GLSL Water Warp Shader Filter  | YES (PIXI.Filter)      | NO                   | Fallback only
+Water Profiles (3 Presets)     | YES (Screen overlay)   | NO                   | Fallback only
+Point Light Bloom & Shadows    | YES (PIXI.Graphics)    | NO                   | Fallback only
+Arena Boundary Borders         | YES (PIXI.Graphics)    | NO                   | Fallback only
+Dodgeball/Harpoon Reticles/FX  | YES (PIXI.Graphics)    | NO                   | Minimal fallback
+--------------------------------------------------------------------------------
+Whale Bodies (Hull/Spine/Fins) | YES (Mesh + Hybrid)    | YES (Complex skins)  | Barebones fallback
+Whale 3D Z-Elevation Scaling   | YES (Sprite scale/pos) | YES                  | Fallback only
+Whale Hardware Sun Shadows     | YES (GPU Tint Re-use)  | YES                  | Fallback only
+Tusk Decals & Staining         | NO                     | YES (In whale tex)   | Fallback only
+Robo/Mothership Chassis        | NO                     | YES (In whale tex)   | Fallback only
+Zombie Necrotic Viscera        | NO                     | YES (In whale tex)   | Fallback only
+Ragdoll Severed Pieces         | NO                     | YES (PIXI.Sprite)    | Fallback only
+Obstacles (Rocks/Walls/Ships)  | NO                     | YES (PIXI.Sprite)    | Fallback only
+Mineral Deposits (Crystals)    | NO                     | YES (PIXI.Sprite)    | Fallback only
+Arena Floor (Dunes/Grid/Abyss) | NO                     | YES (PIXI.Sprite)    | Fallback only
+Floor Decor (Pebbles/Starfish) | NO                     | YES (PIXI.Sprite)    | Fallback only
+--------------------------------------------------------------------------------
+Game HUD & Leaderboard         | NO                     | NO                   | DOM / HTML / CSS
+Themes & Settings Menus        | NO                     | NO                   | DOM / Schema JS
+Legacy Fallback Engine         | NO                     | NO                   | Barebones fallback
+--------------------------------------------------------------------------------
+================================================================================
+END OF AUDIT
+================================================================================

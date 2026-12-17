@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+  <defs>
+    <!-- Stone texture gradient -->
+    <linearGradient id="stn1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5a6270"/>
+      <stop offset="50%" stop-color="#474e5b"/>
+      <stop offset="100%" stop-color="#383e4a"/>
+    </linearGradient>
+    <linearGradient id="stn2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4e5663"/>
+      <stop offset="50%" stop-color="#3d4450"/>
+      <stop offset="100%" stop-color="#2f3540"/>
+    </linearGradient>
+    <linearGradient id="stn3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#646d7d"/>
+      <stop offset="50%" stop-color="#515967"/>
+      <stop offset="100%" stop-color="#404754"/>
+    </linearGradient>
+    <linearGradient id="mossGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="60%" stop-color="#16a34a"/>
+      <stop offset="100%" stop-color="#14532d"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Mortar Bed / Dark Joint Background -->
+  <rect width="160" height="160" fill="#1e232b"/>
+
+  <!-- Cobblestone Pavers Layer 1 -->
+  <!-- Top-left stone -->
+  <path d="M 4 4 Q 42 2 78 5 Q 76 38 77 74 Q 40 76 5 74 Q 3 40 4 4 Z" fill="url(#stn1)" stroke="#1a1e26" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Highlight rim -->
+  <path d="M 6 6 Q 42 4 75 7" fill="none" stroke="#717a8a" stroke-width="1.2" opacity="0.6"/>
+
+  <!-- Top-right stone -->
+  <path d="M 85 5 Q 120 3 156 4 Q 155 38 156 73 Q 122 75 86 73 Q 84 39 85 5 Z" fill="url(#stn2)" stroke="#1a1e26" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M 87 7 Q 120 5 153 6" fill="none" stroke="#717a8a" stroke-width="1.2" opacity="0.5"/>
+
+  <!-- Center small stone -->
+  <path d="M 52 50 Q 82 48 108 51 Q 106 78 107 105 Q 78 108 51 106 Q 50 78 52 50 Z" fill="url(#stn3)" stroke="#1a1e26" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 54 52 Q 80 50 105 53" fill="none" stroke="#828d9f" stroke-width="1.2" opacity="0.6"/>
+
+  <!-- Bottom-left stone -->
+  <path d="M 4 82 Q 40 84 76 83 Q 75 118 76 156 Q 40 157 4 156 Q 3 120 4 82 Z" fill="url(#stn2)" stroke="#1a1e26" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M 6 84 Q 40 86 73 85" fill="none" stroke="#717a8a" stroke-width="1.2" opacity="0.5"/>
+
+  <!-- Bottom-right stone -->
+  <path d="M 84 81 Q 120 83 156 82 Q 157 120 156 156 Q 120 155 85 156 Q 83 118 84 81 Z" fill="url(#stn1)" stroke="#1a1e26" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M 86 83 Q 120 85 153 84" fill="none" stroke="#717a8a" stroke-width="1.2" opacity="0.6"/>
+
+  <!-- Surface rock fissures / cracks -->
+  <path d="M 20 22 Q 32 30 44 26 Q 50 34 58 32" fill="none" stroke="#252a33" stroke-width="1.2" opacity="0.7"/>
+  <path d="M 104 20 Q 115 32 132 30" fill="none" stroke="#252a33" stroke-width="1.2" opacity="0.7"/>
+  <path d="M 22 108 Q 38 116 52 110" fill="none" stroke="#252a33" stroke-width="1.2" opacity="0.7"/>
+  <path d="M 112 110 Q 124 125 142 120" fill="none" stroke="#252a33" stroke-width="1.2" opacity="0.7"/>
+
+  <!-- Creeping Green Moss Patches in Joints & Crevices -->
+  <!-- Center mortar cluster -->
+  <path d="M 72 68 Q 78 62 86 65 Q 94 63 92 72 Q 88 82 80 84 Q 72 80 72 68 Z" fill="url(#mossGrad)"/>
+  <circle cx="75" cy="74" r="3" fill="#4ade80" opacity="0.7"/>
+  <circle cx="85" cy="72" r="3.5" fill="#22c55e" opacity="0.8"/>
+  <circle cx="81" cy="78" r="2.5" fill="#15803d"/>
+
+  <!-- Top mortar seam moss -->
+  <path d="M 76 12 Q 82 8 86 14 Q 84 24 78 26 Q 74 20 76 12 Z" fill="url(#mossGrad)"/>
+  <circle cx="80" cy="18" r="3.2" fill="#22c55e" opacity="0.8"/>
+  <circle cx="84" cy="14" r="2" fill="#86efac" opacity="0.6"/>
+
+  <!-- Bottom mortar seam moss -->
+  <path d="M 75 138 Q 84 132 88 140 Q 86 150 78 152 Q 72 146 75 138 Z" fill="url(#mossGrad)"/>
+  <circle cx="80" cy="144" r="3" fill="#22c55e" opacity="0.8"/>
+
+  <!-- Left mortar seam moss -->
+  <path d="M 38 72 Q 44 68 50 74 Q 48 82 42 84 Q 36 80 38 72 Z" fill="url(#mossGrad)"/>
+  <circle cx="43" cy="77" r="2.8" fill="#4ade80" opacity="0.7"/>
+
+  <!-- Right mortar seam moss -->
+  <path d="M 112 73 Q 120 68 126 74 Q 124 82 118 84 Q 110 80 112 73 Z" fill="url(#mossGrad)"/>
+  <circle cx="118" cy="78" r="3.2" fill="#22c55e" opacity="0.8"/>
+  <circle cx="122" cy="74" r="2" fill="#86efac" opacity="0.6"/>
+
+  <!-- Creeping Vine Tendril with Leaves -->
+  <path d="M 40 4 Q 52 24 48 46 Q 44 64 60 76 Q 74 86 78 110 Q 80 134 68 156" fill="none" stroke="#14532d" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 40 4 Q 52 24 48 46 Q 44 64 60 76 Q 74 86 78 110 Q 80 134 68 156" fill="none" stroke="#22c55e" stroke-width="1.2" stroke-linecap="round" opacity="0.6"/>
+
+  <!-- Leaf clusters along vine -->
+  <!-- Leaf 1 -->
+  <path d="M 49 22 Q 58 18 62 26 Q 56 32 49 22 Z" fill="#22c55e" stroke="#14532d" stroke-width="0.8"/>
+  <line x1="49" y1="22" x2="57" y2="25" stroke="#15803d" stroke-width="0.6"/>
+  <!-- Leaf 2 -->
+  <path d="M 46 40 Q 36 42 34 50 Q 44 52 46 40 Z" fill="#16a34a" stroke="#14532d" stroke-width="0.8"/>
+  <!-- Leaf 3 -->
+  <path d="M 56 68 Q 66 64 68 72 Q 60 78 56 68 Z" fill="#4ade80" stroke="#14532d" stroke-width="0.8"/>
+  <!-- Leaf 4 -->
+  <path d="M 72 88 Q 82 86 84 94 Q 76 100 72 88 Z" fill="#22c55e" stroke="#14532d" stroke-width="0.8"/>
+  <!-- Leaf 5 -->
+  <path d="M 77 118 Q 88 120 86 128 Q 78 130 77 118 Z" fill="#16a34a" stroke="#14532d" stroke-width="0.8"/>
+</svg>

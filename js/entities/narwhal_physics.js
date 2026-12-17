@@ -1,0 +1,1232 @@
+// Narwhal Tick Physics Update, Antenna & Spine Kinematics
+Narwhal.prototype.update = function(dt) {
+    this.updateTick = (this.updateTick || 0) + 1;
+    if (this.isRobo && (typeof this.fuel !== 'number' || typeof this.maxFuel !== 'number')) {
+        this.makeRobo();
+    }
+    this.updateFinPhysics(dt);
+
+    if (this.isDead) {
+        // Dead narwhal emits a steady stream of bubbles from blowhole (organic only, robots don't have blowhole bubbles)
+        if (!this.isMothership && !this.isRobo && deathBubblesEnabled && this.deathBubbleTimer > 0 && (!this.isPlayer || !playerHeadRagdoll)) {
+            this.deathBubbleTimer -= dt;
+            this.deathBubbleAccum = (this.deathBubbleAccum || 0) + dt;
+            const deathInterval = 1 / Math.max(0.5, deathBubbleFrequency);
+            if (this.deathBubbleAccum >= deathInterval) {
+                this.deathBubbleAccum -= deathInterval;
+                const bh = this.getBlowholePosition();
+                const bSpd = 10 + Math.random() * 20;
+                const bx = bh.x + (Math.random() - 0.5) * 4;
+                const by = bh.y + (Math.random() - 0.5) * 4;
+                const bvx = Math.cos(bh.angle) * bSpd + (Math.random() - 0.5) * 15;
+                const bvy = -clashBubbleRiseSpeed * (0.5 + Math.random() * 0.45);
+                bubbleParticles.push((typeof getPooledBubbleParticle === 'function')
+                    ? getPooledBubbleParticle(bx, by, bvx, bvy, 0)
+                    : new BubbleParticle(bx, by, bvx, bvy, 0));
+            }
+        }
+        return;
+    }
+
+    ensureEntityVisualVariant(this);
+    if (this.isPlayer && this.visualVariant) {
+        this.visualVariant.hatType = cosmeticsPlayerHat;
+        this.visualVariant.capeType = (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') ? 0 : cosmeticsPlayerCape;
+    }
+
+    if (this.isTransforming) {
+        this.transformTimer -= dt;
+        const progress = Math.max(0, Math.min(1.0, 1.0 - (this.transformTimer / this.transformDuration)));
+        const elapsed = this.transformDuration - this.transformTimer;
+
+        // "The Death Wiggle" convulsion spin: theta = sin(t * 26.0) * 0.70
+        const convulsionAngle = Math.sin(elapsed * 26.0) * 0.70;
+        this.angle = normalizeAngle(this.angle + convulsionAngle * dt * 8.0);
+        this.vx += (Math.random() - 0.5) * 80 * dt;
+        this.vy += (Math.random() - 0.5) * 80 * dt;
+
+        // Violent Flipper Convulsions: Rapid involuntary spasms, erratic twitching, and thrashing during mutation
+        const convulseSpeed1 = 34.0;
+        const convulseSpeed2 = 52.0;
+        const spasmAmp = 0.55 + progress * 0.40; // Spasms intensify as mutation approaches peak
+        const jitterL = (Math.random() - 0.5) * 0.35;
+        const jitterR = (Math.random() - 0.5) * 0.35;
+        const spasmL = Math.sin(elapsed * convulseSpeed1) * (0.60 * spasmAmp) + Math.sin(elapsed * convulseSpeed2) * 0.25 + jitterL;
+        const spasmR = Math.sin(elapsed * convulseSpeed1 + 2.3) * (0.60 * spasmAmp) + Math.sin(elapsed * convulseSpeed2 + 1.2) * 0.25 + jitterR;
+
+        this.finAngleLeft = Math.max(0.44, Math.min(2.70, 1.57 + spasmL));
+        this.finAngleRight = Math.max(0.44, Math.min(2.70, 1.57 + spasmR));
+        this.finVelLeft = spasmL * 30.0;
+        this.finVelRight = spasmR * 30.0;
+
+        // Spore spark bursts (framerate-invariant probability)
+        const transformD60 = (dt || 0.016) * 60;
+        if (Math.random() < (1 - Math.pow(0.75, transformD60))) {
+            spawnSporeBurst(this.x, this.y, 2);
+        }
+
+        // Progressive color fade to necrotic palette
+        if (this.zombieProfile && this.zombieProfile.palette) {
+            this.color = lerpColor(this.transformOriginalColor || '#1e88e5', this.zombieProfile.palette.dorsal, progress);
+        }
+
+        this.updateSpine(dt);
+    if (this.harpoonThrashTimer > 0) {
+        this.harpoonThrashTimer = Math.max(0, this.harpoonThrashTimer - dt);
+        if (Math.random() < (1 - Math.pow(0.75, transformD60)) && typeof bubbleParticles !== 'undefined' && typeof _spawnBubble === 'function') {
+            const rndNode = (this.nodes && this.nodes.length > 0) ? this.nodes[Math.floor(Math.random() * this.nodes.length)] : this;
+            bubbleParticles.push(_spawnBubble(rndNode.x, rndNode.y, (Math.random() - 0.5) * 40, -40 - Math.random() * 40, 100));
+        }
+    }
+    this.updateSlashHistory(dt);
+
+        if (this.transformTimer <= 0) {
+            this.isTransforming = false;
+            this.makeZombie(false);
+            spawnSporeBurst(this.x, this.y, 35);
+        }
+        return;
+    }
+
+    if (this.isReinforcementAI && this.despawnTimer !== null) {
+        this.despawnTimer -= dt;
+        if (this.despawnTimer <= 3.0) this.fadeAlpha = Math.max(0, this.despawnTimer / 3.0);
+        if (this.despawnTimer <= 0) {
+            this.isDead = true;
+            return;
+        }
+    }
+
+    if (this.hitGraceTimer > 0) this.hitGraceTimer -= dt;
+    if (this.protectionTimer > 0) this.protectionTimer = Math.max(0, this.protectionTimer - dt);
+
+    // Natural & Reflex Blinking for Organic Whales
+    if (!this.isRobo && !this.isZombie) {
+        if (this.isBlinking) {
+            this.blinkElapsed += dt;
+            if (this.blinkElapsed >= this.blinkDuration) {
+                this.isBlinking = false;
+                this.blinkElapsed = 0;
+                this.blinkTimer = 5.0 + Math.random() * 5.0;
+            }
+        } else {
+            this.blinkTimer -= dt;
+            if (this.blinkTimer <= 0) {
+                this.isBlinking = true;
+                this.blinkElapsed = 0;
+                this.blinkDuration = 0.14;
+            }
+        }
+
+        // Dynamic Pupil Tracking: Cursor for Player, Closest Whale for AI
+        let targetX = 0, targetY = 0, hasTarget = false;
+        if (this.isPlayer) {
+            if (typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+                targetX = mouse.x + camera.x;
+                targetY = mouse.y + camera.y;
+                hasTarget = true;
+            }
+        } else {
+            let focus = null;
+            if (this.eyeTarget && !this.eyeTarget.isDead) {
+                if (!this.eyeTarget.state || this.eyeTarget.state !== 'CARRIED' || this.eyeTarget.carrier === this) {
+                    focus = this.eyeTarget;
+                }
+            }
+            if (!focus && this.aiTarget && !this.aiTarget.isDead) {
+                focus = this.aiTarget;
+            }
+            if (!focus && typeof entities !== 'undefined' && entities) {
+                const myTeam = this.jerseyTeam || this.team || 0;
+                let minDistSq = 1e9;
+                for (let i = 0; i < entities.length; i++) {
+                    const other = entities[i];
+                    if (other === this || other.isDead) continue;
+                    if (this.isDodgeballAI && myTeam && (other.jerseyTeam || other.team || 0) === myTeam) continue;
+                    const d2 = (other.x - this.x) * (other.x - this.x) + (other.y - this.y) * (other.y - this.y);
+                    if (d2 < minDistSq) {
+                        minDistSq = d2;
+                        focus = other;
+                    }
+                }
+            }
+            if (focus) {
+                targetX = focus.x;
+                targetY = focus.y;
+                hasTarget = true;
+            }
+        }
+
+        if (hasTarget) {
+            const dx = targetX - this.x;
+            const dy = targetY - this.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 1.0) {
+                const maxShift = 1.35;
+                const shift = Math.min(maxShift, dist * 0.02);
+                this.pupilOffsetX = (dx / dist) * shift;
+                this.pupilOffsetY = (dy / dist) * shift;
+            } else {
+                this.pupilOffsetX = Math.cos(this.angle) * 1.3;
+                this.pupilOffsetY = Math.sin(this.angle) * 1.3;
+            }
+        } else {
+            this.pupilOffsetX = Math.cos(this.angle) * 1.3;
+            this.pupilOffsetY = Math.sin(this.angle) * 1.3;
+        }
+    }
+
+    // Update organic tusk decal timer & smooth regression animation
+    if (this.tuskDecalLevel > 0) {
+        this.tuskDecalTimer -= dt;
+        if (this.tuskDecalTimer <= 0) {
+            const prevLevel = this.tuskDecalLevel;
+            let regressedColor = '#ef4444';
+            if (this.latestPlasteredColor && prevLevel >= 3) {
+                regressedColor = this.latestPlasteredColor;
+            } else if (this.tuskStainColors && this.tuskStainColors.length > 0) {
+                const colorIdx = Math.min(this.tuskStainColors.length - 1, prevLevel - 1);
+                regressedColor = this.tuskStainColors[colorIdx] || this.tuskStainColors[this.tuskStainColors.length - 1];
+            }
+
+            this.tuskDecalLevel -= 1;
+            if (this.tuskDecalLevel < 3) {
+                this.latestPlasteredColor = null;
+            }
+            if (this.tuskDecalLevel > 0) {
+                this.tuskDecalTimer = 5.0;
+            } else {
+                this.tuskDecalTimer = 0;
+            }
+
+            // Emit blood particles that are the color of the stage that's regressed from
+            if (typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodDroplets !== 'undefined' && bloodDroplets) {
+                const tusk = this.getTuskLine();
+                const dropCount = 6;
+                for (let d = 0; d < dropCount; d++) {
+                    const frac = 0.35 + (d / dropCount) * 0.65;
+                    const bx = tusk.rootX + (tusk.tipX - tusk.rootX) * frac;
+                    const by = tusk.rootY + (tusk.tipY - tusk.rootY) * frac;
+                    const spd = 35 + Math.random() * 85;
+                    const ang = this.angle + (Math.random() - 0.5) * 1.8;
+                    const drop = (typeof getPooledBloodDroplet === 'function')
+                        ? getPooledBloodDroplet(bx, by, Math.cos(ang) * spd + this.vx * 0.2, Math.sin(ang) * spd + this.vy * 0.2, regressedColor)
+                        : new BloodDroplet(bx, by, Math.cos(ang) * spd + this.vx * 0.2, Math.sin(ang) * spd + this.vy * 0.2, regressedColor);
+                    drop.size = 2.0 + Math.random() * 2.2;
+                    bloodDroplets.push(drop);
+                }
+            }
+        }
+    }
+
+    // Regression animation: smoothly fade display level down to current level
+    if (this.tuskDecalDisplayLevel > this.tuskDecalLevel) {
+        const fadeSpeed = 1.25; // Smooth decay over ~0.8s
+        this.tuskDecalDisplayLevel = Math.max(this.tuskDecalLevel, this.tuskDecalDisplayLevel - fadeSpeed * dt);
+        if (this.tuskDecalDisplayLevel <= 0.001 && this.tuskDecalLevel === 0) {
+            this.tuskDecalDisplayLevel = 0.0;
+            this.tuskStainColors = [];
+            this.latestPlasteredColor = null;
+        }
+    } else if (this.tuskDecalDisplayLevel < this.tuskDecalLevel) {
+        const expandSpeed = 3.5; // Smooth expansion over ~0.28s synchronized with stab splatter animation
+        this.tuskDecalDisplayLevel = Math.min(this.tuskDecalLevel, this.tuskDecalDisplayLevel + expandSpeed * dt);
+    }
+
+    // Update tusk impact splatter & fade animation timer (~0.35s)
+    if (this.tuskSplatterAnimTimer > 0) {
+        this.tuskSplatterAnimTimer = Math.max(0, this.tuskSplatterAnimTimer - dt);
+        if (this.tuskSplatterAnimTimer <= 0) {
+            this.tuskFadingColor = null;
+        }
+    }
+
+    // Dodgeball spin-charge & HUD force bar telemetry
+    if (this.ballPickupTimer > 0) {
+        this.ballPickupTimer = Math.max(0, this.ballPickupTimer - dt);
+    }
+    if (this.isPlayer && this.requireNewClickToThrow) {
+        if (typeof isInputDashing !== 'undefined' && !isInputDashing) {
+            this.requireNewClickToThrow = false;
+        }
+    }
+
+    if (this.heldDodgeball) {
+        this._dbHudAnimElapsed = (this._dbHudAnimElapsed || 0) + dt;
+        if (this.lastDodgeballAngle === undefined) this.lastDodgeballAngle = this.angle;
+        const normAngDiff = (typeof normalizeAngle === 'function')
+            ? normalizeAngle(this.angle - this.lastDodgeballAngle)
+            : (this.angle - this.lastDodgeballAngle);
+        const dAng = Math.abs(normAngDiff);
+        const angularSpeed = dt > 0 ? (dAng / dt) : 0;
+        this.lastDodgeballAngle = this.angle;
+
+        // Tight fast spinning threshold
+        if (angularSpeed >= 1.8) {
+            const spinIntensity = Math.min(1.0, (angularSpeed - 1.8) / 4.2);
+            this.heldDodgeball.spinCharge = Math.min(1.0, this.heldDodgeball.spinCharge + (0.35 + 0.65 * spinIntensity) * dt * 0.85);
+            this.dodgeballBarFade = Math.min(1.0, (this.dodgeballBarFade || 0) + dt / 0.35);
+            this.isDodgeballCharging = true;
+            const holdDuration = (typeof DODGEBALL_CHARGE_HOLD_DURATION !== 'undefined') ? DODGEBALL_CHARGE_HOLD_DURATION : 0.5;
+            this.dodgeballChargeHoldTimer = holdDuration;
+            if (this.heldDodgeball) this.heldDodgeball.chargeHoldTimer = holdDuration;
+        } else {
+            this.isDodgeballCharging = false;
+            if (this.dodgeballChargeHoldTimer === undefined) this.dodgeballChargeHoldTimer = 0;
+            if (this.heldDodgeball && this.heldDodgeball.chargeHoldTimer !== undefined && this.heldDodgeball.chargeHoldTimer > this.dodgeballChargeHoldTimer) {
+                this.dodgeballChargeHoldTimer = this.heldDodgeball.chargeHoldTimer;
+            }
+            if (this.dodgeballChargeHoldTimer > 0) {
+                // Energy bar keeps its charge for 0.5 seconds longer until it starts losing charge
+                if (dt <= this.dodgeballChargeHoldTimer) {
+                    this.dodgeballChargeHoldTimer -= dt;
+                    if (this.heldDodgeball) this.heldDodgeball.chargeHoldTimer = this.dodgeballChargeHoldTimer;
+                } else {
+                    const excessDt = dt - this.dodgeballChargeHoldTimer;
+                    this.dodgeballChargeHoldTimer = 0;
+                    if (this.heldDodgeball) this.heldDodgeball.chargeHoldTimer = 0;
+                    this.heldDodgeball.spinCharge = Math.max(0.0, this.heldDodgeball.spinCharge - excessDt * 0.75);
+                    if (this.heldDodgeball.spinCharge <= 0.02) {
+                        this.dodgeballBarFade = Math.max(0.0, (this.dodgeballBarFade || 0) - excessDt / 0.8);
+                    }
+                }
+            } else {
+                // Stopped spinning and 0.5s hold timer expired: charge drops and bar fades out cleanly
+                this.heldDodgeball.spinCharge = Math.max(0.0, this.heldDodgeball.spinCharge - dt * 0.75);
+                if (this.heldDodgeball.spinCharge <= 0.02) {
+                    this.dodgeballBarFade = Math.max(0.0, (this.dodgeballBarFade || 0) - dt / 0.8);
+                }
+            }
+        }
+        this._lastTrackedDbCharge = this.heldDodgeball.spinCharge || 0;
+    } else if (this.dodgeballBarFade > 0) {
+        // After firing or releasing: energy bar follows thrown ball and fades out 30% faster (2.6/s vs 2.0/s)
+        this.isDodgeballCharging = false;
+        this._dbHudAnimElapsed = (this._dbHudAnimElapsed || 0) + dt;
+        this.dodgeballBarFade = Math.max(0.0, this.dodgeballBarFade - dt * 2.6);
+        if (this.dodgeballBarFade <= 0.001) {
+            this._lastDbAnchorX = undefined;
+            this._lastDbAnchorY = undefined;
+            this.lastThrownDodgeball = null;
+        }
+    } else {
+        this.isDodgeballCharging = false;
+        this._lastTrackedDbCharge = 0.0;
+        if (!this.dodgeballDenyShakeTimer || this.dodgeballDenyShakeTimer <= 0.001) {
+            this._dbHudAnimElapsed = 0.0;
+            this._lastDbAnchorX = undefined;
+            this._lastDbAnchorY = undefined;
+        }
+    }
+
+    if (this.dodgeballDenyShakeTimer > 0) {
+        this.dodgeballDenyShakeTimer = Math.max(0, this.dodgeballDenyShakeTimer - dt);
+        this.dodgeballDenyShakeElapsed = (this.dodgeballDenyShakeElapsed || 0) + dt;
+        if (this.dodgeballDenyShakeTimer <= 0) {
+            this.dodgeballDenyShakeElapsed = 0.0;
+        }
+    }
+
+    if (this.isPlayer && typeof updateDodgeballTeammateOpacity === 'function') {
+        updateDodgeballTeammateOpacity(dt, true);
+    }
+
+    if (this.dodgeballPossessInvulnTimer > 0) {
+        this.dodgeballPossessInvulnTimer = Math.max(0.0, this.dodgeballPossessInvulnTimer - dt);
+    }
+
+    if (this.isPlayer && cheatInfiniteDashes) this.chargeMeter = this.maxCharges;
+
+    if (this.invulnTimer > 0) {
+        this.invulnTimer -= dt;
+        if (!this.isPlayer) {
+            this.vx = 0;
+            this.vy = 0;
+            this.updateSpine(dt);
+    if (this.harpoonThrashTimer > 0) {
+        this.harpoonThrashTimer = Math.max(0, this.harpoonThrashTimer - dt);
+        if (Math.random() < (1 - Math.pow(0.75, (dt || 0.016) * 60)) && typeof bubbleParticles !== 'undefined' && typeof _spawnBubble === 'function') {
+            const rndNode = (this.nodes && this.nodes.length > 0) ? this.nodes[Math.floor(Math.random() * this.nodes.length)] : this;
+            bubbleParticles.push(_spawnBubble(rndNode.x, rndNode.y, (Math.random() - 0.5) * 40, -40 - Math.random() * 40, 100));
+        }
+    }
+    this.updateSlashHistory(dt);
+            if (this.isMothership) this.updateAntenna(dt);
+            return;
+        }
+    }
+
+    if (this.bumpMemoryTimer > 0) {
+        this.bumpMemoryTimer -= dt;
+        if (this.bumpMemoryTimer <= 0) this.lastBumpedEntity = null;
+    }
+
+    if (this.disorientTimer > 0) {
+        this.disorientTimer = Math.max(0, this.disorientTimer - dt);
+        this.dazeEffectFadeTimer = 1.0;
+    } else if (this.dazeEffectFadeTimer > 0) {
+        this.dazeEffectFadeTimer = Math.max(0, this.dazeEffectFadeTimer - dt);
+    }
+    if (this._dbTuskScrapeCooldown > 0) this._dbTuskScrapeCooldown = Math.max(0, this._dbTuskScrapeCooldown - dt);
+
+    if (this.dashWindupTimer > 0) {
+        this.dashWindupTimer -= dt;
+        this.targetAngle = this.dashLockedHeading;
+        if (this.dashWindupTimer <= 0) this.dash();
+    }
+
+    if (this.retractWindupTimer > 0) {
+        this.retractWindupTimer -= dt;
+        this.targetAngle = this.retractLockedHeading;
+        if (this.retractWindupTimer <= 0) this.retract();
+    }
+
+    if (!this.isMothership) {
+        const targetLen = Math.floor(this.maxTargetSegments);
+        if (this.nodes.length < targetLen) {
+            if (this.isZombie) {
+                this.hasPermanentStump = false;
+            }
+            this.isHealing = 1;
+            // Segment regrowth is no longer auto: whales must consume XP to regrow missing segments
+            if (typeof advAutoRegenEnabled !== 'undefined' && advAutoRegenEnabled) {
+                const baseRegrow = this.isZombie ? advRegrowUndead : (this.isRobo ? advRegrowRobo : advRegrowOrganic);
+                const factionRegenMulti = this.getFactionRegenMultiplier();
+                const regrowThreshold = baseRegrow / Math.max(0.01, factionRegenMulti);
+                this.regrowTimer += dt;
+                if (this.regrowTimer > regrowThreshold) {
+                    this.regrowTimer = 0;
+                    this.regrowSingleSegment();
+                }
+            }
+        } else {
+            this.isHealing = 0;
+            this.hasStumpRolled = false;
+        }
+    }
+
+    if (electricEffectEnabled && this.isRobo && this.isHealing === 1 && this.nodes.length > 0 && Math.random() < 0.22) {
+        const wound = this.nodes[this.nodes.length - 1];
+        const zap = (typeof getPooledElectricZap === 'function')
+            ? getPooledElectricZap(
+                wound.x + (Math.random() - 0.5) * wound.radius,
+                wound.y + (Math.random() - 0.5) * wound.radius,
+                (Math.random() - 0.5) * 50,
+                (Math.random() - 0.5) * 50
+            )
+            : new ElectricZap(
+                wound.x + (Math.random() - 0.5) * wound.radius,
+                wound.y + (Math.random() - 0.5) * wound.radius,
+                (Math.random() - 0.5) * 50,
+                (Math.random() - 0.5) * 50
+            );
+        electricSparks.push(zap);
+        if (typeof sfx !== 'undefined' && sfx && typeof sfx.playElectricZapAt === 'function') {
+            sfx.playElectricZapAt(wound.x, wound.y, 0.4);
+        }
+    }
+
+    const bleedRateLimit = this.isMothership ? 0.16 : 0.08;
+    if (bloodyEffectEnabled && (this.bleedTimer > 0 || this.isHealing === 1) && this.nodes.length > 0) {
+        if (this.bleedTimer > 0) this.bleedTimer -= dt;
+        this.bleedEmitInterval += dt;
+        if (this.bleedEmitInterval >= bleedRateLimit) {
+            this.bleedEmitInterval = 0;
+            const tailNode = this.nodes[this.nodes.length - 1];
+            const baseCount = Math.max(1, Math.floor(bloodAmountSetting * 0.12));
+            const count = this.isMothership ? Math.max(1, Math.floor(baseCount * 0.5)) : baseCount;
+            const dropColor = (this.isRobo || this.isMothership) ? '#171717' : this.color;
+            for (let k = 0; k < count; k++) {
+                const spd = 20 + Math.random() * 65;
+                const ang = Math.random() * Math.PI * 2;
+                bloodDroplets.push(new BloodDroplet(
+                    tailNode.x + (Math.random() - 0.5) * tailNode.radius,
+                    tailNode.y + (Math.random() - 0.5) * tailNode.radius,
+                    Math.cos(ang) * spd + this.vx * 0.25,
+                    Math.sin(ang) * spd + this.vy * 0.25,
+                    dropColor
+                ));
+            }
+        }
+    }
+
+    const dynamicHealingMulti = this.getDynamicHealingMultiplier();
+    const factionRegenMulti = this.getFactionRegenMultiplier();
+    const dazedRegenMulti = this.getDazedDashRegenMultiplier();
+    let regenRate = advStaminaRegen * this.chargeRegenMulti * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
+    if (this.fastRechargePool > 0) regenRate *= advRetractBonus;
+    if (!this.isRobo && this.chargeMeter < this.maxCharges) {
+        const added = dt * regenRate;
+        this.chargeMeter = Math.min(this.maxCharges, this.chargeMeter + added);
+        if (this.fastRechargePool > 0) {
+            this.fastRechargePool = Math.max(0, this.fastRechargePool - added);
+        }
+    }
+
+    if (this.isRobo) {
+        if (this.tankFade === undefined) this.tankFade = 1.0;
+        if (this.boostIdleTimer === undefined) this.boostIdleTimer = 0;
+        if (this.boostLockoutTimer === undefined) this.boostLockoutTimer = 0;
+
+        if (this.boostLockoutTimer > 0) {
+            this.boostLockoutTimer = Math.max(0, this.boostLockoutTimer - dt);
+        }
+
+        if (!this.isPlayer && this.boostBurnTimer > 0) {
+            this.boostBurnTimer -= dt;
+            if (this.fuel > 0 && this.boostLockoutTimer <= 0) {
+                this.isBoosting = true;
+                this.isDashing = true;
+                const healingPenalty = this.getDynamicHealingMultiplier();
+                const thrust = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * this.speedMulti * globalBaseSpeed * healingPenalty;
+                this.vx += Math.cos(this.angle) * thrust * dt;
+                this.vy += Math.sin(this.angle) * thrust * dt;
+
+                const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
+                const curSpd = Math.hypot(this.vx, this.vy);
+                if (curSpd > maxSpd) {
+                    const s = maxSpd / curSpd;
+                    this.vx *= s;
+                    this.vy *= s;
+                }
+
+                this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
+                this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                if (this.fuel <= 0) {
+                    this.fuel = 0;
+                    this.boostLockoutTimer = 2.0;
+                    this.isBoosting = false;
+                    this.isDashing = false;
+                    this.boostBurnTimer = 0;
+                }
+            }
+            if (this.boostBurnTimer <= 0 || this.fuel <= 0 || this.boostLockoutTimer > 0) {
+                this.isBoosting = false;
+                this.isDashing = false;
+                this.boostBurnTimer = 0;
+            }
+        } else if (!this.isPlayer && !this.isBoosting) {
+            if (this.fuel < this.maxFuel) {
+                const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
+                this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
+                this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+            }
+        }
+    }
+
+    if (this.isDashing && !this.isRobo) {
+        this.dashTimer -= dt;
+        if (this.dashTimer <= 0) {
+            this.isDashing = false;
+            this.dashSettleTimer = (typeof advDashSettleDuration !== 'undefined' ? advDashSettleDuration : 0.28);
+            this.postDashBubbleTimer = postDashBubbleDuration;
+            if (siltDisturbanceEnabled && siltTriggerDashEnd) {
+                spawnSiltBurst(this.x, this.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9, true, this.vx, this.vy);
+            }
+        }
+    }
+
+    // Emit bubbles from sides of the narwhal and trailing its tail when dashing or retracting (RMB creates same FX as LMB)
+    const isMovementDash = this.isDashing || this.isRetracting;
+    if (!this.isMothership && dashBubblesEnabled && isMovementDash) {
+            const dashDur = advDashDuration;
+            const timer = this.isRetracting ? this.retractTimer : this.dashTimer;
+            const dashElapsed = dashDur - timer;
+            const dashRatio = dashElapsed / Math.max(0.001, dashDur);
+            // Configurable active fraction of dash duration (default 50% / half duration)
+            if (dashRatio <= dashBubbleDurationRatio) {
+                this.dashBubbleAccum = (this.dashBubbleAccum || 0) + dt;
+                // Configurable density (default 50% / half as many bubbles)
+                const dashInterval = 0.03 / Math.max(0.1, dashBubbleDensity / 100);
+                if (this.dashBubbleAccum >= dashInterval) {
+                    this.dashBubbleAccum -= dashInterval;
+
+                    const normX = -Math.sin(this.angle);
+                    const normY = Math.cos(this.angle);
+                    const flankDist = this.baseWidth * 0.65;
+                    const midNode = (this.nodes && this.nodes.length > 2) ? this.nodes[2] : { x: this.x, y: this.y };
+                    const forwardOrReverse = this.isRetracting ? 1 : -1;
+
+                    // Left flank bubble (with premature pop support)
+                    const leftX = midNode.x + normX * flankDist;
+                    const leftY = midNode.y + normY * flankDist;
+                    bubbleParticles.push(new BubbleParticle(
+                        leftX + (Math.random() - 0.5) * 6,
+                        leftY + (Math.random() - 0.5) * 6,
+                        normX * (20 + Math.random() * 25) + Math.cos(this.angle) * 35 * forwardOrReverse,
+                        -clashBubbleRiseSpeed * (0.6 + Math.random() * 0.5) + normY * 15,
+                        0,
+                        true
+                    ));
+
+                    // Right flank bubble (with premature pop support)
+                    const rightX = midNode.x - normX * flankDist;
+                    const rightY = midNode.y - normY * flankDist;
+                    bubbleParticles.push(new BubbleParticle(
+                        rightX + (Math.random() - 0.5) * 6,
+                        rightY + (Math.random() - 0.5) * 6,
+                        -normX * (20 + Math.random() * 25) + Math.cos(this.angle) * 35 * forwardOrReverse,
+                        -clashBubbleRiseSpeed * (0.6 + Math.random() * 0.5) - normY * 15,
+                        0,
+                        true
+                    ));
+
+                    // Trailing wake bubble (with premature pop support)
+                    const wakeNode = this.isRetracting ? { x: this.x, y: this.y } : (this.nodes ? this.nodes[this.nodes.length - 1] : { x: this.x, y: this.y });
+                    bubbleParticles.push(new BubbleParticle(
+                        wakeNode.x + (Math.random() - 0.5) * 8,
+                        wakeNode.y + (Math.random() - 0.5) * 8,
+                        Math.cos(this.angle) * (50 + Math.random() * 40) * forwardOrReverse + (Math.random() - 0.5) * 20,
+                        -clashBubbleRiseSpeed * (0.65 + Math.random() * 0.55) + Math.sin(this.angle) * 25 * forwardOrReverse,
+                        0,
+                        true
+                    ));
+                }
+            }
+        }
+
+    // Post-dash blowhole stream: emits from blowhole with halved frequency (organic only, robots don't have blowhole bubbles)
+    if (!this.isDashing && !this.isRetracting && this.postDashBubbleTimer > 0 && !this.isMothership && !this.isRobo && postDashBubblesEnabled) {
+        this.postDashBubbleTimer -= dt;
+        this.postDashAccum = (this.postDashAccum || 0) + dt;
+        const postDashInterval = 1 / Math.max(0.5, postDashBubbleFrequency);
+        if (this.postDashAccum >= postDashInterval) {
+            this.postDashAccum -= postDashInterval;
+            const bh = this.getBlowholePosition();
+            const bSpd = 12 + Math.random() * 18;
+            bubbleParticles.push(new BubbleParticle(
+                bh.x + (Math.random() - 0.5) * 4,
+                bh.y + (Math.random() - 0.5) * 4,
+                Math.cos(bh.angle) * bSpd + (Math.random() - 0.5) * 12,
+                -clashBubbleRiseSpeed * (0.5 + Math.random() * 0.4),
+                0
+            ));
+        }
+    }
+    if (this.isRetracting) {
+        this.retractTimer -= dt;
+        if (this.retractTimer <= 0) {
+            this.isRetracting = false;
+            this.isRmbDashing = false;
+            this.retractSettleTimer = (typeof advRetractSettleDuration !== 'undefined' ? advRetractSettleDuration : 0.28);
+            this.postDashBubbleTimer = postDashBubbleDuration;
+            if (siltDisturbanceEnabled && siltTriggerDashEnd) {
+                spawnSiltBurst(this.x, this.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9, true, this.vx, this.vy);
+            }
+        }
+    }
+
+    if (this.dashSettleTimer > 0) {
+        this.dashSettleTimer = Math.max(0, this.dashSettleTimer - dt);
+    }
+    if (this.retractSettleTimer > 0) {
+        this.retractSettleTimer = Math.max(0, this.retractSettleTimer - dt);
+    }
+    if (this.lmbDashBufferTimer > 0) {
+        this.lmbDashBufferTimer = Math.max(0, this.lmbDashBufferTimer - dt);
+    }
+    if (this.rmbDashBufferTimer > 0) {
+        this.rmbDashBufferTimer = Math.max(0, this.rmbDashBufferTimer - dt);
+    }
+
+    if (this.isPlayer) {
+        const worldMouseX = mouse.x + camera.x;
+        const worldMouseY = mouse.y + camera.y;
+        this.targetAngle = angleBetween(this.x, this.y, worldMouseX, worldMouseY);
+
+        if (this.isHarpoonWhale) {
+            // Harpoon Whale Controls:
+            // RMB: switches between 'BOOST' and 'SHOOT' mode
+            const rmbPressed = Boolean(isInputRetracting);
+            if (rmbPressed && !this._prevRmbDown && !this.isDead) {
+                this.harpoonMode = (this.harpoonMode === 'SHOOT' ? 'BOOST' : 'SHOOT');
+                if (typeof sfx !== 'undefined' && sfx && typeof sfx.playTuskLock === 'function') {
+                    sfx.playTuskLock();
+                }
+            }
+            this._prevRmbDown = rmbPressed;
+
+            if (this.harpoonMode === 'SHOOT') {
+                // Shoot Mode:
+                // LMB click: fires harpoon if docked; retracts harpoon if away!
+                this.isBoosting = false;
+                this.isDashing = false;
+                this.isRoboProtecting = false;
+
+                const lmbPressed = Boolean(isInputDashing);
+                if (lmbPressed && !this._prevLmbDown && !this.isDead && this.disorientTimer <= 0) {
+                    if (this.harpoon) {
+                        if (this.harpoon.isDocked) {
+                            this.harpoon.fire();
+                        } else if (typeof this.harpoon.canRetract === 'function' ? this.harpoon.canRetract() : true) {
+                            this.harpoon.retract();
+                        }
+                    }
+                }
+                this._prevLmbDown = lmbPressed;
+
+                // Fuel passively recharges while in shoot mode
+                if (this.fuel < this.maxFuel) {
+                    const dynamicHealingMulti = this.getDynamicHealingMultiplier();
+                    const factionRegenMulti = this.getFactionRegenMultiplier();
+                    const dazedRegenMulti = this.getDazedDashRegenMultiplier();
+                    const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
+                    this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                }
+            } else {
+                // Boost Mode:
+                // LMB triggers Robo boost thrusters! Harpoon stays docked as active tusk.
+                this._prevLmbDown = Boolean(isInputDashing);
+                const wantsBoost = Boolean(isInputDashing && this.rmbDashBufferTimer <= 0);
+
+                // If harpoon was away when switching to boost mode, clicking LMB also retracts it (if ready)
+                if (isInputDashing && this.harpoon && !this.harpoon.isDocked && (typeof this.harpoon.canRetract === 'function' ? this.harpoon.canRetract() : true)) {
+                    this.harpoon.retract();
+                }
+
+                if (wantsBoost && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0) && ((this.isPlayer && cheatInfiniteDashes) || this.fuel > 0)) {
+                    this.isBoosting = true;
+                    this.isDashing = true;
+                    this.isRetroBoosting = false;
+                    this.isRoboProtecting = false;
+
+                    const healingPenalty = this.getDynamicHealingMultiplier();
+                    const thrust = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * this.speedMulti * globalBaseSpeed * healingPenalty;
+                    this.vx += Math.cos(this.angle) * thrust * dt;
+                    this.vy += Math.sin(this.angle) * thrust * dt;
+
+                    const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
+                    const curSpd = Math.hypot(this.vx, this.vy);
+                    if (curSpd > maxSpd) {
+                        const s = maxSpd / curSpd;
+                        this.vx *= s;
+                        this.vy *= s;
+                    }
+
+                    if (!(this.isPlayer && cheatInfiniteDashes)) {
+                        this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
+                        this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                        if (this.fuel <= 0) {
+                            this.fuel = 0;
+                            this.boostLockoutTimer = 2.0;
+                            this.isBoosting = false;
+                            this.isDashing = false;
+                        }
+                    }
+
+                    if (typeof sfx !== 'undefined' && sfx && typeof sfx.playRoboBoost === 'function') {
+                        sfx.playRoboBoost();
+                    }
+                } else {
+                    this.isBoosting = false;
+                    this.isDashing = false;
+                    this.isRoboProtecting = false;
+                    if (this.fuel < this.maxFuel) {
+                        const dynamicHealingMulti = this.getDynamicHealingMultiplier();
+                        const factionRegenMulti = this.getFactionRegenMultiplier();
+                        const dazedRegenMulti = this.getDazedDashRegenMultiplier();
+                        const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
+                        this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
+                        this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    }
+                }
+            }
+        } else if (this.isRobo) {
+            const wantsBoost = Boolean(isInputDashing && this.rmbDashBufferTimer <= 0);
+            const wantsRetro = Boolean(isInputRetracting && this.lmbDashBufferTimer <= 0);
+
+            if (wantsBoost && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0) && ((this.isPlayer && cheatInfiniteDashes) || this.fuel > 0)) {
+                this.isBoosting = true;
+                this.isDashing = true;
+                this.isRetroBoosting = false;
+                this.isRetracting = false;
+
+                const healingPenalty = this.getDynamicHealingMultiplier();
+                const thrust = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * this.speedMulti * globalBaseSpeed * healingPenalty;
+                this.vx += Math.cos(this.angle) * thrust * dt;
+                this.vy += Math.sin(this.angle) * thrust * dt;
+
+                const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
+                const curSpd = Math.hypot(this.vx, this.vy);
+                if (curSpd > maxSpd) {
+                    const s = maxSpd / curSpd;
+                    this.vx *= s;
+                    this.vy *= s;
+                }
+
+                if (!(this.isPlayer && cheatInfiniteDashes)) {
+                    this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    if (this.fuel <= 0) {
+                        this.fuel = 0;
+                        this.boostLockoutTimer = 2.0;
+                        this.isBoosting = false;
+                        this.isDashing = false;
+                    }
+                }
+
+                if (typeof sfx !== 'undefined' && sfx && typeof sfx.playRoboBoost === 'function') {
+                    sfx.playRoboBoost();
+                }
+            } else if (wantsRetro && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0) && ((this.isPlayer && cheatInfiniteDashes) || this.fuel > 0)) {
+                // Player Robo RMB: Stops swimming, enters protection status, and actively depletes fuel tank
+                this.isRoboProtecting = true;
+                this.isBoosting = false;
+                this.isRetroBoosting = false;
+                this.isDashing = false;
+                this.isRetracting = false;
+                this.protectionTimer = Math.max(this.protectionTimer || 0, (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50);
+                this.vx = 0;
+                this.vy = 0;
+                if (this.nodes) {
+                    for (let n of this.nodes) { n.vx = 0; n.vy = 0; }
+                }
+
+                if (!(this.isPlayer && cheatInfiniteDashes)) {
+                    this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    if (this.fuel <= 0) {
+                        this.fuel = 0;
+                        this.boostLockoutTimer = 2.0;
+                        this.protectionTimer = 0;
+                        this.isRoboProtecting = false;
+                    }
+                }
+            } else {
+                this.isRoboProtecting = false;
+                this.isBoosting = false;
+                this.isRetroBoosting = false;
+                this.isDashing = false;
+                this.isRetracting = false;
+
+                if (this.fuel < this.maxFuel) {
+                    const dynamicHealingMulti = this.getDynamicHealingMultiplier();
+                    const factionRegenMulti = this.getFactionRegenMultiplier();
+                    const dazedRegenMulti = this.getDazedDashRegenMultiplier();
+                    const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
+                    this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                }
+            }
+        } else {
+            if (isInputDashing && this.rmbDashBufferTimer <= 0) this.dash();
+            if (isInputRetracting && this.lmbDashBufferTimer <= 0) this.retract();
+        }
+
+        const factionTurnMulti = this.getFactionTurnSpeedMultiplier();
+        const dashTurnMulti = this.getDashTurnMultiplier();
+        const dazedTurnMulti = this.getDazedTurnMultiplier();
+        const dynamicSpeedMulti = this.getDynamicSpeedTurnMultiplier();
+
+        if (dashTurnMulti <= 0) {
+            this.angularVelocity = 0;
+        } else {
+            const isAnyDash = this.isDashing || this.isRetracting;
+            const baseTurn = isAnyDash ? advTurnSpeedNormal : advTurnSpeedNormal;
+            const turnSpeed = baseTurn * factionTurnMulti * dashTurnMulti * dazedTurnMulti * dynamicSpeedMulti;
+            const prevAngle = this.angle;
+            this.angle = normalizeAngle(lerpAngle(this.angle, this.targetAngle, turnSpeed * dt));
+            if (dt > 0.0001) {
+                const turnDelta = normalizeAngle(this.angle - prevAngle);
+                this.angularVelocity = turnDelta / dt;
+            }
+        }
+    } else {
+        this.updateAI(dt);
+
+        if (!this._isEvacuatingMine && (this.isRobo || (this.archetype && (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER')))) {
+            this.applyIdleMineAvoidance();
+        }
+
+        if (!this.isNoAI && this.disorientTimer <= 0 && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
+            if (this.isDodgeballAI && this.heldDodgeball && this._dbOffenseState === 'SPIN') {
+                const spinDir = (this._dbSpinDir !== undefined) ? this._dbSpinDir : 1;
+                const targetSpinSpeed = spinDir * 6.8;
+                const curAngVel = this.angularVelocity || 0;
+                const spinRamp = Math.min(1.0, 12.0 * dt);
+                this.angularVelocity = curAngVel + (targetSpinSpeed - curAngVel) * spinRamp;
+                this.angle = normalizeAngle(this.angle + this.angularVelocity * dt);
+            } else {
+                let diff = normalizeAngle(this.targetAngle - this.angle);
+                if (Math.abs(diff) > 0.45 && !this.isRobo && !this.isMothership && !this.isDodgeballAI) {
+                    diff += Math.sign(diff) * (0.22 + (Math.random() - 0.5) * 0.08);
+                }
+                const factionTurnMulti = this.getFactionTurnSpeedMultiplier();
+                const dashTurnMulti = this.getDashTurnMultiplier();
+                const dynamicSpeedMulti = this.getDynamicSpeedTurnMultiplier();
+                if (dashTurnMulti <= 0) {
+                    this.angularVelocity = 0;
+                } else {
+                    const isDodgeball = Boolean(this.isDodgeballAI);
+                    const baseSteerTorque = this.isDashing ? 20.0 : (this.isMothership ? 8.5 : (this.isRobo ? 18.0 : (isDodgeball ? 32.0 : 14.0)));
+                    const steerTorque = baseSteerTorque * factionTurnMulti * dashTurnMulti * dynamicSpeedMulti;
+                    const maxDiffClamped = isDodgeball ? 2.8 : 1.2;
+                    this.angularVelocity += Math.sign(diff) * Math.min(Math.abs(diff), maxDiffClamped) * steerTorque * dt;
+                    this.angularVelocity *= Math.exp(-7.5 * dt);
+                    this.angle = normalizeAngle(this.angle + this.angularVelocity * dt);
+                }
+            }
+        }
+    }
+
+    // Sharp turn ground silt disturbance (carving wakes into lake floor)
+    if (siltDisturbanceEnabled && siltTriggerSharpTurn && dt > 0.0001 && !this.isDead) {
+        const angleDelta = Math.abs(normalizeAngle(this.angle - (this.lastAngle !== undefined ? this.lastAngle : this.angle)));
+        const angularSpeed = angleDelta / dt;
+        const curSpeed = Math.hypot(this.vx, this.vy);
+
+        if (angularSpeed >= (typeof siltTurnThreshold !== 'undefined' ? siltTurnThreshold : 3.6) && curSpeed > 80) {
+            this.siltTurnAccum = (this.siltTurnAccum || 0) + dt;
+            if (this.siltTurnAccum >= 0.08) {
+                this.siltTurnAccum = 0;
+                const tailNode = (this.nodes && this.nodes.length > 0) ? this.nodes[this.nodes.length - 1] : { x: this.x, y: this.y };
+                const turnSign = Math.sign(normalizeAngle(this.angle - (this.lastAngle !== undefined ? this.lastAngle : this.angle)));
+                const skidAngle = this.angle + Math.PI + turnSign * 0.6;
+                const isDashTurn = Boolean(this.isDashing || this.isRetracting);
+                spawnSiltBurst(tailNode.x, tailNode.y, Math.max(2, Math.floor(siltAmount * 0.35)), skidAngle, 0.7, 0.75, isDashTurn, this.vx, this.vy);
+            }
+        } else {
+            this.siltTurnAccum = 0;
+        }
+    }
+    this.lastAngle = this.angle;
+
+    // Dynamic Fuel Tank Visibility: Stays visible while fuel is depleted or recharging; only fades out once fuel is at 100%
+    if (this.isRobo) {
+        if (this.tankFade === undefined) this.tankFade = 1.0;
+        if (this.boostIdleTimer === undefined) this.boostIdleTimer = 0;
+
+        const maxFuel = this.maxFuel || 70;
+        const currentFuel = (typeof this.fuel === 'number')
+            ? this.fuel
+            : ((typeof this.chargeMeter === 'number' && this.maxCharges) ? (this.chargeMeter / this.maxCharges) * maxFuel : maxFuel);
+        const isFuelFull = currentFuel >= maxFuel - 0.05;
+
+        // Continuous boost drain tracking & sputter trigger:
+        // When ran for at least 50% of the tank's capacity at once and turned off, trigger sputter animation
+        if (this.isBoosting) {
+            this.boosterSputterTimer = 0;
+            this.continuousBoostDrain = (this.continuousBoostDrain || 0) + (this.boostDrainRate * dt);
+        } else if (this.wasRoboBoosting) {
+            if ((this.continuousBoostDrain || 0) >= maxFuel * 0.50) {
+                this.boosterSputterTimer = 0.45;
+            }
+            this.continuousBoostDrain = 0;
+        }
+        this.wasRoboBoosting = Boolean(this.isBoosting);
+
+        // While boosting, retro-boosting, locked out, or while fuel is recharging (< 100%), tank must remain visible
+        if (this.isBoosting || this.isRetroBoosting || this.isRoboProtecting || this.boostLockoutTimer > 0 || !isFuelFull) {
+            this.boostIdleTimer = 0;
+            this.tankFade = Math.min(1.0, this.tankFade + dt / 0.75);
+        } else {
+            // Only once fuel has fully reached 100% does the idle timer count up before fading out
+            this.boostIdleTimer += dt;
+            if (this.boostIdleTimer > 2.0) {
+                const activeFadeDt = Math.min(dt, this.boostIdleTimer - 2.0);
+                this.tankFade = Math.max(0.0, this.tankFade - activeFadeDt / 1.0);
+            }
+        }
+    }
+
+    // Underwater Thruster Booster Cavitation & Bubbles for Robos (dt-normalized emission rates)
+    const fxD60 = (dt || 0.016) * 60;
+    if (this.isRobo && (this.isBoosting || this.isRetroBoosting) && !this.isDead) {
+        const finNodes = this.nodes;
+        const fNode = (finNodes && finNodes.length > 2) ? finNodes[2] : { x: this.x, y: this.y };
+        const normX = -Math.sin(this.angle);
+        const normY = Math.cos(this.angle);
+        const flankDist = (this.baseWidth || 28) * 0.72;
+        const dir = this.isRetroBoosting ? 1 : -1;
+        const boostBubbleP = 1 - Math.pow(0.40, fxD60);
+        const boostSparkP = 1 - Math.pow(0.65, fxD60);
+
+        for (let s of [-1, 1]) {
+            const bpx = fNode.x + normX * flankDist * s - Math.cos(this.angle) * (12 * dir);
+            const bpy = fNode.y + normY * flankDist * s - Math.sin(this.angle) * (12 * dir);
+
+            if (Math.random() < boostBubbleP) {
+                bubbleParticles.push(new BubbleParticle(
+                    bpx + (Math.random() - 0.5) * 6,
+                    bpy + (Math.random() - 0.5) * 6,
+                    Math.cos(this.angle) * (85 + Math.random() * 55) * dir + (Math.random() - 0.5) * 25,
+                    Math.sin(this.angle) * (85 + Math.random() * 55) * dir + (Math.random() - 0.5) * 25,
+                    0,
+                    true
+                ));
+            }
+
+            if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager && Math.random() < boostSparkP) {
+                rendererPixi.particlesManager.emitSparks(bpx, bpy, 2);
+            }
+        }
+    }
+
+    // Thruster Sputter Cavitation & Micro-bursts when Sputtering after heavy continuous boost
+    if (this.isRobo && this.boosterSputterTimer > 0) {
+        this.boosterSputterTimer = Math.max(0, this.boosterSputterTimer - dt);
+        if (!this.isDead && Math.random() < (1 - Math.pow(0.55, fxD60))) {
+            const finNodes = this.nodes;
+            const fNode = (finNodes && finNodes.length > 2) ? finNodes[2] : { x: this.x, y: this.y };
+            const normX = -Math.sin(this.angle);
+            const normY = Math.cos(this.angle);
+            const flankDist = (this.baseWidth || 28) * 0.72;
+            const sputterSparkP = 1 - Math.pow(0.80, fxD60);
+            for (let s of [-1, 1]) {
+                const bpx = fNode.x + normX * flankDist * s - Math.cos(this.angle) * 12;
+                const bpy = fNode.y + normY * flankDist * s - Math.sin(this.angle) * 12;
+
+                if (typeof BubbleParticle === 'function') {
+                    bubbleParticles.push(new BubbleParticle(
+                        bpx + (Math.random() - 0.5) * 4,
+                        bpy + (Math.random() - 0.5) * 4,
+                        -Math.cos(this.angle) * (35 + Math.random() * 35) + (Math.random() - 0.5) * 12,
+                        -Math.sin(this.angle) * (35 + Math.random() * 35) + (Math.random() - 0.5) * 12,
+                        0,
+                        true
+                    ));
+                }
+                if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager && Math.random() < sputterSparkP) {
+                    rendererPixi.particlesManager.emitSparks(bpx, bpy, 1);
+                }
+            }
+        }
+    }
+
+    if (this.zombiePostDashSlowTimer > 0) {
+        this.zombiePostDashSlowTimer = Math.max(0, this.zombiePostDashSlowTimer - dt);
+    }
+    if (this.wasDashing && !this.isDashing && this.isZombie) {
+        this.zombiePostDashSlowTimer = (typeof zombiePostDashSlowDuration !== 'undefined' ? zombiePostDashSlowDuration : 3.0);
+    }
+    this.wasDashing = this.isDashing;
+
+    const factionAccelMulti = this.getFactionAccelMultiplier();
+    const factionDashMulti = this.getFactionDashSpeedMultiplier();
+    const isZombieSlowed = this.isZombie && !this.isDashing && this.zombiePostDashSlowTimer > 0;
+    const zombieSlowMulti = isZombieSlowed ? (typeof zombiePostDashSlowMulti !== 'undefined' ? zombiePostDashSlowMulti : 0.85) : 1.0;
+
+    const dazedSpeedMulti = this.getDazedMovementMultiplier();
+    const dbChargeSpeedMulti = (typeof this.getDodgeballChargeSpeedMultiplier === 'function') ? this.getDodgeballChargeSpeedMultiplier() : 1.0;
+
+    const cruiseMaxSpeed = advCruiseSpeed * this.speedMulti * globalBaseSpeed * dynamicHealingMulti * factionAccelMulti * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti;
+    const curSpeed = Math.hypot(this.vx, this.vy);
+    const forwardThrust = (this.isDashing ? (advDashThrust * factionDashMulti) : advSwimThrust) * this.speedMulti * globalBaseSpeed * dynamicHealingMulti * factionAccelMulti * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti;
+
+    const isPlayerRoboProtecting = Boolean(this.isPlayer && this.isRobo && this.isRoboProtecting);
+    const isCountdownFrozen = (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL');
+    if (isCountdownFrozen) {
+        this.vx = 0;
+        this.vy = 0;
+        this.isDashing = false;
+        this.dashWindupTimer = 0;
+    } else if (!this.isRetracting && !this.isNoAI && !isPlayerRoboProtecting) {
+        if (this.isDashing || curSpeed < cruiseMaxSpeed) {
+            this.vx += Math.cos(this.angle) * forwardThrust * dt;
+            this.vy += Math.sin(this.angle) * forwardThrust * dt;
+        }
+    }
+    if (isPlayerRoboProtecting) {
+        this.vx = 0;
+        this.vy = 0;
+        if (this.nodes) {
+            for (let n of this.nodes) { n.vx = 0; n.vy = 0; }
+        }
+    }
+
+    const waterDrag = Math.exp(-globalFriction * dt * 42);
+    this.vx *= waterDrag;
+    this.vy *= waterDrag;
+
+    if (this.isRobo && this.isHealing === 1) {
+        this.vx *= Math.exp(-0.18 * dt * 45);
+        this.vy *= Math.exp(-0.18 * dt * 45);
+    }
+
+    const absoluteSpeedCap = advSpeedCap * this.speedMulti * globalBaseSpeed * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti;
+    const postDragSpeed = Math.hypot(this.vx, this.vy);
+    if (postDragSpeed > absoluteSpeedCap) {
+        this.vx = (this.vx / postDragSpeed) * absoluteSpeedCap;
+        this.vy = (this.vy / postDragSpeed) * absoluteSpeedCap;
+    }
+
+    // Dodgeball mode court territorial physics:
+    // Whales on the opposite team's side of the arena are pushed away mildly from that side
+    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL' && !this.isDead) {
+        const arenaW = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : 2200);
+        const cx = arenaW / 2;
+        const leftTeam = (typeof dodgeballLeftTeam !== 'undefined') ? dodgeballLeftTeam : 1;
+        const myTeam = this.team || this.jerseyTeam || (this.isPlayer ? 1 : 2);
+        const isHomeLeft = (myTeam === leftTeam);
+
+        if (isHomeLeft && this.x > cx) {
+            const depth = this.x - cx;
+            const pushStrength = 480 + Math.min(380, depth * 1.0);
+            this.vx -= pushStrength * dt;
+        } else if (!isHomeLeft && this.x < cx) {
+            const depth = cx - this.x;
+            const pushStrength = 480 + Math.min(380, depth * 1.0);
+            this.vx += pushStrength * dt;
+        }
+    }
+
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+
+    const boundPad = this.baseWidth + 5;
+    const maxArenaX = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : ARENA_SIZE);
+    const maxArenaY = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : ARENA_SIZE);
+    if (this.x < boundPad) { this.x = boundPad; this.vx = Math.abs(this.vx) * 0.5; }
+    if (this.x > maxArenaX - boundPad) { this.x = maxArenaX - boundPad; this.vx = -Math.abs(this.vx) * 0.5; }
+    if (this.y < boundPad) { this.y = boundPad; this.vy = Math.abs(this.vy) * 0.5; }
+    if (this.y > maxArenaY - boundPad) { this.y = maxArenaY - boundPad; this.vy = -Math.abs(this.vy) * 0.5; }
+
+    this.updateSpine(dt);
+    if (this.harpoonThrashTimer > 0) {
+        this.harpoonThrashTimer = Math.max(0, this.harpoonThrashTimer - dt);
+        if (Math.random() < (1 - Math.pow(0.75, fxD60)) && typeof bubbleParticles !== 'undefined' && typeof _spawnBubble === 'function') {
+            const rndNode = (this.nodes && this.nodes.length > 0) ? this.nodes[Math.floor(Math.random() * this.nodes.length)] : this;
+            bubbleParticles.push(_spawnBubble(rndNode.x, rndNode.y, (Math.random() - 0.5) * 40, -40 - Math.random() * 40, 100));
+        }
+    }
+    this.updateSlashHistory(dt);
+    if (this.isMothership) this.updateAntenna(dt);
+    if (this.isRobo && !this.isDead) updateRoboAnglerStalk(this, dt);
+    if (this.isZombie && !this.isDead) this.updateViscera(dt);
+
+    if (this.isPlayer && !this.isDead && typeof sfx !== 'undefined' && sfx) {
+        if (typeof sfx.updateAmbientMotion === 'function') {
+            sfx.updateAmbientMotion(postDragSpeed / advCruiseSpeed);
+        }
+        if (typeof sfx.updateSwimming === 'function') {
+            sfx.updateSwimming(postDragSpeed, this.isDashing, this.swimPhase);
+        }
+        if (typeof sfx.updateDazeSFX === 'function') {
+            const dazeStrength = (typeof this.getDazeEffectStrength === 'function')
+                ? this.getDazeEffectStrength()
+                : (this.disorientTimer > 0 ? 1.0 : Math.max(0, Math.min(1.0, this.dazeEffectFadeTimer || 0)));
+            sfx.updateDazeSFX(dazeStrength, dt);
+        }
+    }
+}
+
+Narwhal.prototype.updateAntenna = function(dt) {
+    if (!this.antennaNodes || this.antennaNodes.length === 0) return;
+    const headNode = this.nodes[0] || { x: this.x, y: this.y, radius: this.baseWidth };
+    const backNode = this.nodes[3] || this.nodes[this.nodes.length - 1] || headNode;
+    const backAngle = Math.atan2(backNode.y - headNode.y, backNode.x - headNode.x);
+
+    const rootX = headNode.x + Math.cos(backAngle) * (headNode.radius * 0.28);
+    const rootY = headNode.y + Math.sin(backAngle) * (headNode.radius * 0.28);
+    this.antennaNodes[0].x = rootX;
+    this.antennaNodes[0].y = rootY;
+
+    const segLen = 15;
+    const antDamp = Math.pow(0.86, (dt || 0.016) * 60);
+    for (let i = 1; i < this.antennaNodes.length; i++) {
+        const prev = this.antennaNodes[i - 1];
+        const curr = this.antennaNodes[i];
+
+        curr.x += curr.vx * dt;
+        curr.y += curr.vy * dt;
+        curr.vx *= antDamp;
+        curr.vy *= antDamp;
+
+        const targetNode = this.nodes[Math.min(this.nodes.length - 1, i + 1)] || backNode;
+        const curveOffset = Math.sin(i * 0.7) * 6;
+        const normX = -Math.sin(backAngle);
+        const normY = Math.cos(backAngle);
+        const goalX = targetNode.x + normX * curveOffset;
+        const goalY = targetNode.y + normY * curveOffset;
+
+        curr.vx += (goalX - curr.x) * 18 * dt;
+        curr.vy += (goalY - curr.y) * 18 * dt;
+
+        let dx = curr.x - prev.x;
+        let dy = curr.y - prev.y;
+        let d = Math.hypot(dx, dy);
+        if (d > 0.001) {
+            const diff = (d - segLen) / d;
+            curr.x -= dx * diff * 0.88;
+            curr.y -= dy * diff * 0.88;
+        }
+    }
+
+    let threatFound = false;
+    const alertRadSq = advMothershipAlertRad * advMothershipAlertRad;
+    for (let i = 0; i < entities.length; i++) {
+        const other = entities[i];
+        if (other !== this && !other.isDead && other.team !== this.team) {
+            const dx = other.x - this.x;
+            if (Math.abs(dx) >= advMothershipAlertRad) continue;
+            const dy = other.y - this.y;
+            if (Math.abs(dy) >= advMothershipAlertRad) continue;
+            if (dx * dx + dy * dy < alertRadSq) {
+                threatFound = true;
+                break;
+            }
+        }
+    }
+    this.isAlert = threatFound;
+
+    if (this.isAlert) {
+        this.alertPulseTimer += dt;
+        if (Math.random() < 0.35 * ((dt || 0.016) * 60)) {
+            const tip = this.antennaNodes[this.antennaNodes.length - 1];
+            antennaRays.push(new AntennaRayParticle(tip.x, tip.y, Math.random() * Math.PI * 2));
+        }
+    }
+}
+
+Narwhal.prototype.updateSpine = function(dt) {
+    if (this.nodes.length === 0) return;
+    this.nodes[0].x = this.x;
+    this.nodes[0].y = this.y;
+    this.nodes[0].angle = this.angle;
+
+    const currentSpeed = Math.hypot(this.vx, this.vy);
+    if (dt > 0) this.swimPhase += dt * (currentSpeed * 0.04 + 3.0);
+    const maxBend = this.isMothership ? 0.35 : advMaxSpineBend;
+
+    for (let i = 1; i < this.nodes.length; i++) {
+        const prev = this.nodes[i - 1];
+        const curr = this.nodes[i];
+        let dx = curr.x - prev.x;
+        let dy = curr.y - prev.y;
+        let rawTrailAngle = Math.atan2(dy, dx);
+        const idealTrailAngle = normalizeAngle(prev.angle + Math.PI);
+        let bendDiff = normalizeAngle(rawTrailAngle - idealTrailAngle);
+
+        if (Math.abs(bendDiff) > maxBend) {
+            bendDiff = Math.sign(bendDiff) * maxBend;
+        }
+        const constrainedTrailAngle = idealTrailAngle + bendDiff;
+
+        curr.x = prev.x + Math.cos(constrainedTrailAngle) * this.segmentDist;
+        curr.y = prev.y + Math.sin(constrainedTrailAngle) * this.segmentDist;
+        curr.angle = normalizeAngle(constrainedTrailAngle + Math.PI);
+
+        if (dt > 0 && i >= 2) {
+            const swayRatio = (i - 1) / Math.max(1, this.nodes.length - 1);
+            const swayMag = swayRatio * (currentSpeed > 40 ? 1.5 : 0.5);
+            let sway = Math.sin(this.swimPhase - i * 0.45) * swayMag;
+
+            // Harpoon Thrashing Panic Animation (active for 2.0s when speared)
+            // Smooth harmonic traveling undulation down the spine (less violent, natural distress wave)
+            if (this.harpoonThrashTimer > 0) {
+                this.harpoonThrashElapsed = (this.harpoonThrashElapsed || 0) + (dt > 0 ? dt : 0.016);
+                const thrashEnvelope = Math.sin(Math.PI * (this.harpoonThrashTimer / 2.0));
+                const thrashFreq = 9.5; // Smooth harmonic distressed convulsion undulation (1.5 Hz)
+                const thrashAmp = 5.2 * swayRatio * thrashEnvelope;
+                sway += Math.sin((this.harpoonThrashElapsed * thrashFreq) - (i - 2) * 0.55) * thrashAmp;
+            }
+
+            const normX = -Math.sin(curr.angle);
+            const normY = Math.cos(curr.angle);
+            curr.x += normX * sway;
+            curr.y += normY * sway;
+        }
+    }
+}
+
