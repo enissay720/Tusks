@@ -1,4 +1,6 @@
 // Bubble Particle Physics & Spatial Interaction Hash
+const _bubbleCurrentScratch = { vx: 0, vy: 0 };
+
 class BubbleParticle {
     constructor(x, y, vx, vy, impactVelocity = 0, isDash = false) {
         this.shards = [];
@@ -109,8 +111,16 @@ class BubbleParticle {
         }
 
         this.phase += this.wobbleSpeed * dt;
-        this.x += (this.vx + Math.sin(this.phase) * this.wobbleAmp) * dt;
-        this.y += this.vy * dt;
+        let flowDriftX = 0;
+        let flowDriftY = 0;
+        if (typeof sampleOceanCurrent === 'function') {
+            const t = (typeof envWaterShaderTime !== 'undefined') ? envWaterShaderTime : 0;
+            sampleOceanCurrent(this.x, this.y, t, _bubbleCurrentScratch);
+            flowDriftX = _bubbleCurrentScratch.vx * 24;
+            flowDriftY = _bubbleCurrentScratch.vy * 10;
+        }
+        this.x += (this.vx + Math.sin(this.phase) * this.wobbleAmp + flowDriftX) * dt;
+        this.y += (this.vy + flowDriftY) * dt;
         this.vy -= (clashBubbleRiseSpeed * 0.12) * dt;
         this.vx *= Math.exp(-globalFriction * dt * 25);
         this.radius += dt * 0.5;

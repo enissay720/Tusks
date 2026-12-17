@@ -353,18 +353,21 @@
                 const duneCol = (theme === 'sand_dark') ? 0x7b5420 : 0xc49e58;
                 const markCol = (theme === 'sand_dark') ? 0x694517 : 0xbaa16c;
                 const duneCell = 340, step = 80;
+                const hasSimplex = (typeof simplexNoise2D === 'function');
 
                 g.lineStyle(2.4, duneCol, 1.0);
                 for (let x = 0; x <= arenaW; x += duneCell) {
                     for (let y = 0; y <= arenaH; y += step) {
-                        const waveX = Math.sin(y * 0.012 + x * 0.005) * 28 + Math.cos(y * 0.024) * 12;
+                        const nShift = hasSimplex ? simplexNoise2D(x * 0.0014, y * 0.0014) * 24 : 0;
+                        const waveX = Math.sin(y * 0.012 + x * 0.005) * 24 + Math.cos(y * 0.024) * 10 + nShift;
                         if (y === 0) g.moveTo(x + waveX, y);
                         else g.lineTo(x + waveX, y);
                     }
                 }
                 for (let y = 0; y <= arenaH; y += duneCell) {
                     for (let x = 0; x <= arenaW; x += step) {
-                        const waveY = Math.sin(x * 0.011 + y * 0.006) * 26 + Math.cos(x * 0.022) * 11;
+                        const nShift = hasSimplex ? simplexNoise2D(x * 0.0014 + 7.3, y * 0.0014 - 4.1) * 22 : 0;
+                        const waveY = Math.sin(x * 0.011 + y * 0.006) * 22 + Math.cos(x * 0.022) * 9 + nShift;
                         if (x === 0) g.moveTo(x, y + waveY);
                         else g.lineTo(x, y + waveY);
                     }
@@ -516,7 +519,35 @@
                 }
                 const vecG = new PIXI.Graphics();
                 this._buildFloorVectorWorld(vecG, arenaW, arenaH, theme, mode, leftTeam, rightTeam);
-                tmpContainer.addChild(bgNode, vecG);
+                let floorNoiseTex = null;
+                let floorNoiseLayer = null;
+                const isOrganicOceanTheme = (mode !== 'DODGEBALL' && theme !== 'default' && theme !== 'grid_debug');
+                if (isOrganicOceanTheme && PixiUtils && typeof PixiUtils.createSimplexNoiseTexture === 'function' && PIXI.TilingSprite) {
+                    try {
+                        const isDarkSea = (theme === 'dark_sea_floor' || theme === 'deep_sea' || theme === 'abyss');
+                        floorNoiseTex = PixiUtils.createSimplexNoiseTexture(128, {
+                            scale: 1.85,
+                            octaves: 2,
+                            alpha: isDarkSea ? 0.10 : 0.09,
+                            lightRgb: isDarkSea ? [56, 189, 248] : [255, 248, 225],
+                            darkRgb: isDarkSea ? [2, 6, 23] : [135, 96, 42],
+                            seed: (typeof _simplexSeed !== 'undefined' ? _simplexSeed : 4242)
+                        });
+                        if (floorNoiseTex) {
+                            floorNoiseLayer = new PIXI.TilingSprite(floorNoiseTex, arenaW + bgPad * 2, arenaH + bgPad * 2);
+                            floorNoiseLayer.position.set(-bgPad, -bgPad);
+                            floorNoiseLayer.tileScale.set(3.5, 3.5);
+                        }
+                    } catch (e) {
+                        floorNoiseTex = null;
+                        floorNoiseLayer = null;
+                    }
+                }
+                if (floorNoiseLayer) {
+                    tmpContainer.addChild(bgNode, floorNoiseLayer, vecG);
+                } else {
+                    tmpContainer.addChild(bgNode, vecG);
+                }
 
                 const canUseWaterMesh = Boolean(PIXI.Mesh && PIXI.Geometry && PIXI.Shader && PIXI.Program);
                 if (canUseWaterMesh && !this._waterProgram) {
@@ -592,6 +623,9 @@
                     }
                 }
                 tmpContainer.destroy({ children: true });
+                if (floorNoiseTex && typeof floorNoiseTex.destroy === 'function') {
+                    floorNoiseTex.destroy(true);
+                }
             } else if (typeof PIXI !== 'undefined' && PIXI.Graphics) {
                 const fallbackG = new PIXI.Graphics();
                 fallbackG.beginFill(bgHex, 1.0);

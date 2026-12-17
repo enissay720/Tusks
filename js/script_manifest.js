@@ -89,7 +89,8 @@
         'lib/flatbush.min.js',
         'lib/rbush.min.js',
         'lib/tone.min.js',
-        'lib/rapier2d.js'
+        'lib/rapier2d.js',
+        'lib/simplex-noise.min.js'
     ];
 
     const PIXI_RENDER_SCRIPTS = [
@@ -141,6 +142,7 @@
 
         const tokens = [
             'math.js',
+            'lib/simplex-noise.min.js',
             'lib/flatbush.min.js',
             'lib/rbush.min.js',
             'spatial.js',
@@ -190,6 +192,7 @@
             'config.js',
             'ui_mode_controls.js',
             'math.js',
+            'lib/simplex-noise.min.js',
             'event_bus.js',
             'ui.js',
             'ui_themes_wizard.js',

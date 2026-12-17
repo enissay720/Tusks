@@ -120,6 +120,76 @@
         return PIXI.Texture.fromBuffer(buf, size, size, { alphaMode: pma });
     }
 
+    function createSimplexNoiseTexture(size = 128, opts = {}) {
+        if (typeof PIXI === 'undefined' || !PIXI.Texture || typeof PIXI.Texture.fromBuffer !== 'function') {
+            return getFallbackWhiteTexture();
+        }
+        const scale = (opts.scale !== undefined) ? opts.scale : 1.6;
+        const octaves = (opts.octaves !== undefined) ? opts.octaves : 2;
+        const rLight = (opts.lightRgb && opts.lightRgb[0] !== undefined) ? opts.lightRgb[0] : 255;
+        const gLight = (opts.lightRgb && opts.lightRgb[1] !== undefined) ? opts.lightRgb[1] : 255;
+        const bLight = (opts.lightRgb && opts.lightRgb[2] !== undefined) ? opts.lightRgb[2] : 255;
+        const rDark = (opts.darkRgb && opts.darkRgb[0] !== undefined) ? opts.darkRgb[0] : 0;
+        const gDark = (opts.darkRgb && opts.darkRgb[1] !== undefined) ? opts.darkRgb[1] : 0;
+        const bDark = (opts.darkRgb && opts.darkRgb[2] !== undefined) ? opts.darkRgb[2] : 0;
+        const alphaScale = (opts.alpha !== undefined) ? opts.alpha : 0.10;
+        const seed = (opts.seed !== undefined) ? opts.seed : 4242;
+
+        let snLib = (typeof SimplexNoise !== 'undefined' && SimplexNoise) ? SimplexNoise
+            : (typeof globalThis !== 'undefined' && globalThis.SimplexNoise ? globalThis.SimplexNoise : null);
+        if (!snLib && typeof require === 'function') {
+            try { snLib = require('../lib/simplex-noise.min.js'); } catch (e) {}
+        }
+        let noise4D = null;
+        if (snLib && typeof snLib.createNoise4D === 'function') {
+            const rng = (typeof createSeededRng === 'function') ? createSeededRng(seed) : Math.random;
+            noise4D = snLib.createNoise4D(rng);
+        }
+
+        const buf = new Uint8Array(size * size * 4);
+        const twoPi = Math.PI * 2;
+        for (let y = 0; y < size; y++) {
+            const v = (y / size) * twoPi;
+            const cv = Math.cos(v);
+            const sv = Math.sin(v);
+            for (let x = 0; x < size; x++) {
+                const u = (x / size) * twoPi;
+                const cu = Math.cos(u);
+                const su = Math.sin(u);
+                let n = 0;
+                if (noise4D) {
+                    let amp = 1.0, freq = scale, norm = 0;
+                    for (let o = 0; o < octaves; o++) {
+                        n += noise4D(cu * freq, su * freq, cv * freq, sv * freq) * amp;
+                        norm += amp;
+                        freq *= 2.0;
+                        amp *= 0.5;
+                    }
+                    n = norm > 0 ? (n / norm) : 0;
+                } else {
+                    n = Math.sin(u * 2.0 + cv) * Math.cos(v * 2.0 - su) * 0.5;
+                }
+                const t = Math.max(0, Math.min(1, n * 0.5 + 0.5));
+                const contrast = Math.abs(t - 0.5) * 2.0;
+                const a = Math.max(0, Math.min(1, contrast * alphaScale));
+                const r = rDark + (rLight - rDark) * t;
+                const g = gDark + (gLight - gDark) * t;
+                const b = bDark + (bLight - bDark) * t;
+                const idx = (y * size + x) * 4;
+                buf[idx]     = Math.round(r * a);
+                buf[idx + 1] = Math.round(g * a);
+                buf[idx + 2] = Math.round(b * a);
+                buf[idx + 3] = Math.round(a * 255);
+            }
+        }
+        const pma = (PIXI.ALPHA_MODES && PIXI.ALPHA_MODES.PMA !== undefined) ? PIXI.ALPHA_MODES.PMA : 1;
+        const texOpts = { alphaMode: pma };
+        if (PIXI.WRAP_MODES && PIXI.WRAP_MODES.REPEAT !== undefined) {
+            texOpts.wrapMode = PIXI.WRAP_MODES.REPEAT;
+        }
+        return PIXI.Texture.fromBuffer(buf, size, size, texOpts);
+    }
+
     function bakeGraphicsTexture(gfx, w, h, ox = 0, oy = 0, scaleX = 1, scaleY = scaleX, texOpts = null) {
         if (typeof PIXI === 'undefined') return null;
         if (_activeRenderer && typeof _activeRenderer.render === 'function' && PIXI.RenderTexture) {
@@ -207,6 +277,7 @@
         getFallbackWhiteTexture,
         createSolidTexture,
         createRadialTexture,
+        createSimplexNoiseTexture,
         bakeGraphicsTexture,
         createSpritePool,
         beginSpritePool,

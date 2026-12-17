@@ -109,6 +109,11 @@ assert.strictEqual(PixiUtils.hexToNumber('#38bdf8'), 0x38bdf8);
 assert.strictEqual(PixiUtils.hexToNumber(0xff0000), 0xff0000);
 console.log('PASS: PixiUtils.hexToNumber color conversions verified.');
 
+const simplexTex = PixiUtils.createSimplexNoiseTexture(64, { alpha: 0.12 });
+assert.ok(simplexTex && simplexTex.width === 64 && simplexTex.height === 64, 'PixiUtils.createSimplexNoiseTexture creates 64x64 procedural GPU texture');
+simplexTex.destroy(true);
+console.log('PASS: PixiUtils.createSimplexNoiseTexture procedural WebGL texture verified.');
+
 // Test PixiPropManager Foliage Dual-Layer Occlusion (Over Obstacles & Over Whales)
 const propLayer = new PIXI.Container();
 const foliageBgGraphics = new PIXI.Graphics();

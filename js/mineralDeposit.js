@@ -11,7 +11,9 @@ class MineralDeposit {
         this.hitFlashTimer = 0;
         this.graceTimer = 0;
         this.rotation = Math.random() * Math.PI * 2;
-        this.gemType = Math.random() < 0.5 ? 'emerald' : 'amethyst';
+        const hasNoise = (typeof simplexNoise2D === 'function');
+        const veinNoise = hasNoise ? simplexNoise2D(x * 0.0012 + 4.1, y * 0.0012 - 2.3) : 0;
+        this.gemType = hasNoise ? ((veinNoise + (Math.random() - 0.5) * 0.35) >= 0 ? 'emerald' : 'amethyst') : (Math.random() < 0.5 ? 'emerald' : 'amethyst');
         this.gemColor = this.gemType === 'emerald' ? '#10b981' : '#a855f7';
         this.gemGlow = this.gemType === 'emerald' ? '#34d399' : '#c084fc';
         this.gemDark = this.gemType === 'emerald' ? '#047857' : '#7e22ce';
@@ -20,7 +22,10 @@ class MineralDeposit {
         const numVerts = 7 + Math.floor(Math.random() * 3);
         for (let i = 0; i < numVerts; i++) {
             const ang = (i / numVerts) * Math.PI * 2;
-            const r = this.radius * (0.82 + Math.random() * 0.36);
+            const n = hasNoise
+                ? ((simplexNoise2D(x * 0.02 + Math.cos(ang) * 1.5, y * 0.02 + Math.sin(ang) * 1.5) + 1) * 0.5)
+                : Math.random();
+            const r = this.radius * (0.82 + n * 0.36);
             this.vertices.push({ x: Math.cos(ang) * r, y: Math.sin(ang) * r });
         }
 
@@ -170,7 +175,10 @@ function spawnMineralDeposit(x, y) {
     if (x === undefined || y === undefined) {
         let attempts = 0;
         const pad = 350;
-        while (attempts < 50) {
+        const hasNoise = (typeof simplexNoise2D === 'function');
+        let bestX, bestY, bestScore = -Infinity;
+        let validFound = 0;
+        while (attempts < 50 && validFound < 4) {
             attempts++;
             const tx = pad + Math.random() * (ARENA_SIZE - pad * 2);
             const ty = pad + Math.random() * (ARENA_SIZE - pad * 2);
@@ -179,8 +187,19 @@ function spawnMineralDeposit(x, y) {
             for (let d of mineralDeposits) {
                 if (dist(tx, ty, d.x, d.y) < 180) { farEnough = false; break; }
             }
-            if (farEnough) { x = tx; y = ty; break; }
+            if (farEnough) {
+                validFound++;
+                const score = hasNoise ? Math.abs(simplexNoise2D(tx * 0.0012 + 4.1, ty * 0.0012 - 2.3)) : 0;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestX = tx;
+                    bestY = ty;
+                }
+                if (!hasNoise || score > 0.35) break;
+            }
         }
+        x = bestX;
+        y = bestY;
         if (x === undefined) {
             x = pad + Math.random() * (ARENA_SIZE - pad * 2);
             y = pad + Math.random() * (ARENA_SIZE - pad * 2);

@@ -1214,6 +1214,8 @@ function registerSuites(ctx) {
       const metaDing1 = sfx._lastDodgeballCountdownCue ? { ...sfx._lastDodgeballCountdownCue } : null;
       dodgeballCountdownTimer = prevTimerDb;
       dodgeballRoundOverTimer = prevRoundOverDb;
+      const expectedDingGain = 0.90 * 0.75;
+      const expectedWhistleGain = 0.90 * 0.70;
       const countdownSfxCorrect = (
         cueLog.length === 4 &&
         cueLog[0] === 'ding:3' &&
@@ -1221,8 +1223,11 @@ function registerSuites(ctx) {
         cueLog[2] === 'ding:1' &&
         cueLog[3] === 'whistle' &&
         metaDing3 && metaDing3.type === 'ding' &&
+        Math.abs(metaDing3.gain - expectedDingGain) < 1e-6 &&
         metaDing1 && metaDing1.type === 'ding' && metaDing1.freq > metaDing3.freq &&
-        metaWhistle && metaWhistle.type === 'whistle' && metaWhistle.trillHz > 0
+        Math.abs(metaDing1.gain - expectedDingGain) < 1e-6 &&
+        metaWhistle && metaWhistle.type === 'whistle' && metaWhistle.trillHz > 0 &&
+        Math.abs(metaWhistle.gain - expectedWhistleGain) < 1e-6
       );
 
       // Restore globals

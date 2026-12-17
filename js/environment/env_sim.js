@@ -1,4 +1,6 @@
 // Environment Foliage, Fish & Crab Spatial Physics
+const _envCurrentScratch = { vx: 0, vy: 0 };
+
 function updateEnvironment(dt, narwhals) {
     if (!narwhals) narwhals = (typeof entities !== 'undefined') ? entities : [];
     envWaterShaderTime += dt * waterShaderSpeed;
@@ -12,6 +14,8 @@ function updateEnvironment(dt, narwhals) {
     const time = envWaterShaderTime;
     const arenaBound = ARENA_SIZE || 3400;
     const activeObstacles = (typeof obstacles !== 'undefined') ? obstacles : [];
+    const hasCurrentNoise = (typeof sampleOceanCurrent === 'function');
+    const hasSimplex3D = (typeof simplexNoise3D === 'function');
 
     // Pre-extract live narwhals once per frame for zero-allocation proximity checks
     _liveWhalesScratch.length = 0;
@@ -66,6 +70,13 @@ function updateEnvironment(dt, narwhals) {
                 nodes[0].vy = 0;
 
                 const ambientSway = Math.sin(time * kelp.swaySpeed + kelp.swayPhase) * kelp.swayAmp;
+                let currSwayX = 0;
+                let currSwayY = 0;
+                if (hasCurrentNoise) {
+                    sampleOceanCurrent(kelp.x, kelp.y, time, _envCurrentScratch);
+                    currSwayX = _envCurrentScratch.vx * kelp.swayAmp * 1.35;
+                    currSwayY = _envCurrentScratch.vy * kelp.swayAmp * 0.45;
+                }
                 let candWhales;
                 if (useWhaleHash) {
                     candWhales = _whaleSpatialHash.queryBoxScratch(kelp.x - 280, kelp.y - 280, kelp.x + 280, kelp.y + 280, _candWhalesScratch);
@@ -85,8 +96,8 @@ function updateEnvironment(dt, narwhals) {
                     const prev = nodes[i - 1];
                     const ratio = i / count;
 
-                    const restX = prev.x + ambientSway * ratio;
-                    const restY = prev.y - kelp.segDist;
+                    const restX = prev.x + (ambientSway + currSwayX) * ratio;
+                    const restY = prev.y - kelp.segDist + currSwayY * ratio;
 
                     // Wake displacement from passing narwhals (scales with narwhal speed)
                     for (let w = 0; w < candWhales.length; w++) {
@@ -141,7 +152,12 @@ function updateEnvironment(dt, narwhals) {
                 if (hasCamBounds && (grass.x < camViewL || grass.x > camViewR || grass.y < camViewT || grass.y > camViewB)) {
                     continue;
                 }
-                const ambientSway = Math.sin(time * grass.swaySpeed) * 0.18;
+                let currentLean = 0;
+                if (hasCurrentNoise) {
+                    sampleOceanCurrent(grass.x, grass.y, time, _envCurrentScratch);
+                    currentLean = _envCurrentScratch.vx * 0.24;
+                }
+                const ambientSway = Math.sin(time * grass.swaySpeed) * 0.16 + currentLean;
                 let candWhales;
                 if (useWhaleHash) {
                     candWhales = _whaleSpatialHash.queryBoxScratch(grass.x - 220, grass.y - 220, grass.x + 220, grass.y + 220, _candWhalesScratch);
@@ -304,7 +320,12 @@ function updateEnvironment(dt, narwhals) {
                         avgY /= countInSchool;
                         avgAngle /= countInSchool;
                         const toCenter = Math.atan2(avgY - head.y, avgX - head.x);
-                        fish.targetAngle = avgAngle * 0.65 + toCenter * 0.35;
+                        const flowBias = hasSimplex3D
+                            ? simplexNoise3D(head.x * 0.0012 + (fish.schoolId || 0) * 1.9, head.y * 0.0012, time * 0.22) * 0.16 * dt
+                            : 0;
+                        fish.targetAngle = avgAngle * 0.65 + toCenter * 0.35 + flowBias;
+                    } else if (hasSimplex3D) {
+                        fish.targetAngle += simplexNoise3D(head.x * 0.0015 + (fish.schoolId || 0) * 1.7, head.y * 0.0015, time * 0.25) * 1.15 * dt;
                     } else if (Math.random() < 0.02) {
                         fish.targetAngle += (Math.random() - 0.5) * 1.2;
                     }
@@ -606,13 +627,16 @@ function updateEnvironment(dt, narwhals) {
                         closestOrb.life = 0; // Crab snatches the XP orb!
                     }
                 } else {
-                    // Periodic wander cycle
+                    // Periodic wander cycle (guided smoothly by simplex seabed noise)
                     crab.walkTimer -= dt;
                     if (crab.walkTimer <= 0) {
                         crab.isWalking = Math.random() < 0.55;
                         crab.walkTimer = 1.5 + Math.random() * 3.5;
                         if (crab.isWalking) {
-                            crab.targetFacing += (Math.random() - 0.5) * 1.5;
+                            const nTurn = hasSimplex3D
+                                ? simplexNoise3D(crab.x * 0.002, crab.y * 0.002, time * 0.2) * 1.35
+                                : (Math.random() - 0.5) * 1.5;
+                            crab.targetFacing += nTurn;
                             crab.crawlDir = Math.random() < 0.5 ? 1 : -1;
                         }
                     }

@@ -623,7 +623,7 @@
          */
         playDodgeballCountdownDing(step = 3, vol = 1.0) {
             const volMulti = (typeof dodgeballSfxVolume !== 'undefined') ? dodgeballSfxVolume : 0.90;
-            const v = Math.max(0, Math.min(1.25, vol * volMulti));
+            const v = Math.max(0, Math.min(1.25, vol * volMulti)) * 0.75; // 25% volume reduction
             if (v <= 0.001) return true;
 
             const n = Number(step);
@@ -710,7 +710,7 @@
          */
         playDodgeballWhistle(vol = 1.0) {
             const volMulti = (typeof dodgeballSfxVolume !== 'undefined') ? dodgeballSfxVolume : 0.90;
-            const v = Math.max(0, Math.min(1.25, vol * volMulti));
+            const v = Math.max(0, Math.min(1.25, vol * volMulti)) * 0.70; // 30% volume reduction
             if (v <= 0.001) return true;
 
             this._lastDodgeballCountdownCue = {

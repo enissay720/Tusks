@@ -6,6 +6,10 @@ function initGame() {
     electricSparks = [];
     antennaRays = [];
     floatingTexts = [];
+    if (typeof clearPlacementOverlay === 'function') clearPlacementOverlay();
+    if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.overlayManager && typeof rendererPixi.overlayManager.updateWorldUi === 'function') {
+        rendererPixi.overlayManager.updateWorldUi();
+    }
     bubbleParticles = [];
     siltParticles = [];
     mineralDeposits = [];
@@ -33,6 +37,8 @@ function initGame() {
         if (typeof updateDodgeballUIState === 'function') {
             updateDodgeballUIState(true);
         }
+    } else if (typeof clearDodgeballOverlays === 'function') {
+        clearDodgeballOverlays();
     }
 
     generateDeepSeaObstacles();

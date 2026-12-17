@@ -32,6 +32,54 @@ function toggleClassSafe(el, cls, force) {
     }
 }
 
+function clearPlacementOverlay() {
+    if (typeof isPlacementMode !== 'undefined') isPlacementMode = false;
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+        const placementPrompt = document.getElementById('hudPlacementPrompt');
+        if (placementPrompt && placementPrompt.classList) placementPrompt.classList.add('hidden');
+    }
+}
+
+function clearDodgeballOverlays() {
+    if (typeof dodgeballCountdownTimer !== 'undefined') dodgeballCountdownTimer = -1.0;
+    if (typeof dodgeballRoundOverTimer !== 'undefined') dodgeballRoundOverTimer = 0.0;
+    if (typeof dodgeballRoundOverElapsed !== 'undefined') dodgeballRoundOverElapsed = 0.0;
+    if (typeof isDodgeballNewRoundReady !== 'undefined') isDodgeballNewRoundReady = false;
+    if (typeof dodgeballRoundWinner !== 'undefined') dodgeballRoundWinner = 0;
+    if (typeof isDodgeballControlPromptVisible !== 'undefined') isDodgeballControlPromptVisible = false;
+    if (typeof dodgeballPromptFlashTimer !== 'undefined') dodgeballPromptFlashTimer = 0.0;
+    if (typeof dodgeballLastCountdownCue !== 'undefined') dodgeballLastCountdownCue = '';
+    if (typeof dodgeballPendingCountdownCue !== 'undefined') dodgeballPendingCountdownCue = '';
+
+    if (typeof globalThis !== 'undefined') {
+        globalThis.isDodgeballNewRoundReady = false;
+        globalThis.dodgeballRoundOverElapsed = 0.0;
+        globalThis.isDodgeballControlPromptVisible = false;
+        globalThis.dodgeballPromptFlashTimer = 0.0;
+    }
+    if (typeof window !== 'undefined') {
+        window.isDodgeballNewRoundReady = false;
+        window.dodgeballRoundOverElapsed = 0.0;
+        window.isDodgeballControlPromptVisible = false;
+        window.dodgeballPromptFlashTimer = 0.0;
+    }
+
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+        const countdownBox = document.getElementById('hudDodgeballCountdownBox');
+        if (countdownBox && countdownBox.classList) countdownBox.classList.add('hidden');
+        const countdownText = document.getElementById('hudDodgeballCountdownText');
+        if (countdownText) countdownText.innerText = '';
+        const countdownSubtext = document.getElementById('hudDodgeballCountdownSubtext');
+        if (countdownSubtext) countdownSubtext.innerText = '';
+        const newRoundPrompt = document.getElementById('hudDodgeballNewRoundPrompt');
+        if (newRoundPrompt && newRoundPrompt.classList) newRoundPrompt.classList.add('hidden');
+        const controlPrompt = document.getElementById('hudDodgeballControlPrompt');
+        if (controlPrompt && controlPrompt.classList) controlPrompt.classList.add('hidden');
+        const dbRoster = (typeof hudDodgeballRoster !== 'undefined' && hudDodgeballRoster) ? hudDodgeballRoster : document.getElementById('hudDodgeballRoster');
+        if (dbRoster && dbRoster.classList) dbRoster.classList.add('hidden');
+    }
+}
+
 function updateDodgeballUIState(isDodgeball) {
     // 1. Obstacles
     const selObs = document.getElementById('selObstacles');
@@ -122,23 +170,24 @@ function updateDodgeballUIState(isDodgeball) {
         }
     }
 
-    // 6. Dodgeball Whale Icons HUD Roster
+    // 6. Dodgeball Whale Icons HUD Roster & Text Overlays
     const dbRoster = (typeof hudDodgeballRoster !== 'undefined' && hudDodgeballRoster) ? hudDodgeballRoster : document.getElementById('hudDodgeballRoster');
-    if (dbRoster) {
-        if (isDodgeball) {
+    if (isDodgeball) {
+        if (dbRoster) {
             dbRoster.classList.remove('hidden');
             if (typeof updateDodgeballWhalesHUD === 'function') {
                 updateDodgeballWhalesHUD();
             }
-        } else {
-            dbRoster.classList.add('hidden');
         }
+    } else {
+        clearDodgeballOverlays();
     }
 }
 
 function setGameMode(mode) {
     if (mode === 'MOTHERSHIP' || mode === 'ROBO') mode = 'HARVEST';
     currentMode = mode;
+    clearPlacementOverlay();
     const modeBtns = [btnModeFFA, btnModeTDM, btnModeRobo, btnModeHarvest, btnModeInfection, btnModeDodgeball].filter(Boolean);
     modeBtns.forEach(btn => {
         btn.className = "stone-btn mode-select-btn py-2 px-1 text-center text-[10.5px]";
@@ -414,4 +463,7 @@ btnStartGame.addEventListener('click', () => {
     }
     initGame();
 });
-btnOpenMainMenu.addEventListener('click', () => { mainMenuScreen.classList.remove('hidden'); });
+btnOpenMainMenu.addEventListener('click', () => {
+    clearPlacementOverlay();
+    mainMenuScreen.classList.remove('hidden');
+});

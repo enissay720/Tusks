@@ -258,6 +258,7 @@ const SAND_LIGHT_SILT_COLORS = [
 const SAND_DARK_SILT_COLORS = [
     '#b38644', '#9c6f32', '#c5964f', '#8a5e24', '#774e1c', '#a67b3b', '#966e33'
 ];
+const _siltCurrentScratch = { vx: 0, vy: 0 };
 
 class SiltParticle {
     constructor(x, y, vx, vy, options = {}) {
@@ -324,7 +325,13 @@ class SiltParticle {
             this.rotation += this.rotSpeed * dt;
         }
 
-        // Fluid drag dampens velocity over time
+        // Fluid drag dampens velocity over time + gentle ambient ocean current drift
+        if (typeof sampleOceanCurrent === 'function') {
+            const t = (typeof envWaterShaderTime !== 'undefined') ? envWaterShaderTime : 0;
+            sampleOceanCurrent(this.x, this.y, t, _siltCurrentScratch);
+            this.vx += _siltCurrentScratch.vx * 18 * dt;
+            this.vy += _siltCurrentScratch.vy * 18 * dt;
+        }
         const drag = Math.exp(-globalFriction * dt * 38);
         this.vx *= drag;
         this.vy *= drag;

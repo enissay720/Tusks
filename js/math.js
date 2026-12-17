@@ -185,15 +185,114 @@ function lerpColor(c1, c2, t) {
         rgb1.b + (rgb2.b - rgb1.b) * clampedT
     );
 }
+function createSeededRng(seed) {
+    let s = (Number(seed) || 1337) >>> 0;
+    if (s === 0) s = 0x6d2b79f5;
+    return function () {
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+var _simplexSeed = 1337;
+var _simplexNoise2D = null;
+var _simplexNoise3D = null;
+var _flowNoise3DX = null;
+var _flowNoise3DY = null;
+var _oceanCurrentScratch = { vx: 0, vy: 0 };
+
+function _resolveSimplexLib() {
+    if (typeof SimplexNoise !== 'undefined' && SimplexNoise) return SimplexNoise;
+    if (typeof globalThis !== 'undefined' && globalThis.SimplexNoise) return globalThis.SimplexNoise;
+    if (typeof require === 'function') {
+        try { return require('./lib/simplex-noise.min.js'); } catch (e) {}
+    }
+    return null;
+}
+
+function initSimplexNoise(seed) {
+    const nextSeed = (seed !== undefined && seed !== null)
+        ? ((Number(seed) >>> 0) || 1)
+        : (((Date.now() ^ ((Math.random() * 0xffffffff) >>> 0)) >>> 0) || 1);
+    _simplexSeed = nextSeed;
+    const lib = _resolveSimplexLib();
+    if (lib && typeof lib.createNoise2D === 'function' && typeof lib.createNoise3D === 'function') {
+        _simplexNoise2D = lib.createNoise2D(createSeededRng(nextSeed));
+        _simplexNoise3D = lib.createNoise3D(createSeededRng(nextSeed ^ 0x9e3779b9));
+        _flowNoise3DX = lib.createNoise3D(createSeededRng(nextSeed ^ 0x85ebca6b));
+        _flowNoise3DY = lib.createNoise3D(createSeededRng(nextSeed ^ 0xc2b2ae35));
+    } else {
+        const sOff = (nextSeed % 1024) * 0.137;
+        _simplexNoise2D = (x, y) => Math.sin(x * 1.13 + sOff) * Math.cos(y * 1.07 - sOff);
+        _simplexNoise3D = (x, y, z) => Math.sin(x * 1.13 + z * 0.71 + sOff) * Math.cos(y * 1.07 - z * 0.53);
+        _flowNoise3DX = _simplexNoise3D;
+        _flowNoise3DY = (x, y, z) => Math.cos(x * 0.97 - z * 0.61 + sOff) * Math.sin(y * 1.21 + z * 0.43);
+    }
+    return _simplexSeed;
+}
+
+function _ensureSimplexNoise() {
+    if (!_simplexNoise2D) initSimplexNoise(_simplexSeed);
+}
+
+function simplexNoise2D(x, y) {
+    _ensureSimplexNoise();
+    return _simplexNoise2D(x, y);
+}
+
+function simplexNoise3D(x, y, z) {
+    _ensureSimplexNoise();
+    return _simplexNoise3D(x, y, z);
+}
+
+function simplexFbm2D(x, y, octaves = 2, lacunarity = 2.0, gain = 0.5) {
+    _ensureSimplexNoise();
+    let sum = 0;
+    let amp = 1.0;
+    let freq = 1.0;
+    let norm = 0;
+    for (let i = 0; i < octaves; i++) {
+        sum += _simplexNoise2D(x * freq, y * freq) * amp;
+        norm += amp;
+        freq *= lacunarity;
+        amp *= gain;
+    }
+    return norm > 0 ? (sum / norm) : 0;
+}
+
+function sampleOceanCurrent(x, y, time = 0, out = null) {
+    _ensureSimplexNoise();
+    const target = out || _oceanCurrentScratch;
+    const scale = 0.0011;
+    const t = time * 0.085;
+    target.vx = _flowNoise3DX(x * scale, y * scale, t);
+    target.vy = _flowNoise3DY(x * scale, y * scale, t);
+    return target;
+}
+
 if (typeof window !== 'undefined') {
     window.hexToRgb = hexToRgb;
     window.rgbToHex = rgbToHex;
     window.lerpColor = lerpColor;
+    window.createSeededRng = createSeededRng;
+    window.initSimplexNoise = initSimplexNoise;
+    window.simplexNoise2D = simplexNoise2D;
+    window.simplexNoise3D = simplexNoise3D;
+    window.simplexFbm2D = simplexFbm2D;
+    window.sampleOceanCurrent = sampleOceanCurrent;
 }
 if (typeof globalThis !== 'undefined') {
     globalThis.hexToRgb = hexToRgb;
     globalThis.rgbToHex = rgbToHex;
     globalThis.lerpColor = lerpColor;
+    globalThis.createSeededRng = createSeededRng;
+    globalThis.initSimplexNoise = initSimplexNoise;
+    globalThis.simplexNoise2D = simplexNoise2D;
+    globalThis.simplexNoise3D = simplexNoise3D;
+    globalThis.simplexFbm2D = simplexFbm2D;
+    globalThis.sampleOceanCurrent = sampleOceanCurrent;
     globalThis.distSq = distSq;
     globalThis.dist = dist;
     globalThis.angleBetween = angleBetween;

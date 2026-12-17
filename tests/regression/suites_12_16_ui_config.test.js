@@ -563,6 +563,66 @@ function registerSuites(ctx) {
       'Bottom-right controls hint holds 3s, fades over 1s, stays hidden on restarts, and reappears only on new menu match'
     );
 
+    const overlayCleanupTests = vm.runInContext(`
+      (() => {
+        const hudBox = document.getElementById('hudDodgeballCountdownBox');
+        const hudText = document.getElementById('hudDodgeballCountdownText');
+        const hudSub = document.getElementById('hudDodgeballCountdownSubtext');
+        const newRoundEl = document.getElementById('hudDodgeballNewRoundPrompt');
+        const controlEl = document.getElementById('hudDodgeballControlPrompt');
+        const rosterEl = document.getElementById('hudDodgeballRoster');
+        const placementEl = document.getElementById('hudPlacementPrompt');
+
+        setGameMode('DODGEBALL');
+        initGame();
+        hudBox.classList.remove('hidden');
+        hudText.innerText = 'ROUND WON!';
+        if (hudSub) hudSub.innerText = 'Team 1 Victory';
+        newRoundEl.classList.remove('hidden');
+        controlEl.classList.remove('hidden');
+        placementEl.classList.remove('hidden');
+        isPlacementMode = true;
+        dodgeballRoundOverTimer = 1.0;
+
+        setGameMode('HARVEST');
+        initGame();
+        const clearedAfterModeLoad = (
+          hudBox.classList.contains('hidden') &&
+          hudText.innerText === '' &&
+          (!hudSub || hudSub.innerText === '') &&
+          newRoundEl.classList.contains('hidden') &&
+          controlEl.classList.contains('hidden') &&
+          rosterEl.classList.contains('hidden') &&
+          placementEl.classList.contains('hidden') &&
+          !isPlacementMode &&
+          dodgeballRoundOverTimer === 0
+        );
+
+        // Also test direct initGame() after currentMode mutation without setGameMode
+        hudBox.classList.remove('hidden');
+        hudText.innerText = '3';
+        newRoundEl.classList.remove('hidden');
+        controlEl.classList.remove('hidden');
+        placementEl.classList.remove('hidden');
+        isPlacementMode = true;
+        currentMode = 'FFA';
+        initGame();
+        const clearedOnDirectInit = (
+          hudBox.classList.contains('hidden') &&
+          hudText.innerText === '' &&
+          newRoundEl.classList.contains('hidden') &&
+          controlEl.classList.contains('hidden') &&
+          placementEl.classList.contains('hidden') &&
+          !isPlacementMode
+        );
+        return { clearedAfterModeLoad, clearedOnDirectInit };
+      })()
+    `, isoHintSandbox);
+    assert(
+      overlayCleanupTests.clearedAfterModeLoad && overlayCleanupTests.clearedOnDirectInit,
+      'Loading into another gamemode via setGameMode + initGame (or direct initGame) hides and clears all Dodgeball and placement text overlays'
+    );
+
     // --- SUITE 17: Faction-Specific Slice Sounds, Metal Ripping & Electricity SFX ---
 }
 

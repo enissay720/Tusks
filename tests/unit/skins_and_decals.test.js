@@ -493,6 +493,31 @@ function registerTests(ctx) {
                 spinBot.update(0.016);
             }
             testAssert(spinBall.spinCharge > 0.15, 'Bot continuously spins around and charges ball energy meter (charge: ' + spinBall.spinCharge.toFixed(2) + ')');
+
+            // 10K. Text Overlays Clear Completely When Switching Gamemode
+            const controlBoxEl = document.getElementById('hudDodgeballControlPrompt');
+            const placementPromptEl = document.getElementById('hudPlacementPrompt');
+            const rosterEl = document.getElementById('hudDodgeballRoster');
+            hudBox.classList.remove('hidden');
+            hudText.innerText = 'ROUND WON!';
+            if (hudSub) hudSub.innerText = 'Team 1 Victory';
+            promptEl.classList.remove('hidden');
+            if (controlBoxEl) controlBoxEl.classList.remove('hidden');
+            isDodgeballControlPromptVisible = true;
+            isDodgeballNewRoundReady = true;
+            dodgeballRoundOverTimer = 1.0;
+            isPlacementMode = true;
+            if (placementPromptEl) placementPromptEl.classList.remove('hidden');
+
+            setGameMode('FFA');
+            testAssert(hudBox.classList.contains('hidden'), 'Switching to FFA hides hudDodgeballCountdownBox');
+            testAssert(hudText.innerText === '', 'Switching to FFA clears hudDodgeballCountdownText');
+            testAssert(!hudSub || hudSub.innerText === '', 'Switching to FFA clears hudDodgeballCountdownSubtext');
+            testAssert(promptEl.classList.contains('hidden'), 'Switching to FFA hides hudDodgeballNewRoundPrompt');
+            testAssert(!controlBoxEl || controlBoxEl.classList.contains('hidden'), 'Switching to FFA hides hudDodgeballControlPrompt');
+            testAssert(!rosterEl || rosterEl.classList.contains('hidden'), 'Switching to FFA hides hudDodgeballRoster');
+            testAssert(!placementPromptEl || placementPromptEl.classList.contains('hidden'), 'Switching to FFA hides hudPlacementPrompt');
+            testAssert(!isDodgeballNewRoundReady && !isDodgeballControlPromptVisible && !isPlacementMode && dodgeballRoundOverTimer === 0, 'Switching to FFA resets Dodgeball/placement overlay state flags');
     })()`, sandbox);
 }
 

@@ -107,6 +107,32 @@ function buildDecorChunks(arenaSize) {
 let envInitialized = false;
 let envInitializedMode = '';
 
+const _biomeCoordScratch = { x: 0, y: 0, n: 0 };
+
+function _sampleBiomeCoord(margin, usableSize, scale, offsetX, offsetY, maxTries = 5) {
+    const hasNoise = (typeof simplexNoise2D === 'function');
+    let bestX = margin + Math.random() * usableSize;
+    let bestY = margin + Math.random() * usableSize;
+    let bestN = hasNoise ? simplexNoise2D((bestX + offsetX) * scale, (bestY + offsetY) * scale) : 0;
+    if (hasNoise && bestN < 0.12) {
+        for (let t = 1; t < maxTries; t++) {
+            const cx = margin + Math.random() * usableSize;
+            const cy = margin + Math.random() * usableSize;
+            const cn = simplexNoise2D((cx + offsetX) * scale, (cy + offsetY) * scale);
+            if (cn > bestN) {
+                bestX = cx;
+                bestY = cy;
+                bestN = cn;
+                if (bestN >= 0.25) break;
+            }
+        }
+    }
+    _biomeCoordScratch.x = bestX;
+    _biomeCoordScratch.y = bestY;
+    _biomeCoordScratch.n = bestN;
+    return _biomeCoordScratch;
+}
+
 /**
  * Initializes or regenerates the entire environmental ecosystem
  */
@@ -125,6 +151,11 @@ function initEnvironment(arenaSize) {
         buildDecorChunks(envInitializedSize);
         return;
     }
+    if (typeof initSimplexNoise === 'function') {
+        const seedArg = (typeof worldNoiseSeed !== 'undefined' && worldNoiseSeed !== null) ? worldNoiseSeed : null;
+        initSimplexNoise(seedArg);
+    }
+    const hasSimplex = (typeof simplexNoise2D === 'function');
     const size = envInitializedSize;
     const margin = 140;
     const usableSize = size - margin * 2;
@@ -140,11 +171,12 @@ function initEnvironment(arenaSize) {
             for (let m = 0; m < markCount; m++) {
                 const mx = cx * duneCellSize + 40 + Math.random() * (duneCellSize - 80);
                 const my = cy * duneCellSize + 40 + Math.random() * (duneCellSize - 80);
+                const duneNoise = hasSimplex ? simplexNoise2D(mx * 0.0016, my * 0.0016) : 0;
                 envDuneMarks.push({
                     x: mx,
                     y: my,
-                    len: 26 + Math.random() * 22,
-                    tilt: (Math.random() - 0.5) * 0.4
+                    len: 24 + ((duneNoise + 1) * 0.5) * 24,
+                    tilt: duneNoise * 0.35 + (Math.random() - 0.5) * 0.12
                 });
             }
         }
@@ -156,14 +188,18 @@ function initEnvironment(arenaSize) {
         const pebbleCount = Math.floor(size * 0.021 * decorDensity);
         const pebblePalettes = ['#78716c', '#a8a29e', '#57534e', '#d6d3d1', '#71717a', '#52525b'];
         for (let i = 0; i < pebbleCount; i++) {
-            const px = margin + Math.random() * usableSize;
-            const py = margin + Math.random() * usableSize;
+            const sample = _sampleBiomeCoord(margin, usableSize, 0.0018, 0, 0, 4);
+            const px = sample.x;
+            const py = sample.y;
             const radius = 6 + Math.random() * 14;
             const sides = 5 + Math.floor(Math.random() * 3);
             const points = [];
             for (let s = 0; s < sides; s++) {
                 const ang = (s / sides) * Math.PI * 2;
-                const distVar = radius * (0.8 + Math.random() * 0.4);
+                const nMod = hasSimplex
+                    ? (0.82 + ((simplexNoise2D(Math.cos(ang) * 1.3 + px * 0.015, Math.sin(ang) * 1.3 + py * 0.015) + 1) * 0.5) * 0.36)
+                    : (0.8 + Math.random() * 0.4);
+                const distVar = radius * nMod;
                 points.push({ x: Math.cos(ang) * distVar, y: Math.sin(ang) * distVar });
             }
             envPebbles.push({
@@ -185,8 +221,9 @@ function initEnvironment(arenaSize) {
             '#f97316', '#ef4444', '#ec4899', '#8b5cf6', '#06b6d4', '#eab308', '#14b8a6', '#f43f5e'
         ];
         for (let i = 0; i < starCount; i++) {
-            const sx = margin + Math.random() * usableSize;
-            const sy = margin + Math.random() * usableSize;
+            const sample = _sampleBiomeCoord(margin, usableSize, 0.0018, 520, -340, 4);
+            const sx = sample.x;
+            const sy = sample.y;
             envStarfish.push({
                 x: sx,
                 y: sy,
@@ -203,12 +240,14 @@ function initEnvironment(arenaSize) {
         const grassClusterCount = Math.floor(size * 0.017 * foliageDensity);
         const grassColors = ['#15803d', '#166534', '#22c55e', '#65a30d', '#4d7c0f', '#047857'];
         for (let i = 0; i < grassClusterCount; i++) {
-            const gx = margin + Math.random() * usableSize;
-            const gy = margin + Math.random() * usableSize;
+            const sample = _sampleBiomeCoord(margin, usableSize, 0.0015, -1200, 800, 5);
+            const gx = sample.x;
+            const gy = sample.y;
+            const meadowFactor = (sample.n + 1) * 0.5;
             // Variants: 0 = Meadow tuft, 1 = Ribbon blades, 2 = Fan cluster
             const variant = Math.floor(Math.random() * 3);
-            // Sizes: small, medium, tall
-            const sizeCategory = Math.random();
+            // Sizes: small, medium, tall (taller inside lush meadow centers)
+            const sizeCategory = Math.min(0.99, Math.random() * 0.75 + meadowFactor * 0.25);
             const baseHeight = sizeCategory < 0.35 ? (22 + Math.random() * 14) : (sizeCategory < 0.75 ? (42 + Math.random() * 20) : (68 + Math.random() * 24));
             const bladeCount = variant === 0 ? (5 + Math.floor(Math.random() * 4)) : (variant === 1 ? (3 + Math.floor(Math.random() * 3)) : (4 + Math.floor(Math.random() * 3)));
             const blades = [];
@@ -243,11 +282,13 @@ function initEnvironment(arenaSize) {
     if (foliageEnabled && foliageKelpEnabled) {
         const kelpCount = Math.floor(size * 0.013 * foliageDensity);
         for (let i = 0; i < kelpCount; i++) {
-            const kx = margin + Math.random() * usableSize;
-            const ky = margin + Math.random() * usableSize;
+            const sample = _sampleBiomeCoord(margin, usableSize, 0.0014, 1700, -900, 5);
+            const kx = sample.x;
+            const ky = sample.y;
+            const forestFactor = (sample.n + 1) * 0.5;
             // Variants: 0 = Leafy stalk, 1 = Branching fronds, 2 = Bull kelp canopy
             const variant = Math.floor(Math.random() * 3);
-            const sizeRoll = Math.random();
+            const sizeRoll = Math.min(0.99, Math.random() * 0.75 + forestFactor * 0.25);
             const nodeCount = sizeRoll < 0.35 ? (6 + Math.floor(Math.random() * 2)) : (sizeRoll < 0.75 ? (8 + Math.floor(Math.random() * 3)) : (11 + Math.floor(Math.random() * 3)));
             const segDist = sizeRoll < 0.35 ? (16 + Math.random() * 5) : (sizeRoll < 0.75 ? (22 + Math.random() * 6) : (27 + Math.random() * 7));
 

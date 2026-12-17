@@ -125,9 +125,15 @@ class SeaObstacle {
 
     generateIrregularPoints(sides, baseR, varR) {
         this.points = [];
+        const hasNoise = (typeof simplexNoise2D === 'function');
+        const seedX = this.x * 0.017;
+        const seedY = this.y * 0.017;
         for (let i = 0; i < sides; i++) {
             const ang = (i / sides) * Math.PI * 2;
-            const r = this.radius * (baseR + Math.random() * varR);
+            const n = hasNoise
+                ? ((simplexNoise2D(seedX + Math.cos(ang) * 1.4, seedY + Math.sin(ang) * 1.4) + 1) * 0.5)
+                : Math.random();
+            const r = this.radius * (baseR + n * varR);
             this.points.push({ x: Math.cos(ang) * r, y: Math.sin(ang) * r });
         }
     }
@@ -135,9 +141,15 @@ class SeaObstacle {
     generateBrokenCrescentPoints() {
         this.points = [];
         const count = 10;
+        const hasNoise = (typeof simplexNoise2D === 'function');
+        const seedX = this.x * 0.021 + 3.1;
+        const seedY = this.y * 0.021 - 1.7;
         for (let i = 0; i < count; i++) {
             const ang = (i / count) * Math.PI * 2;
-            let r = this.radius * (0.85 + Math.random() * 0.25);
+            const n = hasNoise
+                ? ((simplexNoise2D(seedX + Math.cos(ang) * 1.6, seedY + Math.sin(ang) * 1.6) + 1) * 0.5)
+                : Math.random();
+            let r = this.radius * (0.85 + n * 0.25);
             // Missing chunk between angles 0.2 rad and 1.8 rad
             if (ang > 0.2 && ang < 1.7) {
                 r *= 0.42; // Deep concave bite
@@ -149,10 +161,16 @@ class SeaObstacle {
     generateLobedPoints() {
         this.points = [];
         const count = 12;
+        const hasNoise = (typeof simplexNoise2D === 'function');
+        const seedX = this.x * 0.019 - 2.4;
+        const seedY = this.y * 0.019 + 4.2;
         for (let i = 0; i < count; i++) {
             const ang = (i / count) * Math.PI * 2;
             const lobeMod = Math.sin(ang * 3) * 0.22; // 3 bulging lobes
-            const r = this.radius * (0.82 + lobeMod + Math.random() * 0.12);
+            const n = hasNoise
+                ? ((simplexNoise2D(seedX + Math.cos(ang) * 1.5, seedY + Math.sin(ang) * 1.5) + 1) * 0.5)
+                : Math.random();
+            const r = this.radius * (0.82 + lobeMod + n * 0.14);
             this.points.push({ x: Math.cos(ang) * r, y: Math.sin(ang) * r });
         }
     }
@@ -160,9 +178,15 @@ class SeaObstacle {
     generateHollowUPoints() {
         this.points = [];
         const count = 12;
+        const hasNoise = (typeof simplexNoise2D === 'function');
+        const seedX = this.x * 0.018 + 5.7;
+        const seedY = this.y * 0.018 - 3.3;
         for (let i = 0; i < count; i++) {
             const ang = (i / count) * Math.PI * 2;
-            let r = this.radius * (0.88 + Math.random() * 0.2);
+            const n = hasNoise
+                ? ((simplexNoise2D(seedX + Math.cos(ang) * 1.5, seedY + Math.sin(ang) * 1.5) + 1) * 0.5)
+                : Math.random();
+            let r = this.radius * (0.88 + n * 0.2);
             // U-shaped deep indentation near -PI/2 (top)
             if (ang > Math.PI * 1.2 && ang < Math.PI * 1.8) {
                 r *= 0.45;
@@ -481,24 +505,44 @@ function generateDeepSeaObstacles() {
     let accumulatedArea = 0;
     let attempts = 0;
 
-    // 8 distinct user-requested obstacle types
+    // 8 distinct user-requested obstacle types (4 boulders, 4 shipwreck parts)
+    const boulderTypes = ['boulder_solid', 'boulder_broken', 'boulder_lobed', 'boulder_hollow'];
+    const shipTypes = ['ship_mast', 'ship_planks', 'ship_anchor', 'ship_cannon'];
     const types = [
         'boulder_solid', 'boulder_broken', 'boulder_lobed', 'boulder_hollow',
         'ship_mast', 'ship_planks', 'ship_anchor', 'ship_cannon'
     ];
+    const hasNoise = (typeof simplexNoise2D === 'function');
 
     while (accumulatedArea < targetArea && attempts < 180) {
         attempts++;
-        const type = types[Math.floor(Math.random() * types.length)];
         const pad = 280;
-        const ox = pad + Math.random() * (ARENA_SIZE - pad * 2);
-        const oy = pad + Math.random() * (ARENA_SIZE - pad * 2);
+        let ox = pad + Math.random() * (ARENA_SIZE - pad * 2);
+        let oy = pad + Math.random() * (ARENA_SIZE - pad * 2);
+        let biomeN = hasNoise ? simplexNoise2D(ox * 0.0013, oy * 0.0013) : 0;
+        if (hasNoise && Math.abs(biomeN) < 0.15) {
+            const tx = pad + Math.random() * (ARENA_SIZE - pad * 2);
+            const ty = pad + Math.random() * (ARENA_SIZE - pad * 2);
+            const tn = simplexNoise2D(tx * 0.0013, ty * 0.0013);
+            if (Math.abs(tn) > Math.abs(biomeN)) {
+                ox = tx; oy = ty; biomeN = tn;
+            }
+        }
 
         // Keep center spawning zone clear
         if (Math.hypot(ox - ARENA_SIZE / 2, oy - ARENA_SIZE / 2) < 420) continue;
 
-        // Scale randomly from 0.8x to 1.2x (as requested)
-        const scale = 0.8 + Math.random() * 0.4;
+        let type;
+        if (hasNoise && Math.random() < 0.78) {
+            const pool = (biomeN >= 0) ? boulderTypes : shipTypes;
+            type = pool[Math.floor(Math.random() * pool.length)];
+        } else {
+            type = types[Math.floor(Math.random() * types.length)];
+        }
+
+        // Scale randomly from 0.8x to 1.2x (modulated gently by biome density)
+        const scaleNoise = hasNoise ? ((simplexNoise2D(ox * 0.003 + 11.3, oy * 0.003 - 7.1) + 1) * 0.5) : Math.random();
+        const scale = 0.8 + (scaleNoise * 0.65 + Math.random() * 0.35) * 0.4;
         const angle = (type === 'ship_mast' || type === 'ship_cannon') ? (-0.15 + Math.random() * 0.3) : (Math.random() * Math.PI * 2);
 
         const obstacle = new SeaObstacle(type, ox, oy, { scale, angle });

@@ -391,6 +391,10 @@ function updateDodgeballCountdownHUD() {
 
     if (!isDodgeball) {
         box.classList.add('hidden');
+        text.innerText = '';
+        if (subtext) subtext.innerText = '';
+        const newRoundPrompt = document.getElementById('hudDodgeballNewRoundPrompt');
+        if (newRoundPrompt) newRoundPrompt.classList.add('hidden');
         return;
     }
 
