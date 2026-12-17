@@ -130,6 +130,7 @@ if (cbFaunaMasterEl) {
         if (!faunaEnabled) {
             if (typeof envFish !== 'undefined' && Array.isArray(envFish)) envFish.length = 0;
             if (typeof envCrabs !== 'undefined' && Array.isArray(envCrabs)) envCrabs.length = 0;
+            if (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) envSquids.length = 0;
         } else {
             if (typeof initEnvironment === 'function') initEnvironment(ARENA_SIZE);
         }
@@ -156,6 +157,17 @@ if (cbCrabsEl) {
         faunaCrabsEnabled = e.target.checked;
         if (!faunaCrabsEnabled) {
             if (typeof envCrabs !== 'undefined' && Array.isArray(envCrabs)) envCrabs.length = 0;
+        } else if (faunaEnabled && typeof initEnvironment === 'function') {
+            initEnvironment(ARENA_SIZE);
+        }
+    });
+}
+const cbSquidsEl = document.getElementById('cbFaunaSquids');
+if (cbSquidsEl) {
+    cbSquidsEl.addEventListener('change', (e) => {
+        faunaSquidsEnabled = e.target.checked;
+        if (!faunaSquidsEnabled) {
+            if (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) envSquids.length = 0;
         } else if (faunaEnabled && typeof initEnvironment === 'function') {
             initEnvironment(ARENA_SIZE);
         }

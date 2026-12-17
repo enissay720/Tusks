@@ -303,9 +303,12 @@ function updateXpOrbs(dt) {
     // 2. Dead fish corpse animation & burst
     updateDeadFishCorpses(dt);
 
-    // 2b. Fish & crab respawn queue update
+    // 2b. Fish, crab & squid respawn queue update
     updateFishRespawns(dt);
     updateCrabRespawns(dt);
+    if (typeof updateSquidRespawns === 'function') {
+        updateSquidRespawns(dt);
+    }
 
     // 3. Tusk-reach attraction & mouth collection
     var whales = (typeof entities !== 'undefined') ? entities : [];

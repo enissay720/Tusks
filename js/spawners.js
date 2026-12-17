@@ -27,7 +27,7 @@ function spawnMothershipWithEscorts(x, y, isManual = false) {
     return ms;
 }
 
-function spawnBotAt(x, y, team = 0, isManual = false) {
+function spawnBotAt(x, y, team = 0, isManual = false, forcedLevel = null) {
     let name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
     let isRobo = false;
     let archetypeKey = 'DEFAULT';
@@ -60,7 +60,10 @@ function spawnBotAt(x, y, team = 0, isManual = false) {
     }
 
     if (!isRobo) {
-        if (!isManual && (currentMode === 'FFA' || currentMode === 'TDM')) {
+        if (typeof forcedLevel === 'number' && Number.isFinite(forcedLevel)) {
+            bot.level = Math.min(20, Math.max(1, Math.round(forcedLevel)));
+            bot.updateStats(false);
+        } else if (!isManual && (currentMode === 'FFA' || currentMode === 'TDM')) {
             bot.level = 1 + Math.floor(Math.random() * 20); // Naturally spawned narwhals randomly level 1 to 20
             bot.updateStats(false);
         } else {
@@ -72,6 +75,8 @@ function spawnBotAt(x, y, team = 0, isManual = false) {
                 }
             }
         }
+    } else if (typeof forcedLevel === 'number' && Number.isFinite(forcedLevel)) {
+        bot.setLevel(forcedLevel, true);
     }
 
 

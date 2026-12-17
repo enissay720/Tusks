@@ -34,10 +34,11 @@ let foliageGrassEnabled = true;        // Multi-variant Sea Grass
 let foliageKelpEnabled = true;         // Multi-variant Segmented Kelp
 let foliageDensity = 1.0;              // 0.1 to 2.0 (Spawn multiplier)
 
-// 4. Fauna Settings (Fish & Crabs)
+// 4. Fauna Settings (Fish, Crabs & Squids)
 let faunaEnabled = true;               // Master Fauna Toggle
 let faunaFishEnabled = true;           // Multi-segment Spine Schooling Fish
 let faunaCrabsEnabled = true;          // Animated Scuttling Crabs
+let faunaSquidsEnabled = true;         // Physics-based Severable Squids
 let faunaDensity = 1.0;                // 0.1 to 2.0 (Spawn multiplier)
 
 // Legacy alias compatibility
@@ -53,6 +54,7 @@ let envGrass = [];
 let envKelp = [];
 let envFish = [];
 let envCrabs = [];
+let envSquids = [];
 let envDuneMarks = [];
 
 // Scratch buffers and caches to eliminate GC churn
@@ -148,6 +150,7 @@ function initEnvironment(arenaSize) {
         envKelp = [];
         envFish = [];
         envCrabs = [];
+        envSquids = [];
         buildDecorChunks(envInitializedSize);
         return;
     }
@@ -410,6 +413,9 @@ function initEnvironment(arenaSize) {
             });
         }
     }
+
+    // --- 8. FAUNA: Squids (Manual placement only; do NOT spawn naturally) ---
+    envSquids = [];
 
     // Group fish by schoolId for O(1) local school cohesion
     const schoolGroups = {};

@@ -72,6 +72,7 @@ global.PIXI = loadPixi();
 const PixiUtils = require('../js/pixi/pixi_utils.js');
 const PixiFloorManager = require('../js/pixi/pixi_floor_manager.js');
 const PixiPropManager = require('../js/pixi/pixi_prop_manager.js');
+const PixiSquidRenderer = require('../js/pixi/pixi_squid_renderer.js');
 const PixiFaunaManager = require('../js/pixi/pixi_fauna_manager.js');
 const PixiRagdollManager = require('../js/pixi/pixi_ragdoll_manager.js');
 const PixiEntityManager = require('../js/pixi/pixi_entity_manager.js');
@@ -89,6 +90,7 @@ console.log('Testing Modular Classes...');
 assert.strictEqual(typeof PixiUtils.hexToNumber, 'function', 'PixiUtils.hexToNumber is a function');
 assert.strictEqual(typeof PixiFloorManager, 'function', 'PixiFloorManager is a class');
 assert.strictEqual(typeof PixiPropManager, 'function', 'PixiPropManager is a class');
+assert.strictEqual(typeof PixiSquidRenderer, 'function', 'PixiSquidRenderer is a class');
 assert.strictEqual(typeof PixiFaunaManager, 'function', 'PixiFaunaManager is a class');
 assert.strictEqual(typeof PixiRagdollManager, 'function', 'PixiRagdollManager is a class');
 assert.strictEqual(typeof PixiEntityManager, 'function', 'PixiEntityManager is a class');
@@ -454,7 +456,107 @@ assert.strictEqual(typeof testRagdollMgr.xpDissolveFilter, 'object', 'PixiRagdol
 assert.strictEqual(Array.isArray(testRagdollMgr._xpFilterArray), true, 'PixiRagdollManager initialized _xpFilterArray');
 assert.strictEqual(typeof testRagdollMgr.xpDissolveFilter.uniforms.uPulsePhase, 'number', 'uPulsePhase uniform available');
 assert.strictEqual(typeof testRagdollMgr.xpDissolveFilter.uniforms.uProgress, 'number', 'uProgress uniform available');
-console.log('PASS: PixiRagdollManager Native WebGL XP dissolve & sparkle shader filter verified.');
+
+// Test Dodgeball ragdoll wall-fade syncs BOTH container.alpha AND bodyShader.uniforms.uAlpha
+const mkRagNodes = (cnt, r0) => Array.from({ length: cnt }, (_, i) => ({ x: 400 - i * 11, y: 400, radius: Math.max(6, (r0 || 28) * (1 - i * 0.03)), angle: 0 }));
+const fadingCorpse = {
+    x: 400, y: 400, angle: 0, vx: 0, vy: 0, baseWidth: 28, tuskLength: 42,
+    color: '#22c55e', team: 1, jerseyTeam: 1, jerseyNumber: 1,
+    hasHead: true, hasTail: true, hasFins: true, isHeadshot: true,
+    hasPermanentDaze: true, isDodgeballCorpse: true, isSwimmingToWall: true,
+    hasReachedBackWall: true, life: 0.01, corpseAlpha: 0.35, hasBurstIntoOrbs: false,
+    isDematerializing: false, nodes: mkRagNodes(10, 28)
+};
+global.ragdollPieces = [fadingCorpse];
+testRagdollMgr.updateRagdolls({ x: 0, y: 0 }, 1920, 1080);
+const fadingCache = testRagdollMgr.activeRagdollCaches.get(fadingCorpse);
+assert.ok(fadingCache && fadingCache.nativeGroup, 'Fading dodgeball corpse creates nativeGroup');
+assert.ok(Math.abs(fadingCache.nativeGroup.container.alpha - 0.35) < 1e-6, 'Fading corpse container.alpha matches corpseAlpha (0.35)');
+assert.ok(Math.abs(fadingCache.nativeGroup.bodyShader.uniforms.uAlpha - 0.35) < 1e-6, 'Fading corpse bodyShader.uniforms.uAlpha matches corpseAlpha (0.35)');
+
+// Test Severed middle piece (!hasHead && !hasTail) renders gore decals on BOTH cut ends
+const middleGibFront = { isMechanical: false, variant: 2, tendrilColor: '#ef4444', tendrils: [] };
+const middleGibBack = { isMechanical: false, variant: 2, tendrilColor: '#ef4444', tendrils: [] };
+const severedMiddlePiece = {
+    x: 400, y: 400, angle: 0, vx: 0, vy: 0, baseWidth: 28, tuskLength: 42,
+    color: '#ef4444', hasHead: false, hasTail: false, hasFins: true, isHeadshot: false,
+    life: 5.0, corpseAlpha: 1.0, hasBurstIntoOrbs: false, isDematerializing: false,
+    gibProfile: middleGibFront, backGibProfile: middleGibBack,
+    nodes: mkRagNodes(4, 24)
+};
+global.ragdollPieces = [severedMiddlePiece];
+testRagdollMgr.updateRagdolls({ x: 0, y: 0 }, 1920, 1080);
+const middleCache = testRagdollMgr.activeRagdollCaches.get(severedMiddlePiece);
+assert.ok(middleCache && middleCache.nativeGroup && middleCache.nativeGroup.bodyFxGfx, 'Severed middle piece creates bodyFxGfx');
+assert.strictEqual(middleCache.nativeGroup.bodyFxGfx.visible, true, 'Severed middle piece bodyFxGfx is visible');
+const gfxShapes = middleCache.nativeGroup.bodyFxGfx.geometry.graphicsData || [];
+let hasFrontGore = false;
+let hasBackGore = false;
+for (let si = 0; si < gfxShapes.length; si++) {
+    const pts = gfxShapes[si] && gfxShapes[si].shape && gfxShapes[si].shape.points;
+    if (!pts || pts.length === 0) continue;
+    // In local coords relative to ent.x (400): node[0].x = 0, node[3].x = -33
+    if (pts[0] > -8) hasFrontGore = true;
+    if (pts[0] < -25) hasBackGore = true;
+}
+assert.strictEqual(hasFrontGore, true, 'Severed middle piece draws gore decals at front cut (node 0)');
+assert.strictEqual(hasBackGore, true, 'Severed middle piece draws gore decals at back cut (node count-1)');
+global.ragdollPieces = [];
+console.log('PASS: PixiRagdollManager Native WebGL XP dissolve, dodgeball body fade, and dual-cut gore decals verified.');
+
+// Test Squid WebGL Renderer & Squid Ragdoll Parts
+const { Squid } = require('../js/entities/squid_core.js');
+const squidContainer = new PIXI.Container();
+const squidRenderer = new PixiSquidRenderer(squidContainer);
+const testSquid = new Squid(500, 500, { paletteIndex: 0, angle: 0 });
+global.faunaEnabled = true;
+global.faunaSquidsEnabled = true;
+global.envSquids = [testSquid];
+const renderedSquids = squidRenderer.renderSquids(0, 1920, 0, 1080);
+assert.strictEqual(renderedSquids, 1, 'PixiSquidRenderer renders visible squid in pure WebGL');
+assert.strictEqual(squidContainer.children.length, 1, 'PixiSquidRenderer pooled 1 PIXI.Graphics child');
+squidRenderer.destroy();
+global.envSquids = [];
+
+const squidRagMantle = {
+    x: 500, y: 500, angle: 0, life: 3.0, corpseAlpha: 1.0, hasBurstIntoOrbs: false, isDematerializing: false,
+    isSquidRagdoll: true, isSquidMantle: true, hasSquidFin: true, squidPalette: testSquid.palette, squidScale: 1.0,
+    squidStartPortion: 2, squidPortionCount: 2, squidSegDist: 14.5, squidSpots: testSquid.chromatophoreSpots,
+    nodes: [{ x: 500, y: 500, radius: 13, angle: 0 }, { x: 486, y: 500, radius: 7, angle: 0 }]
+};
+const squidRagBody = {
+    x: 620, y: 500, angle: 0, life: 3.0, corpseAlpha: 1.0, hasBurstIntoOrbs: false, isDematerializing: false,
+    isSquidRagdoll: true, isSquidBody: true, hasSquidFin: true, squidPalette: testSquid.palette, squidScale: 1.0,
+    squidMantleCount: 4, squidSegDist: 14.5, squidSpots: testSquid.chromatophoreSpots,
+    squidArms: testSquid.arms, squidTentacles: testSquid.tentacles,
+    nodes: [{ x: 620, y: 500, radius: 16, angle: 0 }, ...testSquid.mantleNodes]
+};
+const squidRagLimb = {
+    x: 700, y: 500, angle: 0, life: 3.0, corpseAlpha: 1.0, hasBurstIntoOrbs: false, isDematerializing: false,
+    isSquidRagdoll: true, isSquidLimb: true, isSquidTentacle: true, hasSquidClub: true,
+    squidPalette: testSquid.palette, squidScale: 1.0,
+    nodes: [{ x: 700, y: 500, radius: 2.7, angle: 0 }, { x: 712, y: 500, radius: 6.8, angle: 0, isClub: true }]
+};
+global.ragdollPieces = [squidRagMantle, squidRagBody, squidRagLimb];
+squidRagMantle.sinkElevation = 1.0;
+squidRagBody.sinkElevation = 0.5;
+squidRagLimb.sinkElevation = 0.0;
+testRagdollMgr.updateRagdolls({ x: 0, y: 0 }, 1920, 1080);
+const sqRagCache = testRagdollMgr.activeRagdollCaches.get(squidRagMantle);
+const sqBodyCache = testRagdollMgr.activeRagdollCaches.get(squidRagBody);
+const sqLimbCache = testRagdollMgr.activeRagdollCaches.get(squidRagLimb);
+assert.ok(sqRagCache && sqRagCache.gfx && sqRagCache.gfx.visible, 'PixiRagdollManager renders severed squid mantle in pure WebGL');
+assert.ok(sqBodyCache && sqBodyCache.gfx && sqBodyCache.gfx.visible, 'PixiRagdollManager renders dead squid body with arms, tentacles, mantle and fin in pure WebGL');
+assert.ok(sqLimbCache && sqLimbCache.gfx && sqLimbCache.gfx.visible, 'PixiRagdollManager renders severed squid tentacle club in pure WebGL');
+
+assert.ok(Math.abs(sqRagCache.gfx.scale.x - 1.0) < 0.001, 'Squid ragdoll starts at 1.0x scale at surface (sinkElevation = 1.0)');
+assert.ok(sqBodyCache.gfx.scale.x < 1.0 && sqBodyCache.gfx.scale.x > 0.85, 'Sinking squid ragdoll gradually shrinks mid-descent');
+assert.ok(Math.abs(sqLimbCache.gfx.scale.x - 0.85) < 0.001, 'Severed squid segment shrinks to 0.85x at seabed floor (sinkElevation = 0.0)');
+assert.ok(sqRagCache.shadowGfx.scale.x > sqRagCache.gfx.scale.x && Math.abs(sqLimbCache.shadowGfx.scale.x - sqLimbCache.gfx.scale.x) < 0.001, 'Squid shadow scale shrinks alongside ragdoll to seabed footprint');
+assert.ok((sqRagCache.shadowGfx.x - sqRagCache.gfx.x) > (sqLimbCache.shadowGfx.x - sqLimbCache.gfx.x), 'Squid shadow converges inward onto ragdoll as it reaches floor');
+assert.ok(sqLimbCache.shadowGfx.alpha > sqRagCache.shadowGfx.alpha, 'Squid shadow darkens slightly on seabed floor contact');
+global.ragdollPieces = [];
+console.log('PASS: PixiSquidRenderer & Squid Ragdoll pure WebGL rendering and floor sink illusion verified.');
 
 // Test Universal Native WebGL Whale Parity Across All Factions, Cosmetics, States & Dodgeball Mode
 const universalMgr = new PixiEntityManager(new PIXI.Container(), new PIXI.Container(), new PIXI.Container(), new PIXI.Graphics(), 1);

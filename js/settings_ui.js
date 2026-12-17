@@ -483,7 +483,15 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <option value="dodgeball_team1">DodgeballAI (Team 1 • Blue)</option>
 <option value="dodgeball_team2">DodgeballAI (Team 2 • Red)</option>
 <option value="zombie">Undead Zombie (Team 4 • Infected)</option>
+<option value="squid">Squid (Physics Creature • No AI)</option>
 </select>
+</div>
+<div id="spawnEntityLevelWrap" class="pt-1 space-y-1">
+<div class="flex justify-between items-center text-[11px] font-bold text-gray-700">
+<span id="lblSpawnEntityLevel">Whale Level (1 - 20)</span>
+<span id="valSpawnEntityLevel" class="text-emerald-700 font-mono font-bold">Lv 1</span>
+</div>
+<input type="range" id="slSpawnEntityLevel" min="1" max="20" step="1" value="1" class="w-full cursor-pointer accent-emerald-600">
 </div>
 <button id="btnSpawnEntity" class="stone-btn-moss w-full py-2.5 px-3 text-xs flex items-center justify-center gap-1.5">
 <span>Activate Placement Mode</span>
@@ -660,6 +668,7 @@ ${_r("3rd Dash Lv", "valAdvCharge3Lv", "Lv 20", "id=\"slAdvCharge3Lv\" min=\"2\"
 <option value="ROBO">Robowhale (Nanite Repair • Infection Immune)</option>
 <option value="HARPOON">Harpoon Robowhale (Experimental • Disembodied Tusk)</option>
 <option value="ZOMBIE">Undead Zombie (Infectious Tusk • Trailing Viscera)</option>
+<option value="SQUID">Squid (Jet-Propelled Cephalopod)</option>
 </select>
 </div>
 </div>

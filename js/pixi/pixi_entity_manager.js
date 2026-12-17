@@ -398,6 +398,11 @@
                 if (typeof cache.harpoonBadgeSprite.destroy === 'function') cache.harpoonBadgeSprite.destroy({ children: true, texture: false, baseTexture: false });
                 cache.harpoonBadgeSprite = null;
             }
+            if (cache.squidGraphics) {
+                if (this.whaleLayer && typeof this.whaleLayer.removeChild === 'function') this.whaleLayer.removeChild(cache.squidGraphics);
+                if (typeof cache.squidGraphics.destroy === 'function') cache.squidGraphics.destroy({ children: true });
+                cache.squidGraphics = null;
+            }
             if (cache.dbGroup) {
                 const p = cache.dbGroup.parent || this.dbHudContainer || this.whaleLayer;
                 if (p && typeof p.removeChild === 'function') p.removeChild(cache.dbGroup);
@@ -537,6 +542,7 @@
                         }
                     }
                     if (this.meshRenderer) this.meshRenderer.hideNativeWhale(cache);
+                    if (cache.squidGraphics) cache.squidGraphics.visible = false;
                     continue;
                 }
 
@@ -616,20 +622,41 @@
                 const hasShield = (ent.invulnTimer > 0) || Boolean(ent.isShielded);
                 const glowShieldEnabled = Boolean(typeof forcefieldGlowEnabled !== 'undefined' && forcefieldGlowEnabled);
 
-                // 1. Native WebGL Mesh Path (100% WebGL GPU mesh & sprite pipeline)
+                // 1. Native WebGL Mesh Path (100% WebGL GPU mesh & sprite pipeline) or Playable Squid Renderer
                 let usedNative = false;
-                if (this.meshRenderer && this.meshRenderer.canUseNativeWebGL(ent)) {
-                    usedNative = this.meshRenderer.syncNativeWhale(
-                        cache, ent, this.whaleLayer, this.shadowLayer,
-                        total3DScale, finalShadX, finalShadY, shadAlpha, shadScale,
-                        hasShield, glowShieldEnabled
-                    );
-                }
+                if (ent.isSquid) {
+                    if (this.meshRenderer) this.meshRenderer.hideNativeWhale(cache);
+                    const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
+                    if (SquidRendererCls && typeof PIXI !== 'undefined' && this.whaleLayer) {
+                        if (!cache.squidGraphics) {
+                            cache.squidGraphics = new PIXI.Graphics();
+                            this.whaleLayer.addChild(cache.squidGraphics);
+                        }
+                        cache.squidGraphics.visible = true;
+                        let sqAlpha = 1.0;
+                        if (ent.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) {
+                            sqAlpha *= (typeof invisibleToNpcAlpha !== 'undefined' ? invisibleToNpcAlpha : 0.50);
+                        }
+                        const isMenuInvuln = Boolean(ent.isPlayer && typeof isSettingsOpen === 'function' && isSettingsOpen());
+                        const isInvulnFlash = ((ent.invulnTimer > 0) || (ent.isPlayer && typeof cheatInvincible !== 'undefined' && cheatInvincible) || isMenuInvuln || (ent.hitGraceTimer > 0)) && (Math.floor(Date.now() / 333) % 2 === 0);
+                        if (isInvulnFlash) sqAlpha *= 0.55;
+                        SquidRendererCls.drawSquidEntity(cache.squidGraphics, ent, total3DScale, finalShadX, finalShadY, shadAlpha, sqAlpha);
+                    }
+                } else {
+                    if (cache.squidGraphics) cache.squidGraphics.visible = false;
+                    if (this.meshRenderer && this.meshRenderer.canUseNativeWebGL(ent)) {
+                        usedNative = this.meshRenderer.syncNativeWhale(
+                            cache, ent, this.whaleLayer, this.shadowLayer,
+                            total3DScale, finalShadX, finalShadY, shadAlpha, shadScale,
+                            hasShield, glowShieldEnabled
+                        );
+                    }
 
-                if (usedNative) {
-                    this.nativeMeshWhalesRendered++;
-                } else if (this.meshRenderer) {
-                    this.meshRenderer.hideNativeWhale(cache);
+                    if (usedNative) {
+                        this.nativeMeshWhalesRendered++;
+                    } else if (this.meshRenderer) {
+                        this.meshRenderer.hideNativeWhale(cache);
+                    }
                 }
 
                 // Zero-FBO Pooled Additive Forcefield Shield Glow Sprite (replaces expensive per-whale GlowFilter)
@@ -662,7 +689,12 @@
                 if (blurMulti > 0.04 && ent.nodes && ent.nodes.length >= 2 && blurG) {
                     this._hasDashBlurContent = true;
                     const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
-                    if (this.meshRenderer && typeof this.meshRenderer.drawDashBlurGhosts === 'function') {
+                    if (ent.isSquid) {
+                        const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
+                        if (SquidRendererCls && typeof SquidRendererCls.drawSquidDashBlurGhosts === 'function') {
+                            SquidRendererCls.drawSquidDashBlurGhosts(blurG, this.dashBlurShadowGraphics, ent, blurMulti, finalShadX, finalShadY, shadAlpha);
+                        }
+                    } else if (this.meshRenderer && typeof this.meshRenderer.drawDashBlurGhosts === 'function') {
                         this.meshRenderer.drawDashBlurGhosts(blurG, this.dashBlurShadowGraphics, ent, blurMulti, finalShadX, finalShadY, shadAlpha);
                     } else {
                         const dirX = curSpeed > 0.1 ? (ent.vx / curSpeed) : Math.cos(ent.angle);

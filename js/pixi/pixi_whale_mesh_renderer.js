@@ -383,7 +383,7 @@
          * (Organic, Cosmetics, Dodgeball, Robowhale, Harpoon, Mothership, Zombie, Severed, Decals).
          */
         canUseNativeWebGL(ent) {
-            if (!ent || ent.isDead || !this.bodyStripTexture || !this.finFillTexture || !this.tuskTexture || !this.eyeWhiteTexture || typeof PIXI === 'undefined' || !PIXI.Mesh || !PIXI.Geometry || !this._bodyProgram) {
+            if (!ent || ent.isDead || ent.isSquid || !this.bodyStripTexture || !this.finFillTexture || !this.tuskTexture || !this.eyeWhiteTexture || typeof PIXI === 'undefined' || !PIXI.Mesh || !PIXI.Geometry || !this._bodyProgram) {
                 return false;
             }
             return Boolean(ent.nodes && ent.nodes.length >= 2 && ent.nodes.length <= MAX_SPINE_NODES);
@@ -661,12 +661,13 @@
             uHw[1] = Math.max(4.5, rHead * 0.50) * 0.5;
             uHw[2] = Math.max(2.2, rHead * 0.22) * 0.5;
 
-            const isInvisible = (ent.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled);
+            const isInvisible = (!ent._isRagdollPiece && ent.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled);
             const baseAlpha = isInvisible
                 ? (typeof invisibleToNpcAlpha !== 'undefined' ? invisibleToNpcAlpha : 0.50)
                 : ((ent.isReinforcementAI && ent.fadeAlpha !== undefined) ? Math.max(0, ent.fadeAlpha) : 1.0);
             const teammateAlpha = (ent.dodgeballTeammateAlpha !== undefined) ? Math.max(0, Math.min(1.0, ent.dodgeballTeammateAlpha)) : 1.0;
-            const alpha = baseAlpha * teammateAlpha;
+            const corpseAlpha = (ent._isRagdollPiece && ent.corpseAlpha !== undefined) ? Math.max(0, Math.min(1.0, ent.corpseAlpha)) : 1.0;
+            const alpha = baseAlpha * teammateAlpha * corpseAlpha;
             ng.bodyShader.uniforms.uAlpha = alpha;
 
             const count = Math.min(MAX_SPINE_NODES, nodes.length);
@@ -727,6 +728,7 @@
             }
 
             if (ng.glowInSharedLayer && ng.stalkGlowSprite && ng.stalkGlowSprite.visible) {
+                ng.stalkGlowSprite.alpha *= alpha;
                 ng.stalkGlowSprite.position.set(
                     ox + ng.stalkGlowSprite.position.x * total3DScale,
                     oy + ng.stalkGlowSprite.position.y * total3DScale

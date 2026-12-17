@@ -1121,6 +1121,7 @@
                         else if (pType === 'friendly') deployName = 'Friendly AI (T1)';
                         else if (pType === 'enemy') deployName = 'Enemy AI (T2)';
                         else if (pType === 'zombie') deployName = 'Undead Zombie (T4 • Infectious)';
+                        else if (pType === 'squid') deployName = 'Squid (Physics • 5 Arms, 2 Tentacles)';
                         else if (pType === 'dodgeball') deployName = 'Dodgeball (Neutral / Team Combat Ball)';
                         else if (pType === 'dodgeball_team1') deployName = 'DodgeballAI (Team 1 • Blue)';
                         else if (pType === 'dodgeball_team2') deployName = 'DodgeballAI (Team 2 • Red)';

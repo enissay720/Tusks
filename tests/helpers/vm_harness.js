@@ -168,6 +168,8 @@ function createUnitFixSandbox() {
         xpOrbs: [],
         envFish: [],
         envCrabs: [],
+        envSquids: [],
+        squidRespawnQueue: [],
         obstacles: [],
         entities: [],
         mouse: { x: 0, y: 0 },

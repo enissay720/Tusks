@@ -6,15 +6,17 @@
 
 (function (root, factory) {
     if (typeof define === 'function' && define.amd) {
-        define(['./pixi_utils', './pixi_whale_mesh_renderer'], factory);
+        define(['./pixi_utils', './pixi_whale_mesh_renderer', './pixi_squid_renderer'], factory);
     } else if (typeof module === 'object' && module.exports) {
         let meshRenderer = null;
         try { meshRenderer = require('./pixi_whale_mesh_renderer'); } catch (e) {}
-        module.exports = factory(require('./pixi_utils'), meshRenderer);
+        let squidRenderer = null;
+        try { squidRenderer = require('./pixi_squid_renderer'); } catch (e) {}
+        module.exports = factory(require('./pixi_utils'), meshRenderer, squidRenderer);
     } else {
-        root.PixiRagdollManager = factory(root.PixiUtils, root.PixiWhaleMeshRenderer);
+        root.PixiRagdollManager = factory(root.PixiUtils, root.PixiWhaleMeshRenderer, root.PixiSquidRenderer);
     }
-}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PixiWhaleMeshRenderer) {
+}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PixiWhaleMeshRenderer, PixiSquidRenderer) {
     const hexToNumber = (PixiUtils && PixiUtils.hexToNumber) ? PixiUtils.hexToNumber : function (hexStr, defaultHex = 0xffffff) {
         if (!hexStr) return defaultHex;
         if (typeof hexStr === 'number') return hexStr;
@@ -61,6 +63,7 @@
             this._fishAnglesScratch = [];
             this._fishLeftScratch = [];
             this._fishRightScratch = [];
+            this._sinkTransformScratch = { sinkProgress: 1, zScale: 1, shadZScale: 1, offX: 10, offY: 14, pieceShadAlpha: 0.3 };
             this._xpFilterRect = (typeof PIXI !== 'undefined' && PIXI.Rectangle) ? new PIXI.Rectangle(0, 0, 256, 256) : null;
 
             this.dazeGraphics = (typeof PIXI !== 'undefined' && PIXI.Graphics) ? new PIXI.Graphics() : null;
@@ -180,7 +183,7 @@
             }
         }
 
-        _drawSimpleVectorPiece(cache, piece, pieceAlpha, shadOffX, shadOffY, pieceShadAlpha, zScale) {
+        _drawSimpleVectorPiece(cache, piece, pieceAlpha, shadOffX, shadOffY, pieceShadAlpha, zScale, shadZScale = zScale) {
             if (!cache.gfx && typeof PIXI !== 'undefined' && PIXI.Graphics) {
                 cache.gfx = new PIXI.Graphics();
                 if (this.ragdollLayer) this.ragdollLayer.addChild(cache.gfx);
@@ -233,8 +236,16 @@
                     sg.visible = dynShadows;
                     sg.position.set(head.x + shadOffX, head.y + shadOffY);
                     sg.rotation = piece.angle || 0;
-                    sg.scale.set(zScale);
+                    sg.scale.set(shadZScale);
                     sg.alpha = pieceShadAlpha;
+                }
+                return;
+            }
+
+            if (piece.isSquidRagdoll) {
+                const SquidRendererCls = PixiSquidRenderer || (typeof globalThis !== 'undefined' ? globalThis.PixiSquidRenderer : null);
+                if (SquidRendererCls && typeof SquidRendererCls.drawSquidRagdollPiece === 'function') {
+                    SquidRendererCls.drawSquidRagdollPiece(g, sg, piece, pieceAlpha, shadOffX, shadOffY, pieceShadAlpha, zScale, dynShadows, shadZScale);
                 }
                 return;
             }
@@ -293,7 +304,7 @@
                     sg.visible = dynShadows;
                     sg.position.set(head.x + shadOffX, head.y + shadOffY);
                     sg.rotation = piece.angle || 0;
-                    sg.scale.set(zScale);
+                    sg.scale.set(shadZScale);
                     sg.alpha = pieceShadAlpha;
                 }
                 return;
@@ -372,12 +383,12 @@
 
             if (sg) {
                 traceFish(sg, 0x0f172a, 0x0f172a, 0);
-                sg.visible = dynShadows; sg.position.set(ox + shadOffX, oy + shadOffY); sg.rotation = 0; sg.scale.set(zScale); sg.alpha = pieceShadAlpha;
+                sg.visible = dynShadows; sg.position.set(ox + shadOffX, oy + shadOffY); sg.rotation = 0; sg.scale.set(shadZScale); sg.alpha = pieceShadAlpha;
             }
         }
 
         _drawHeadHud(piece, headX, headY) {
-            if (!this.hudGraphics || !piece.hasHead || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isMineralFragment || piece.hasBurstIntoOrbs) return;
+            if (!this.hudGraphics || !piece.hasHead || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isSquidRagdoll || piece.isMineralFragment || piece.hasBurstIntoOrbs) return;
             if (!piece.maxCharges || piece.maxCharges <= 0) return;
             const hg = this.hudGraphics;
             if (piece.isRobo) {
@@ -409,6 +420,32 @@
                 hg.drawRect(posX, sqY, sqSize, sqSize);
                 hg.endFill();
             }
+        }
+
+        static computeSinkTransform(piece, corpseAlpha = 1.0, out = null) {
+            const dst = out || { sinkProgress: 1, zScale: 1, shadZScale: 1, offX: 8, offY: 10.5, pieceShadAlpha: 0.37 };
+            const lifeFallback = (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0);
+            const sinkProgress = Math.max(0, Math.min(1.0, (piece && piece.sinkElevation !== undefined) ? piece.sinkElevation : ((piece && lifeFallback > 0) ? (piece.life / lifeFallback) : 1.0)));
+            const zLowerRatio = 1.0 - Math.pow(sinkProgress, 1.25);
+            const zScale = 1.0 - 0.15 * zLowerRatio;
+
+            const floorOffsetRatio = 0.24;
+            const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
+            const offX = 8.0 * currentElev;
+            const offY = 10.5 * currentElev;
+            const fadeAlpha = ((piece && piece.isDematerializing) ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0) * corpseAlpha;
+            const contactDarken = 1.0 + (1.0 - sinkProgress) * 0.35;
+            const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
+            const pieceShadAlpha = Math.max(0.02, Math.min(0.60, gOpacity * 0.82 * contactDarken * fadeAlpha));
+            const shadZScale = zScale * (1.0 + 0.022 * sinkProgress);
+
+            dst.sinkProgress = sinkProgress;
+            dst.zScale = zScale;
+            dst.shadZScale = shadZScale;
+            dst.offX = offX;
+            dst.offY = offY;
+            dst.pieceShadAlpha = pieceShadAlpha;
+            return dst;
         }
 
         updateRagdolls(camera, width, height, piecesList = null) {
@@ -458,25 +495,18 @@
 
                 const headNode = piece.nodes[0] || piece;
                 const corpseAlpha = (piece.corpseAlpha !== undefined) ? Math.max(0, Math.min(1.0, piece.corpseAlpha)) : 1.0;
-                const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0))));
-                const zLowerRatio = 1.0 - Math.pow(sinkProgress, 1.25);
-                const zScale = 1.0 - 0.07 * zLowerRatio;
+                const sinkT = PixiRagdollManager.computeSinkTransform(piece, corpseAlpha, this._sinkTransformScratch);
+                const zScale = sinkT.zScale;
+                const offX = sinkT.offX;
+                const offY = sinkT.offY;
+                const pieceShadAlpha = sinkT.pieceShadAlpha;
+                const shadZScale = sinkT.shadZScale;
 
-                const floorOffsetRatio = 0.38;
-                const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
-                const offX = 10 * currentElev;
-                const offY = 14 * currentElev;
-                const fadeAlpha = (piece.isDematerializing ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0) * corpseAlpha;
-                const contactDarken = 1.0 + (1.0 - sinkProgress) * 0.25;
-                const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
-                const pieceShadAlpha = Math.max(0.02, Math.min(0.55, gOpacity * 0.75 * contactDarken * fadeAlpha));
-                const shadZScale = zScale * (1.0 + 0.015 * sinkProgress);
-
-                const isSimplePiece = Boolean(piece.isMineralFragment || piece.isFishRagdoll || piece.isCrabRagdoll);
+                const isSimplePiece = Boolean(piece.isMineralFragment || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isSquidRagdoll);
                 let targetDisplay = null;
 
                 if (isSimplePiece) {
-                    this._drawSimpleVectorPiece(cache, piece, corpseAlpha, offX, offY, pieceShadAlpha, zScale);
+                    this._drawSimpleVectorPiece(cache, piece, corpseAlpha, offX, offY, pieceShadAlpha, zScale, shadZScale);
                     targetDisplay = cache.gfx;
                 } else if (this.meshRenderer && this.ragdollLayer) {
                     piece._isRagdollPiece = true;
@@ -583,9 +613,9 @@
         }
 
         renderRagdollShadow(ctx, piece) {
-            const baseShadX = 10;
-            const baseShadY = 14;
-            const floorOffsetRatio = 0.38;
+            const baseShadX = 8.0;
+            const baseShadY = 10.5;
+            const floorOffsetRatio = 0.24;
             const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0))));
             const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
             const offX = baseShadX * currentElev;

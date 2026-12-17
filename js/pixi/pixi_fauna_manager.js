@@ -5,13 +5,15 @@
 
 (function (root, factory) {
     if (typeof define === 'function' && define.amd) {
-        define(['./pixi_utils'], factory);
+        define(['./pixi_utils', './pixi_squid_renderer'], factory);
     } else if (typeof module === 'object' && module.exports) {
-        module.exports = factory(require('./pixi_utils'));
+        let squidRenderer = null;
+        try { squidRenderer = require('./pixi_squid_renderer'); } catch (e) {}
+        module.exports = factory(require('./pixi_utils'), squidRenderer);
     } else {
-        root.PixiFaunaManager = factory(root.PixiUtils);
+        root.PixiFaunaManager = factory(root.PixiUtils, root.PixiSquidRenderer);
     }
-}(typeof self !== 'undefined' ? self : this, function (PixiUtils) {
+}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PixiSquidRenderer) {
     const hexToNumber = (PixiUtils && PixiUtils.hexToNumber) ? PixiUtils.hexToNumber : function (hexStr, defaultHex = 0xffffff) {
         if (!hexStr) return defaultHex;
         if (typeof hexStr === 'number') return hexStr;
@@ -31,6 +33,11 @@
             this._sharedTextures = null;
             this._crabPool = [];
             this._fishPool = [];
+            this._squidRenderer = null;
+            const SquidRendererCls = PixiSquidRenderer || (typeof globalThis !== 'undefined' ? globalThis.PixiSquidRenderer : null);
+            if (SquidRendererCls) {
+                this._squidRenderer = new SquidRendererCls(null);
+            }
         }
 
         setDpr(dpr) {
@@ -45,6 +52,9 @@
             if (!this.faunaContainer) {
                 this.faunaContainer = new PIXI.Container();
                 this.faunaGraphics.parent.addChild(this.faunaContainer);
+            }
+            if (this._squidRenderer && typeof this._squidRenderer.setParentContainer === 'function') {
+                this._squidRenderer.setParentContainer(this.faunaContainer);
             }
 
             if (!this._sharedTextures && typeof PixiUtils.bakeGraphicsTexture === 'function') {
@@ -397,6 +407,9 @@
             for (let i = fishIdx; i < this._fishPool.length; i++) {
                 this._fishPool[i].container.visible = false;
             }
+            if (this._squidRenderer && typeof this._squidRenderer.renderSquids === 'function') {
+                this._squidRenderer.renderSquids(viewL, viewR, viewT, viewB);
+            }
         }
 
         updateFauna(camera, width, height) {
@@ -412,6 +425,16 @@
                 this.faunaGraphics.visible = false;
                 this._renderFaunaSprites(viewL, viewR, viewT, viewB);
                 return;
+            }
+            if (this._squidRenderer) {
+                if (!this.faunaContainer && this.faunaGraphics && this.faunaGraphics.parent) {
+                    this.faunaContainer = new PIXI.Container();
+                    this.faunaGraphics.parent.addChild(this.faunaContainer);
+                }
+                if (this.faunaContainer) {
+                    this._squidRenderer.setParentContainer(this.faunaContainer);
+                    this._squidRenderer.renderSquids(viewL, viewR, viewT, viewB);
+                }
             }
 
             this.faunaGraphics.clear();
@@ -695,6 +718,10 @@
         }
 
         destroy() {
+            if (this._squidRenderer && typeof this._squidRenderer.destroy === 'function') {
+                this._squidRenderer.destroy();
+                this._squidRenderer = null;
+            }
             if (this.faunaContainer) {
                 if (this.faunaContainer.parent) this.faunaContainer.parent.removeChild(this.faunaContainer);
                 this.faunaContainer.destroy({ children: true, texture: false, baseTexture: false });

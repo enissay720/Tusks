@@ -155,6 +155,9 @@ function _spawnWhaleCorpsePieces(victim, harpoonAngle, frontNodes, backNodes, cu
         headPart.hasHead = true;
     }
     headPart.wasInjured = wasWhaleInjuredBeforeFatalCut;
+    if (!hadTailBeforeCut && backNodes.length === 0 && victim.stumpGibProfile) {
+        headPart.backGibProfile = victim.stumpGibProfile;
+    }
     headPart.isHurt = false;
     headPart.ownerName = victim.name;
     headPart.ownerTagText = (typeof victim.getTagText === 'function') ? victim.getTagText() : (victim.name || '');
@@ -210,6 +213,9 @@ function _spawnWhaleCorpsePieces(victim, harpoonAngle, frontNodes, backNodes, cu
         tailPart.isRobo = victim.isRobo;
         tailPart.isPlayer = victim.isPlayer;
         tailPart.xpOrbCount = tailXp;
+        if (!hadTailBeforeCut && victim.stumpGibProfile) {
+            tailPart.backGibProfile = victim.stumpGibProfile;
+        }
         ragdollPieces.push(tailPart);
     }
 

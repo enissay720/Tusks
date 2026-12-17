@@ -100,6 +100,7 @@
         'pixi/pixi_floor_manager.js',
         'pixi/pixi_prop_lighting_shader.js',
         'pixi/pixi_prop_manager.js',
+        'pixi/pixi_squid_renderer.js',
         'pixi/pixi_fauna_manager.js',
         'pixi/pixi_ragdoll_manager.js',
         'pixi/pixi_whale_textures.js',
@@ -167,7 +168,9 @@
             '@ragdolls',
             '@particles',
             'xpOrbs.js',
-            'fauna/fauna_combat.js'
+            'fauna/fauna_combat.js',
+            'entities/squid_core.js',
+            'fauna/squid_combat.js'
         );
         tokens.push(
             '@collisions',
@@ -201,6 +204,8 @@
             '@ragdolls',
             'xpOrbs.js',
             'fauna/fauna_combat.js',
+            'entities/squid_core.js',
+            'fauna/squid_combat.js',
             '@narwhal',
             '@collisions',
             'lib/rapier2d.js',
@@ -234,6 +239,8 @@
             '@ragdolls',
             'xpOrbs.js',
             'fauna/fauna_combat.js',
+            'entities/squid_core.js',
+            'fauna/squid_combat.js',
             'mineralDeposit.js',
             '@naval',
             '@dodgeball',

@@ -69,6 +69,17 @@ window.addEventListener('mousedown', (e) => {
             const spawnX = mouse.x + camera.x;
             const spawnY = mouse.y + camera.y;
 
+            const spawnLv = (typeof placementEntityLevel !== 'undefined' && Number.isFinite(placementEntityLevel))
+                ? Math.min(20, Math.max(1, Math.round(placementEntityLevel)))
+                : 1;
+            const applySpawnWhaleLevel = (whale) => {
+                if (whale && typeof whale.setLevel === 'function') {
+                    whale.setLevel(spawnLv, true);
+                    if (typeof whale.buildInitialSpine === 'function') whale.buildInitialSpine();
+                }
+                return whale;
+            };
+
             if (placementEntityType === 'mineral') {
                 spawnMineralDeposit(spawnX, spawnY);
             } else if (placementEntityType === 'mine') {
@@ -76,9 +87,9 @@ window.addEventListener('mousedown', (e) => {
             } else if (placementEntityType === 'dodgeball') {
                 if (typeof spawnDodgeball === 'function') spawnDodgeball(spawnX, spawnY);
             } else if (placementEntityType === 'dodgeball_team1') {
-                if (typeof spawnDodgeballBot === 'function') spawnDodgeballBot(spawnX, spawnY, 1);
+                if (typeof spawnDodgeballBot === 'function') applySpawnWhaleLevel(spawnDodgeballBot(spawnX, spawnY, 1));
             } else if (placementEntityType === 'dodgeball_team2') {
-                if (typeof spawnDodgeballBot === 'function') spawnDodgeballBot(spawnX, spawnY, 2);
+                if (typeof spawnDodgeballBot === 'function') applySpawnWhaleLevel(spawnDodgeballBot(spawnX, spawnY, 2));
             } else if (placementEntityType === 'mothership') {
                 spawnMothershipWithEscorts(spawnX, spawnY, true);
             } else if (placementEntityType === 'robowhale') {
@@ -86,6 +97,7 @@ window.addEventListener('mousedown', (e) => {
                 robo.tier = 1;
                 robo.invulnTimer = advSpawnInvuln;
                 robo.isManual = true;
+                applySpawnWhaleLevel(robo);
                 entities.push(robo);
             } else if (placementEntityType === 'robowhale_noai') {
                 const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE", 'ROBO', true, 3);
@@ -93,6 +105,7 @@ window.addEventListener('mousedown', (e) => {
                 robo.isNoAI = true;
                 robo.invulnTimer = 0;
                 robo.isManual = true;
+                applySpawnWhaleLevel(robo);
                 entities.push(robo);
             } else if (placementEntityType === 'robowhale_t2') {
                 const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE T2", 'ROBO', true, 3);
@@ -121,16 +134,17 @@ window.addEventListener('mousedown', (e) => {
                 bot.isNoAI = true;
                 bot.isManual = true;
                 bot.invulnTimer = 0;
-                bot.buildInitialSpine();
+                applySpawnWhaleLevel(bot);
                 entities.push(bot);
             } else if (placementEntityType === 'reinforcement') {
-                createReinforcementAI(spawnX, spawnY);
+                applySpawnWhaleLevel(createReinforcementAI(spawnX, spawnY));
             } else if (placementEntityType === 'friendly') {
                 const allyName = FRIENDLY_NAMES[Math.floor(Math.random() * FRIENDLY_NAMES.length)];
                 const ally = new Narwhal(false, spawnX, spawnY, allyName, rollWeightedArchetype(), false, 1);
                 ally.color = FRIENDLY_BLUES[Math.floor(Math.random() * FRIENDLY_BLUES.length)];
                 ally.invulnTimer = advSpawnInvuln;
                 ally.isManual = true;
+                applySpawnWhaleLevel(ally);
                 entities.push(ally);
             } else if (placementEntityType === 'enemy') {
                 const enemyName = ENEMY_NAMES[Math.floor(Math.random() * ENEMY_NAMES.length)];
@@ -138,11 +152,14 @@ window.addEventListener('mousedown', (e) => {
                 enemy.color = ENEMY_REDS[Math.floor(Math.random() * ENEMY_REDS.length)];
                 enemy.invulnTimer = advSpawnInvuln;
                 enemy.isManual = true;
+                applySpawnWhaleLevel(enemy);
                 entities.push(enemy);
             } else if (placementEntityType === 'zombie') {
-                spawnZombieAt(spawnX, spawnY, true);
+                spawnZombieAt(spawnX, spawnY, true, spawnLv);
+            } else if (placementEntityType === 'squid') {
+                if (typeof spawnSquid === 'function') spawnSquid(spawnX, spawnY, { isManual: true, level: spawnLv });
             } else {
-                spawnBotAt(spawnX, spawnY, 0, true);
+                spawnBotAt(spawnX, spawnY, 0, true, spawnLv);
             }
             return;
         } else if (e.button === 2) {

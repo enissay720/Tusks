@@ -68,6 +68,16 @@
     // Helper: Blast segment severance execution on a whale
     function severWhaleFromBlast(victim, cutIndex, blastAngle, forceMag) {
         if (!victim || victim.isDead || !victim.nodes || victim.nodes.length < 2) return;
+        if (victim.isSquid) {
+            const blastAttacker = { angle: blastAngle, isBlastAttacker: true, blastForce: forceMag || 200 };
+            if (cutIndex <= 1 && typeof killSquidWithTusk === 'function') {
+                killSquidWithTusk(victim, blastAttacker);
+            } else if (typeof sliceSquidMantle === 'function') {
+                const mantleIdx = Math.max(0, cutIndex - 1);
+                sliceSquidMantle(victim, mantleIdx, blastAttacker);
+            }
+            return;
+        }
 
         const totalNodes = victim.nodes.length;
         const splitIdx = Math.max(2, Math.min(totalNodes - 1, cutIndex));
@@ -202,6 +212,9 @@
                     tailPart.isRobo = victim.isRobo;
                     tailPart.isPlayer = victim.isPlayer;
                     tailPart.xpOrbCount = tailXp;
+                    if (!hadTailBeforeCut && victim.stumpGibProfile) {
+                        tailPart.backGibProfile = victim.stumpGibProfile;
+                    }
                     ragdollPieces.push(tailPart);
                 }
             }
@@ -251,6 +264,10 @@
                 severedTail.isRobo = victim.isRobo;
                 severedTail.isPlayer = victim.isPlayer;
                 severedTail.xpOrbCount = Math.max(1, totalXp - immediateBlastXp);
+                if (!hadTailBeforeCut && victim.stumpGibProfile) {
+                    severedTail.backGibProfile = victim.stumpGibProfile;
+                }
+                victim.stumpGibProfile = null;
                 ragdollPieces.push(severedTail);
             }
         }

@@ -212,6 +212,7 @@ function updateEnvironment(dt, narwhals) {
         for (let i = 0; i < envFish.length; i++) {
             const fish = envFish[i];
             if (!fish || fish.isDead) continue;
+            if (fish._grabbedBySquid && !fish._grabbedBySquid.isDead) continue;
             const head = fish.spine[0];
 
             if (typeof fish.angle !== 'number') {
@@ -551,6 +552,8 @@ function updateEnvironment(dt, narwhals) {
     if (faunaEnabled && faunaCrabsEnabled) {
         for (let i = 0; i < envCrabs.length; i++) {
             const crab = envCrabs[i];
+            if (!crab || crab.isDead) continue;
+            if (crab._grabbedBySquid && !crab._grabbedBySquid.isDead) continue;
 
             // 1. Proximity check to live narwhals (Crabs avoid whales)
             let closestWhaleDist = Infinity;
@@ -716,6 +719,13 @@ function updateEnvironment(dt, narwhals) {
                 }
             }
         }
+    }
+
+    // =========================================================================
+    // 4. UPDATE FAUNA: SQUIDS (Pure Physics: Mantle, Fin, 5 Arms, 2 Tentacles, No AI)
+    // =========================================================================
+    if (faunaEnabled && faunaSquidsEnabled && typeof updateSquids === 'function') {
+        updateSquids(dt, time, arenaBound, activeObstacles);
     }
 }
 

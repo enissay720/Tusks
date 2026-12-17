@@ -263,8 +263,14 @@ function resolveCollisions() {
     if (typeof checkWhaleCrabCollisions === 'function') {
         checkWhaleCrabCollisions();
     }
+    if (typeof checkWhaleSquidCollisions === 'function') {
+        checkWhaleSquidCollisions();
+    }
     if (typeof checkWhaleFaunaPushCollisions === 'function') {
         checkWhaleFaunaPushCollisions(true);
+    }
+    if (typeof checkWhaleSquidPushCollisions === 'function') {
+        checkWhaleSquidPushCollisions();
     }
     if (typeof projectileManager !== 'undefined' && projectileManager) {
         const stepDt = (typeof dt !== 'undefined') ? dt : 0.016;

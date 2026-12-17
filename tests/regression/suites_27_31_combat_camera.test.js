@@ -591,7 +591,7 @@ function registerSuites(ctx) {
       headshotRagdoll.update(0.26);
       const releasedAfter05 = (headshotRagdoll.pinnedTimer === 0 && headshotRagdoll.pinnedToWhale === null);
 
-      // 6. Slice to Head from Front also causes fatal headshots now
+      // 6. Head-on strike to the front face of a whale's head does NOT cut/kill; they simply collide and bounce apart
       const attackerFront = new Narwhal(true, 240, 300, "AttackerFront", 'DEFAULT', false, 1);
       attackerFront.angle = 0; // Facing rightward (+X)
       attackerFront.isDashing = true;
@@ -607,29 +607,30 @@ function registerSuites(ctx) {
       victimFront.buildInitialSpine();
       victimFront.nodes[0].x = 285; victimFront.nodes[0].y = 300;
       victimFront.health = 3;
+      const victimFrontOrigNodes = victimFront.nodes.length;
 
       ragdollPieces.length = 0;
       bloodDroplets.length = 0;
+      particles.length = 0;
       attackerFront.kills = 0;
 
       entities = [attackerFront, victimFront];
       resolveCollisions();
 
-      const frontStrikeFatal = (victimFront.isDead === true && victimFront.health === 0 && attackerFront.kills === 1);
-      const frontIntactRagdoll = (ragdollPieces.length === 1 && ragdollPieces[0].isHeadshot === true && ragdollPieces[0].hasFins === true);
-      const frontBloodFromHead = (bloodDroplets.length >= 16 && Math.abs(bloodDroplets[0].x - victimFront.nodes[0].x) < 2.0);
+      const frontStrikeNoCut = (victimFront.isDead === false && victimFront.health === 3 && victimFront.nodes.length === victimFrontOrigNodes && attackerFront.kills === 0 && ragdollPieces.length === 0 && bloodDroplets.length === 0);
+      const frontStrikeCollided = (attackerFront.vx < 200 && victimFront.vx > 50 && attackerFront.isDashing === false && particles.length > 0 && attackerFront.lastBumpedEntity === victimFront && victimFront.lastBumpedEntity === attackerFront);
 
-      // 7. Robo Headshot: emits spark FX from head upon hit and from ragdoll head node
-      const attackerRobo = new Narwhal(true, 240, 400, "AttackerRobo", 'DEFAULT', false, 1);
-      attackerRobo.angle = 0;
+      // 7. Robo Headshot (side strike): emits spark FX from head upon hit and from ragdoll head node
+      const attackerRobo = new Narwhal(true, 285, 355, "AttackerRobo", 'DEFAULT', false, 1);
+      attackerRobo.angle = Math.PI / 2;
       attackerRobo.isDashing = true;
-      attackerRobo.vx = 600; attackerRobo.vy = 0;
+      attackerRobo.vx = 0; attackerRobo.vy = 600;
       attackerRobo.invulnTimer = 0;
       attackerRobo.protectionTimer = 0;
       attackerRobo.buildInitialSpine();
 
       const victimRobo = new Narwhal(false, 285, 400, "VictimRobo", 'DEFAULT', true, 2);
-      victimRobo.angle = Math.PI;
+      victimRobo.angle = 0;
       victimRobo.invulnTimer = 0;
       victimRobo.protectionTimer = 0;
       victimRobo.buildInitialSpine();
@@ -683,6 +684,40 @@ function registerSuites(ctx) {
 
       // Head strike while not dashing does NOT trigger isHeadshot (instead severs into multiple pieces)
       const noDashStrikeNotHeadshot = (ragdollPieces.length >= 2 && ragdollPieces[0].isHeadshot === false);
+
+      // 8b. Slicing an already-injured whale preserves stumpGibProfile onto severed middle piece backGibProfile
+      ragdollPieces.length = 0;
+      const injuredVictim = new Narwhal(false, 400, 300, 'InjuredVictim', 'DEFAULT', false, 2);
+      injuredVictim.angle = 0;
+      injuredVictim.invulnTimer = 0;
+      injuredVictim.protectionTimer = 0;
+      injuredVictim.buildInitialSpine();
+      const cutCount8b = Math.max(8, injuredVictim.nodes.length - 2);
+      injuredVictim.nodes = injuredVictim.nodes.slice(0, cutCount8b);
+      injuredVictim.isHealing = 1;
+      const expectedBackGib = { isMechanical: false, variant: 3, tendrilColor: '#ef4444', tendrils: [] };
+      injuredVictim.stumpGibProfile = expectedBackGib;
+      const secondSlicer = new Narwhal(true, 340, 220, 'SecondSlicer', 'DEFAULT', false, 1);
+      secondSlicer.angle = Math.PI * 0.5;
+      secondSlicer.invulnTimer = 0;
+      secondSlicer.protectionTimer = 0;
+      secondSlicer.isDashing = true;
+      secondSlicer.vx = 0;
+      secondSlicer.vy = 600;
+      secondSlicer.buildInitialSpine();
+      const sliceNodeIdx = cutCount8b - 2;
+      const midTarget = injuredVictim.nodes[sliceNodeIdx];
+      const slTusk = secondSlicer.getTuskLine();
+      secondSlicer.x += (midTarget.x - (slTusk.rootX + slTusk.tipX) * 0.5);
+      secondSlicer.y += (midTarget.y - (slTusk.rootY + slTusk.tipY) * 0.5);
+      secondSlicer.buildInitialSpine();
+      entities = [secondSlicer, injuredVictim];
+      resolveCollisions();
+      const midPiece = ragdollPieces.find(p => p && !p.hasHead && !p.hasTail);
+      const injuredMidPiecePreservesBackGib = Boolean(
+        midPiece && midPiece.gibProfile && midPiece.backGibProfile === expectedBackGib &&
+        injuredVictim.stumpGibProfile === null
+      );
 
       obstacles = savedObs30;
       if (typeof rebuildObstacleSpatialIndex === 'function') rebuildObstacleSpatialIndex();
@@ -746,9 +781,8 @@ function registerSuites(ctx) {
         stillPinnedAt025,
         releasedAfter05,
         bloodParticlesEmittedFromHead,
-        frontStrikeFatal,
-        frontIntactRagdoll,
-        frontBloodFromHead,
+        frontStrikeNoCut,
+        frontStrikeCollided,
         roboFatalHeadshot,
         roboIntactRagdollWithFins,
         roboSparksEmittedFromHead,
@@ -756,6 +790,7 @@ function registerSuites(ctx) {
         roboRagdollEmittedHeadSparksOrZaps,
         headshotRequireDashDefault,
         noDashStrikeNotHeadshot,
+        injuredMidPiecePreservesBackGib,
         sliceFXBlurEnabledDefault,
         sliceFXBlurAmountDefault,
         blurredSliceDrawClean,
@@ -771,9 +806,10 @@ function registerSuites(ctx) {
     assert(suite30Tests.initialHeadNoThicker && suite30Tests.allLevelsHeadNoThicker && suite30Tests.severedHeadNoThicker && suite30Tests.silhouetteClampsHead, 'Whale head is strictly constrained to be no thicker than the closest body segment attached to it');
     assert(suite30Tests.blurZeroAtCruise && suite30Tests.blurHighAtDash && suite30Tests.blurAttenuatesDownSpine && suite30Tests.blurDecaysBackToZero && suite30Tests.whaleDrawBlurClean, 'Dashing applies speed-proportional blur on whale and shadow that attenuates from head to tail and gradually ends at cruise speed');
     assert(suite30Tests.victimDiedInstantly && suite30Tests.attackerGotKill && suite30Tests.intactSingleRagdollSpawned && suite30Tests.ragdollPreservedAllNodes && suite30Tests.ragdollHasHeadAndTail && suite30Tests.ragdollIsHeadshot && suite30Tests.ragdollHasFins && suite30Tests.bloodParticlesEmittedFromHead && suite30Tests.ragdollPinnedToAttacker && suite30Tests.ragdollPinnedDuration05 && suite30Tests.stillPinnedAt025 && suite30Tests.releasedAfter05, 'Head struck from the side instantly kills whale without severing, preserving intact ragdoll body with flippers, stuck to attacker tusk for 0.5s');
-    assert(suite30Tests.frontStrikeFatal && suite30Tests.frontIntactRagdoll && suite30Tests.frontBloodFromHead, 'Slice to head from the front also causes fatal headshots with intact ragdoll with flippers and blood emitted from head');
+    assert(suite30Tests.frontStrikeNoCut && suite30Tests.frontStrikeCollided, 'Striking a whale head straight-on does not register a cut/kill and simply makes both whales collide/bounce apart');
     assert(suite30Tests.roboFatalHeadshot && suite30Tests.roboIntactRagdollWithFins && suite30Tests.roboSparksEmittedFromHead && suite30Tests.roboZapsEmittedFromHead && suite30Tests.roboRagdollEmittedHeadSparksOrZaps, 'Robo narwhals who suffer headshots emit spark FX and electric zaps from their head');
     assert(suite30Tests.headshotRequireDashDefault && suite30Tests.noDashStrikeNotHeadshot, 'Headshots are strictly only possible when actively dashing (non-dash head strikes do not trigger headshot mode)');
+    assert(suite30Tests.injuredMidPiecePreservesBackGib, 'Slicing an already-injured whale preserves stumpGibProfile as backGibProfile on the severed middle piece and clears live stumpGibProfile');
     assert(suite30Tests.sliceFXBlurEnabledDefault && suite30Tests.sliceFXBlurAmountDefault && suite30Tests.blurredSliceDrawClean, 'Slice FX renders with configurable blur glow aura, motion-blur trailing echos, and softened outlines');
     assert(suite30Tests.exportAllNewVars, 'ConfigRegistry export, import, and resetToDefaults fully support all new slice FX and dash blur variables');
 

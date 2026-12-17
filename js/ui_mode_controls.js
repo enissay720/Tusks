@@ -111,6 +111,7 @@ function updateDodgeballUIState(isDodgeball) {
             faunaEnabled = false;
             if (typeof envFish !== 'undefined' && Array.isArray(envFish)) envFish.length = 0;
             if (typeof envCrabs !== 'undefined' && Array.isArray(envCrabs)) envCrabs.length = 0;
+            if (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) envSquids.length = 0;
         } else {
             faunaEnabled = cbFauna.checked;
             if (faunaEnabled && typeof initEnvironment === 'function' && typeof envFish !== 'undefined' && envFish.length === 0) {

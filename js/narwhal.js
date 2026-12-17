@@ -41,48 +41,69 @@ function respawnPlayerInPlace() {
     const oldIdx = entities.indexOf(oldPlayer);
     if (oldIdx !== -1) entities.splice(oldIdx, 1);
 
-    player = new Narwhal(true, rx, ry, "You", 'DEFAULT', false, 1);
-    player.reinforcements = oldReinforcements;
-    player.killsTowardsReinforce = oldKillsTowards;
-    player.maxReinforcements = advMaxReinforce;
+    const wantsSquid = (typeof currentMode === 'undefined' || (currentMode !== 'INFECTION' && currentMode !== 'DODGEBALL')) &&
+        ((oldPlayer && oldPlayer.isSquid) || (typeof playerModelType !== 'undefined' && playerModelType === 'SQUID')) &&
+        (typeof Squid === 'function');
 
-    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') {
-        player.jerseyNumber = 1;
-        player.jerseyTeam = 1;
-        player.level = 5;
-        const coolList = (typeof DODGEBALL_COOL_COLORS !== 'undefined') ? DODGEBALL_COOL_COLORS : (typeof COOL_COLORS !== 'undefined' ? COOL_COLORS : ['#1e88e5', '#00acc1', '#00897b', '#43a047', '#5e35b1', '#7cb342']);
-        if (typeof isCoolColor === 'function' ? !isCoolColor(player.color) : !coolList.includes(player.color)) {
-            player.color = coolList[Math.floor(Math.random() * coolList.length)];
-        }
-        player.updateStats(false);
-        player.buildInitialSpine();
-    }
-
-    if (currentMode === 'INFECTION') {
-        player.makeZombie(false);
-        player.team = 4;
-        if (typeof zombiePhase !== 'undefined') {
-            if (zombiePhase === 3) player.level = zombieLateLevel;
-            else if (zombiePhase === 2) player.level = zombieMidLevel;
-            else player.level = 1;
-        }
-        player.updateStats(false);
-        player.buildInitialSpine();
-    } else if (currentMode === 'DODGEBALL') {
-        player.level = 5;
-        player.updateStats(false);
-        player.buildInitialSpine();
+    if (wantsSquid) {
+        const sqTeam = (typeof currentMode !== 'undefined' && currentMode === 'TDM') ? 1 : 0;
+        player = new Squid(rx, ry, {
+            isPlayer: true,
+            isManual: true,
+            name: 'You',
+            team: sqTeam,
+            level: respawnState.level,
+            xp: respawnState.xp,
+            angle: 0,
+            reinforcements: oldReinforcements,
+            killsTowardsReinforce: oldKillsTowards,
+            invulnTimer: advSpawnInvuln
+        });
+        player.maxReinforcements = advMaxReinforce;
     } else {
-        player.setLevel(respawnState.level, true);
-        player.xp = respawnState.xp;
-        if (wasHarpoonWhale) {
-            player.makeHarpoonRobo();
-        } else if (typeof playerModelType !== 'undefined') {
-            if (playerModelType === 'ROBO') {
-                player.makeRobo();
-            } else if (playerModelType === 'ZOMBIE') {
-                player.makeZombie(false);
-                player.team = 4;
+        player = new Narwhal(true, rx, ry, "You", 'DEFAULT', false, 1);
+        player.reinforcements = oldReinforcements;
+        player.killsTowardsReinforce = oldKillsTowards;
+        player.maxReinforcements = advMaxReinforce;
+
+        if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') {
+            player.jerseyNumber = 1;
+            player.jerseyTeam = 1;
+            player.level = 5;
+            const coolList = (typeof DODGEBALL_COOL_COLORS !== 'undefined') ? DODGEBALL_COOL_COLORS : (typeof COOL_COLORS !== 'undefined' ? COOL_COLORS : ['#1e88e5', '#00acc1', '#00897b', '#43a047', '#5e35b1', '#7cb342']);
+            if (typeof isCoolColor === 'function' ? !isCoolColor(player.color) : !coolList.includes(player.color)) {
+                player.color = coolList[Math.floor(Math.random() * coolList.length)];
+            }
+            player.updateStats(false);
+            player.buildInitialSpine();
+        }
+
+        if (currentMode === 'INFECTION') {
+            player.makeZombie(false);
+            player.team = 4;
+            if (typeof zombiePhase !== 'undefined') {
+                if (zombiePhase === 3) player.level = zombieLateLevel;
+                else if (zombiePhase === 2) player.level = zombieMidLevel;
+                else player.level = 1;
+            }
+            player.updateStats(false);
+            player.buildInitialSpine();
+        } else if (currentMode === 'DODGEBALL') {
+            player.level = 5;
+            player.updateStats(false);
+            player.buildInitialSpine();
+        } else {
+            player.setLevel(respawnState.level, true);
+            player.xp = respawnState.xp;
+            if (wasHarpoonWhale) {
+                player.makeHarpoonRobo();
+            } else if (typeof playerModelType !== 'undefined') {
+                if (playerModelType === 'ROBO') {
+                    player.makeRobo();
+                } else if (playerModelType === 'ZOMBIE') {
+                    player.makeZombie(false);
+                    player.team = 4;
+                }
             }
         }
     }
@@ -122,6 +143,63 @@ function respawnPlayerInPlace() {
 function applyPlayerModel(modelType) {
     playerModelType = modelType;
     if (!player || player.isDead) return;
+
+    if (modelType === 'SQUID') {
+        if (typeof Squid !== 'function') return;
+        if (player.isSquid) {
+            player.isPlayer = true;
+            player.locomotionEnabled = true;
+            player.team = (typeof currentMode !== 'undefined' && currentMode === 'TDM') ? 1 : 0;
+            return;
+        }
+        if (player.harpoon && typeof projectileManager !== 'undefined' && projectileManager) {
+            projectileManager.unregister(player.harpoon);
+        }
+        const sqTeam = (typeof currentMode !== 'undefined' && currentMode === 'TDM') ? 1 : 0;
+        const sq = new Squid(player.x, player.y, {
+            isPlayer: true,
+            isManual: true,
+            name: 'You',
+            team: sqTeam,
+            level: player.level || 1,
+            xp: player.xp || 0,
+            angle: player.angle || 0,
+            vx: player.vx || 0,
+            vy: player.vy || 0,
+            kills: player.kills || 0,
+            reinforcements: player.reinforcements,
+            killsTowardsReinforce: player.killsTowardsReinforce,
+            invulnTimer: player.invulnTimer || 0
+        });
+        sq.totalXpConsumed = player.totalXpConsumed || 0;
+        sq.maxReinforcements = player.maxReinforcements || advMaxReinforce;
+        const idx = entities.indexOf(player);
+        if (idx !== -1) entities[idx] = sq;
+        else entities.unshift(sq);
+        player = sq;
+        return;
+    }
+
+    if (player.isSquid) {
+        const oldSq = player;
+        const whale = new Narwhal(true, oldSq.x, oldSq.y, "You", 'DEFAULT', false, 1);
+        whale.angle = oldSq.angle || 0;
+        whale.targetAngle = whale.angle;
+        whale.vx = oldSq.vx || 0;
+        whale.vy = oldSq.vy || 0;
+        whale.kills = oldSq.kills || 0;
+        whale.reinforcements = oldSq.reinforcements !== undefined ? oldSq.reinforcements : 2;
+        whale.killsTowardsReinforce = oldSq.killsTowardsReinforce || 0;
+        whale.maxReinforcements = oldSq.maxReinforcements || advMaxReinforce;
+        whale.invulnTimer = oldSq.invulnTimer || 0;
+        whale.setLevel(oldSq.level || 1, true);
+        whale.xp = oldSq.xp || 0;
+        whale.totalXpConsumed = oldSq.totalXpConsumed || 0;
+        const idx = entities.indexOf(oldSq);
+        if (idx !== -1) entities[idx] = whale;
+        else entities.unshift(whale);
+        player = whale;
+    }
 
     if (modelType === 'HARPOON') {
         player.makeHarpoonRobo();

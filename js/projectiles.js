@@ -300,6 +300,29 @@ class ProjectileManager {
                     }
                 }
             }
+
+            if ((typeof faunaEnabled === 'undefined' || (faunaEnabled && faunaSquidsEnabled)) && typeof envSquids !== 'undefined' && envSquids && envSquids.length > 0) {
+                const fMinX = Math.min(hRootX, hTipX) - 24;
+                const fMaxX = Math.max(hRootX, hTipX) + 24;
+                const fMinY = Math.min(hRootY, hTipY) - 24;
+                const fMaxY = Math.max(hRootY, hTipY) + 24;
+                for (let s = envSquids.length - 1; s >= 0; s--) {
+                    const squid = envSquids[s];
+                    if (!squid || squid.isDead) continue;
+                    if (squid._bbMaxX < fMinX - 24 || squid._bbMinX > fMaxX + 24 || squid._bbMaxY < fMinY - 24 || squid._bbMinY > fMaxY + 24) continue;
+                    const d = (typeof distToSegment === 'function')
+                        ? distToSegment(squid.x, squid.y, hRootX, hRootY, hTipX, hTipY)
+                        : Math.hypot(hTipX - squid.x, hTipY - squid.y);
+                    if (d < (squid.radius || 16) + 14) {
+                        if (typeof killSquidWithTusk === 'function') {
+                            killSquidWithTusk(squid, harpoon.shooter || harpoon);
+                        }
+                        if (typeof spawnSliceSwoopFX === 'function') {
+                            spawnSliceSwoopFX(squid.x, squid.y, harpoon.angle, squid.palette ? squid.palette.head : '#c2413b', false, 1, harpoon.speed);
+                        }
+                    }
+                }
+            }
         }
 
         // 3. Tusk-on-Tusk Clash Deflection Sweep
@@ -417,6 +440,21 @@ class ProjectileManager {
                     const normY = (victim.x - harpoon.x);
                     const nLen = Math.hypot(normX, normY) || 1;
                     harpoon.deflect(normX / nLen, normY / nLen, hTipX, hTipY);
+                    return;
+                }
+
+                if (victim.isSquid) {
+                    if (hitIndex === 0 && typeof killSquidWithTusk === 'function') {
+                        killSquidWithTusk(victim, shooter);
+                    } else if (typeof sliceSquidMantle === 'function') {
+                        sliceSquidMantle(victim, Math.max(0, hitIndex - 1), shooter);
+                    }
+                    harpoon.state = 'FLYING';
+                    harpoon.vx *= 0.72;
+                    harpoon.vy *= 0.72;
+                    harpoon.speed = Math.hypot(harpoon.vx, harpoon.vy);
+                    if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
+                    harpoon._piercedWhales.push(victim);
                     return;
                 }
 
@@ -618,6 +656,10 @@ class ProjectileManager {
                         severedTail.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')
                             ? calculateSeveredPartXpOrbs(victim, backNodes.length, totalNodes)
                             : 0;
+                        if (!hadTailBeforeCut && victim.stumpGibProfile) {
+                            severedTail.backGibProfile = victim.stumpGibProfile;
+                        }
+                        victim.stumpGibProfile = null;
                         const cutFraction = backNodes.length / totalNodes;
                         victim.totalXpConsumed = Math.max(0, Math.round((victim.totalXpConsumed || 0) * (1.0 - cutFraction)));
                         ragdollPieces.push(severedTail);

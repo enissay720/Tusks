@@ -28,6 +28,9 @@ class SeveredPart {
         this.jerseyNumber = (visualVariant && visualVariant.jerseyNumber !== undefined) ? visualVariant.jerseyNumber : null;
         this.jerseyTeam = (visualVariant && visualVariant.jerseyTeam !== undefined) ? visualVariant.jerseyTeam : null;
         this.gibProfile = preassignedGib || generateGibProfile(isRobo, isMothership, this.color, isZombiePart);
+        this.backGibProfile = (!this.hasHead && !this.hasTail && typeof generateGibProfile === 'function')
+            ? generateGibProfile(isRobo, isMothership, this.color, isZombiePart)
+            : null;
         this.mouthBubbleTimer = this.hasHead ? deathBubbleDuration : 0;
         this.mouthBubbleAccum = 0;
         this.isMineralFragment = false;
@@ -366,7 +369,7 @@ class SeveredPart {
         }
 
         // Dead narwhal head emits steady stream of bubbles from blowhole for 3 seconds (organic only, robots don't have blowhole bubbles, mineral fragments don't have blowhole bubbles, fauna doesn't have blowhole bubbles)
-        if (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && this.hasHead && !this.isRobo && !this.isMothership && deathBubblesEnabled && this.mouthBubbleTimer > 0 && this.nodes.length > 0) {
+        if (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll && this.hasHead && !this.isRobo && !this.isMothership && deathBubblesEnabled && this.mouthBubbleTimer > 0 && this.nodes.length > 0) {
             this.mouthBubbleTimer -= dt;
             this.mouthBubbleAccum = (this.mouthBubbleAccum || 0) + dt;
             const deathInterval = 1 / Math.max(0.5, deathBubbleFrequency);
@@ -543,6 +546,53 @@ class SeveredPart {
         }
         if (nCount > 0) {
             this.angularVel *= frictionDamp;
+            if (this.isSquidRagdoll) {
+                if (nCount >= 2) {
+                    this.angle = Math.atan2(this.nodes[0].y - this.nodes[1].y, this.nodes[0].x - this.nodes[1].x);
+                } else {
+                    this.angle += this.angularVel * dt;
+                }
+                if (this.isSquidBody) {
+                    const head = this.nodes[0];
+                    const limbDamp = Math.pow(0.90, (dt || 0.016) * 60);
+                    const updateDeadLimbGroup = (limbList) => {
+                        if (!limbList) return;
+                        for (let l = 0; l < limbList.length; l++) {
+                            const limb = limbList[l];
+                            const segs = limb.segments;
+                            if (!segs || segs.length === 0) continue;
+                            const mountWorldAng = this.angle + limb.mountAngle;
+                            let prevX = head.x + Math.cos(mountWorldAng) * limb.mountDist;
+                            let prevY = head.y + Math.sin(mountWorldAng) * limb.mountDist;
+                            for (let s = 0; s < segs.length; s++) {
+                                const seg = segs[s];
+                                seg.vx = (seg.vx || 0) * limbDamp;
+                                seg.vy = (seg.vy || 0) * limbDamp;
+                                seg.x += seg.vx * dt;
+                                seg.y += seg.vy * dt;
+                                const dx = seg.x - prevX;
+                                const dy = seg.y - prevY;
+                                const d = Math.hypot(dx, dy);
+                                const targetLen = seg.segLen || 9.5;
+                                if (d > 0.0001) {
+                                    const invD = 1.0 / d;
+                                    seg.x = prevX + dx * invD * targetLen;
+                                    seg.y = prevY + dy * invD * targetLen;
+                                    seg.angle = Math.atan2(seg.y - prevY, seg.x - prevX);
+                                } else {
+                                    seg.x = prevX + Math.cos(mountWorldAng) * targetLen;
+                                    seg.y = prevY + Math.sin(mountWorldAng) * targetLen;
+                                    seg.angle = mountWorldAng;
+                                }
+                                prevX = seg.x;
+                                prevY = seg.y;
+                            }
+                        }
+                    };
+                    updateDeadLimbGroup(this.squidArms);
+                    updateDeadLimbGroup(this.squidTentacles);
+                }
+            }
         }
         if (this.isDodgeballCorpse) {
             this._clampCorpseToStadiumBorders(arenaW, arenaH);

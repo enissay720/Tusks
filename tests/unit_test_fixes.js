@@ -16,5 +16,6 @@ runUnitFixesModules([
     require('./unit/dodgeball_gameplay.test.js'),
     require('./unit/dodgeball_reticle_and_catch.test.js'),
     require('./unit/dodgeball_fx_and_corpses.test.js'),
-    require('./unit/simplex_noise_integration.test.js')
+    require('./unit/simplex_noise_integration.test.js'),
+    require('./unit/squid_creature.test.js')
 ]);

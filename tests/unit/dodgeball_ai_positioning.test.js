@@ -601,6 +601,7 @@ function registerTests(ctx) {
 
             const ffaVictim = new Narwhal(false, 550, 500, "FFA_Victim", 'DEFAULT', false, 2);
             ffaVictim.team = 0;
+            ffaVictim.angle = Math.PI * 0.5; // Side-on orientation so headshot is not blocked by head-on deflection
             ffaVictim.invulnTimer = 0;
             ffaVictim.hitGraceTimer = 0;
             ffaVictim.health = 1;

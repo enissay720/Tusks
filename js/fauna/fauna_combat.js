@@ -241,7 +241,7 @@ function checkWhaleFaunaPushCollisions(optSkipHashRebuild) {
 
             for (var f = 0; f < candFish.length; f++) {
                 var fish = candFish[f];
-                if (!fish || fish.isDead) continue;
+                if (!fish || fish.isDead || fish._grabbedBySquid === whale) continue;
                 // High-performance AABB guard: rejects 99.8% of distant fish pairs
                 if (hasBb) {
                     if (fish.x < wMinX || fish.x > wMaxX || fish.y < wMinY || fish.y > wMaxY) continue;
@@ -319,7 +319,7 @@ function checkWhaleFaunaPushCollisions(optSkipHashRebuild) {
 
             for (var c = 0; c < candCrabs.length; c++) {
                 var crab = candCrabs[c];
-                if (!crab || crab.isDead) continue;
+                if (!crab || crab.isDead || crab._grabbedBySquid === whale) continue;
                 // High-performance AABB guard: rejects 99.8% of distant crab pairs
                 if (hasBb) {
                     if (crab.x < wMinX || crab.x > wMaxX || crab.y < wMinY || crab.y > wMaxY) continue;

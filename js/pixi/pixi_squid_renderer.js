@@ -1,0 +1,865 @@
+/**
+ * js/pixi/pixi_squid_renderer.js
+ * Pure PixiJS WebGL renderer for Squid creatures AND Squid ragdoll pieces.
+ * Zero Canvas 2D, zero per-frame allocations.
+ * Shared geometry ensures live squids and all severed ragdoll parts (head + arms + tentacles,
+ * mantle chunks, apex fin, and severed arms/tentacles/clubs) render seamlessly and continuously.
+ */
+(function (root, factory) {
+    if (typeof define === 'function' && define.amd) {
+        define(['./pixi_utils'], factory);
+    } else if (typeof module === 'object' && module.exports) {
+        module.exports = factory(require('./pixi_utils'));
+    } else {
+        root.PixiSquidRenderer = factory(root.PixiUtils);
+    }
+}(typeof self !== 'undefined' ? self : this, function (PixiUtils) {
+    'use strict';
+
+    const hexToNumber = (PixiUtils && PixiUtils.hexToNumber) ? PixiUtils.hexToNumber : function (hexStr, defaultHex = 0xffffff) {
+        if (!hexStr) return defaultHex;
+        if (typeof hexStr === 'number') return hexStr;
+        if (typeof hexStr === 'string' && hexStr.charCodeAt(0) === 35 && hexStr.length === 7) {
+            return parseInt(hexStr.substring(1), 16) || defaultHex;
+        }
+        return defaultHex;
+    };
+
+    const _leftPtsScratch = [];
+    const _rightPtsScratch = [];
+    for (let i = 0; i < 16; i++) {
+        _leftPtsScratch.push({ x: 0, y: 0 });
+        _rightPtsScratch.push({ x: 0, y: 0 });
+    }
+
+    function _ensureNodeTangents(nodes, ox, oy) {
+        const len = nodes.length;
+        for (let i = 0; i < len; i++) {
+            const mn = nodes[i];
+            let ang = mn.angle || 0;
+            if (len >= 2) {
+                if (i === 0) {
+                    ang = Math.atan2(mn.y - nodes[1].y, mn.x - nodes[1].x);
+                } else {
+                    ang = Math.atan2(nodes[i - 1].y - mn.y, nodes[i - 1].x - mn.x);
+                }
+            }
+            const nx = -Math.sin(ang);
+            const ny = Math.cos(ang);
+            const r = mn.radius || 10;
+            _leftPtsScratch[i].x = (mn.x - ox) + nx * r;
+            _leftPtsScratch[i].y = (mn.y - oy) + ny * r;
+            _rightPtsScratch[i].x = (mn.x - ox) - nx * r;
+            _rightPtsScratch[i].y = (mn.y - oy) - ny * r;
+        }
+    }
+
+    class PixiSquidRenderer {
+        constructor(parentContainer) {
+            this.parentContainer = parentContainer || null;
+            this._squidPool = [];
+        }
+
+        setParentContainer(container) {
+            this.parentContainer = container || null;
+        }
+
+        _getPooledGraphics(idx) {
+            if (idx < this._squidPool.length) return this._squidPool[idx];
+            const g = new PIXI.Graphics();
+            if (this.parentContainer && typeof this.parentContainer.addChild === 'function') {
+                this.parentContainer.addChild(g);
+            }
+            this._squidPool.push(g);
+            return g;
+        }
+
+        static drawLimbSegments(g, rootX, rootY, mountWorldAng, segs, maxSegments, isTentacle, hasClub, curlBias, pal, ox, oy, offX, offY, isShadow, shadAlpha, sc, isSeveredRoot) {
+            const len = segs.length;
+            if (len === 0) return;
+
+            const armCol = hexToNumber(pal.arm, 0xe2887d);
+            const shadeCol = hexToNumber(pal.mantleShade, 0x8c2824);
+            const suckerCol = hexToNumber(pal.sucker, 0xf7d6cf);
+
+            const rx = (rootX - ox) + offX;
+            const ry = (rootY - oy) + offY;
+            const baseR = isSeveredRoot ? Math.max(2.0 * sc, (segs[0].radius || 3.2 * sc)) : ((isTentacle ? 3.2 : 4.6) * sc);
+
+            let prevX = rx;
+            let prevY = ry;
+            for (let s = 0; s < len; s++) {
+                const seg = segs[s];
+                const sx = (seg.x - ox) + offX;
+                const sy = (seg.y - oy) + offY;
+                const dx = sx - prevX;
+                const dy = sy - prevY;
+                const d = Math.hypot(dx, dy) || 1;
+                const nx = -dy / d;
+                const ny = dx / d;
+                const r = seg.isClub ? (2.4 * sc) : (seg.radius || baseR);
+                _leftPtsScratch[s].x = sx + nx * r;
+                _leftPtsScratch[s].y = sy + ny * r;
+                _rightPtsScratch[s].x = sx - nx * r;
+                _rightPtsScratch[s].y = sy - ny * r;
+                prevX = sx;
+                prevY = sy;
+            }
+
+            const n0x = -Math.sin(mountWorldAng);
+            const n0y = Math.cos(mountWorldAng);
+
+            if (isShadow) {
+                g.lineStyle(0);
+                g.beginFill(0x020617, shadAlpha);
+            } else {
+                g.lineStyle(1.1, shadeCol, 0.85);
+                g.beginFill(armCol, 0.96);
+            }
+
+            g.moveTo(rx + n0x * baseR, ry + n0y * baseR);
+            for (let s = 0; s < len; s++) {
+                g.lineTo(_leftPtsScratch[s].x, _leftPtsScratch[s].y);
+            }
+            const lastSeg = segs[len - 1];
+            g.lineTo((lastSeg.x - ox) + offX, (lastSeg.y - oy) + offY);
+            for (let s = len - 1; s >= 0; s--) {
+                g.lineTo(_rightPtsScratch[s].x, _rightPtsScratch[s].y);
+            }
+            g.lineTo(rx - n0x * baseR, ry - n0y * baseR);
+            g.closePath();
+            g.endFill();
+
+            // Clean severed cut cap on detached arm/tentacle ragdoll root
+            if (isSeveredRoot && !isShadow) {
+                g.lineStyle(1.2, shadeCol, 0.95);
+                g.beginFill(0x9f1239, 0.85);
+                g.drawCircle(rx, ry, Math.max(1.8 * sc, baseR * 0.72));
+                g.endFill();
+            }
+
+            // Tentacular club ("main end part") when intact
+            if (isTentacle && hasClub && len > 0) {
+                const club = segs[len - 1];
+                const prev = len >= 2 ? segs[len - 2] : { x: rootX, y: rootY };
+                const cx = (club.x - ox) + offX;
+                const cy = (club.y - oy) + offY;
+                const cAng = Math.atan2(club.y - prev.y, club.x - prev.x);
+                const cCos = Math.cos(cAng);
+                const cSin = Math.sin(cAng);
+                const cLatX = -cSin;
+                const cLatY = cCos;
+                const clubLen = 13.5 * sc;
+                const clubWid = 6.2 * sc;
+
+                if (isShadow) {
+                    g.lineStyle(0);
+                    g.beginFill(0x020617, shadAlpha);
+                } else {
+                    g.lineStyle(1.2, shadeCol, 0.95);
+                    g.beginFill(armCol, 1.0);
+                }
+                g.moveTo(cx - cCos * (clubLen * 0.45), cy - cSin * (clubLen * 0.45));
+                g.lineTo(cx + cCos * (clubLen * 0.05) + cLatX * clubWid, cy + cSin * (clubLen * 0.05) + cLatY * clubWid);
+                g.lineTo(cx + cCos * (clubLen * 0.72), cy + cSin * (clubLen * 0.72));
+                g.lineTo(cx + cCos * (clubLen * 0.05) - cLatX * clubWid, cy + cSin * (clubLen * 0.05) - cLatY * clubWid);
+                g.closePath();
+                g.endFill();
+
+                if (!isShadow) {
+                    g.lineStyle(0);
+                    g.beginFill(suckerCol, 0.9);
+                    g.drawCircle(cx + cCos * (clubLen * 0.05) + cLatX * (clubWid * 0.35), cy + cSin * (clubLen * 0.05) + cLatY * (clubWid * 0.35), 1.3 * sc);
+                    g.drawCircle(cx + cCos * (clubLen * 0.05) - cLatX * (clubWid * 0.35), cy + cSin * (clubLen * 0.05) - cLatY * (clubWid * 0.35), 1.3 * sc);
+                    g.drawCircle(cx + cCos * (clubLen * 0.32), cy + cSin * (clubLen * 0.32), 1.2 * sc);
+                    g.endFill();
+                }
+            }
+
+            // Suction cups along inner side of arms
+            if (!isShadow && !isTentacle) {
+                const sideSign = (curlBias || 0) >= 0 ? -1 : 1;
+                g.lineStyle(0);
+                g.beginFill(suckerCol, 0.88);
+                for (let s = 0; s < len; s++) {
+                    const seg = segs[s];
+                    const sAng = seg.angle || mountWorldAng;
+                    const perpX = -Math.sin(sAng);
+                    const perpY = Math.cos(sAng);
+                    const offR = (seg.radius || 3) * 0.72 * sideSign;
+                    g.drawCircle((seg.x - ox) + perpX * offR, (seg.y - oy) + perpY * offR, Math.max(0.9, 1.45 * sc * (1 - s * 0.1)));
+                }
+                g.endFill();
+            }
+        }
+
+        static drawMantleChain(g, nodes, segDist, pal, spots, startPortion, portionCount, hasFrontCollar, hasPointedTip, ox, oy, offX, offY, isShadow, shadAlpha, sc) {
+            const mLen = nodes.length;
+            if (mLen === 0) return;
+
+            const mantleCol = hexToNumber(pal.mantle, 0xc2413b);
+            const shadeCol = hexToNumber(pal.mantleShade, 0x8c2824);
+            const speckleCol = hexToNumber(pal.speckle, 0x661816);
+
+            _ensureNodeTangents(nodes, ox - offX, oy - offY);
+
+            const m0 = nodes[0];
+            const a0 = (mLen >= 2) ? Math.atan2(m0.y - nodes[1].y, m0.x - nodes[1].x) : (m0.angle || 0);
+            const c0Ext = hasFrontCollar ? (7.0 * sc) : (2.5 * sc);
+            const c0x = (m0.x - ox) + offX + Math.cos(a0) * c0Ext;
+            const c0y = (m0.y - oy) + offY + Math.sin(a0) * c0Ext;
+
+            const tip = nodes[mLen - 1];
+            const aTip = (mLen >= 2) ? Math.atan2(nodes[mLen - 2].y - tip.y, nodes[mLen - 2].x - tip.x) : (tip.angle || 0);
+            const tipExt = hasPointedTip ? (11.0 * sc) : (2.5 * sc);
+            const tipX = (tip.x - ox) + offX - Math.cos(aTip) * tipExt;
+            const tipY = (tip.y - oy) + offY - Math.sin(aTip) * tipExt;
+
+            if (isShadow) {
+                g.lineStyle(0);
+                g.beginFill(0x020617, shadAlpha);
+            } else {
+                g.lineStyle(1.8, shadeCol, 1.0);
+                g.beginFill(mantleCol, 0.98);
+            }
+
+            g.moveTo(c0x, c0y);
+            for (let i = 0; i < mLen; i++) {
+                g.lineTo(_leftPtsScratch[i].x, _leftPtsScratch[i].y);
+            }
+            g.lineTo(tipX, tipY);
+            for (let i = mLen - 1; i >= 0; i--) {
+                g.lineTo(_rightPtsScratch[i].x, _rightPtsScratch[i].y);
+            }
+            g.closePath();
+            g.endFill();
+
+            if (isShadow) return;
+
+            // Chromatophore speckles mapped to active mantle portions
+            if (spots && spots.length > 0) {
+                const maxPortion = startPortion + portionCount;
+                g.lineStyle(0);
+                g.beginFill(speckleCol, 0.58);
+                for (let i = 0; i < spots.length; i++) {
+                    const sp = spots[i];
+                    if (sp.portionIndex < startPortion || sp.portionIndex >= maxPortion) continue;
+                    const localIdx = Math.min(mLen - 1, sp.portionIndex - startPortion);
+                    const mn = nodes[localIdx];
+                    const mnAng = (mLen >= 2)
+                        ? (localIdx === 0 ? Math.atan2(mn.y - nodes[1].y, mn.x - nodes[1].x) : Math.atan2(nodes[localIdx - 1].y - mn.y, nodes[localIdx - 1].x - mn.x))
+                        : (mn.angle || 0);
+                    const mnCos = Math.cos(mnAng);
+                    const mnSin = Math.sin(mnAng);
+                    const mnLatX = -mnSin;
+                    const mnLatY = mnCos;
+                    const sx = (mn.x - ox) - mnCos * ((sp.along - 0.5) * segDist * 0.85) + mnLatX * (sp.lat * mn.radius * 0.55);
+                    const sy = (mn.y - oy) - mnSin * ((sp.along - 0.5) * segDist * 0.85) + mnLatY * (sp.lat * mn.radius * 0.55);
+                    g.drawCircle(sx, sy, sp.r);
+                }
+                g.endFill();
+            }
+
+            // Severed front cut rim when portion 0 was left behind on the squid
+            if (!hasFrontCollar) {
+                const fLatX = -Math.sin(a0);
+                const fLatY = Math.cos(a0);
+                const fR = (m0.radius || 12) * 0.82;
+                g.lineStyle(1.6, shadeCol, 1.0);
+                g.beginFill(0x881337, 0.9);
+                g.moveTo((m0.x - ox) + fLatX * fR, (m0.y - oy) + fLatY * fR);
+                g.lineTo((m0.x - ox) + Math.cos(a0) * (3.5 * sc), (m0.y - oy) + Math.sin(a0) * (3.5 * sc));
+                g.lineTo((m0.x - ox) - fLatX * fR, (m0.y - oy) - fLatY * fR);
+                g.closePath();
+                g.endFill();
+            } else {
+                // Collar rim arch over back of head
+                const cLatX = -Math.sin(a0);
+                const cLatY = Math.cos(a0);
+                const collarR = (m0.radius || 16) * 0.98;
+                g.lineStyle(2.0, shadeCol, 0.95);
+                g.moveTo((m0.x - ox) + cLatX * collarR + Math.cos(a0) * (4 * sc), (m0.y - oy) + cLatY * collarR + Math.sin(a0) * (4 * sc));
+                g.lineTo((m0.x - ox) + Math.cos(a0) * (7.5 * sc), (m0.y - oy) + Math.sin(a0) * (7.5 * sc));
+                g.lineTo((m0.x - ox) - cLatX * collarR + Math.cos(a0) * (4 * sc), (m0.y - oy) - cLatY * collarR + Math.sin(a0) * (4 * sc));
+            }
+
+            // Severed back cut rim when apex portion was cut off
+            if (!hasPointedTip) {
+                const tLatX = -Math.sin(aTip);
+                const tLatY = Math.cos(aTip);
+                const cutR = (tip.radius || 12) * 0.82;
+                g.lineStyle(1.8, shadeCol, 1.0);
+                g.beginFill(0x881337, 0.9);
+                g.moveTo((tip.x - ox) + tLatX * cutR, (tip.y - oy) + tLatY * cutR);
+                g.lineTo((tip.x - ox) - Math.cos(aTip) * (4.0 * sc), (tip.y - oy) - Math.sin(aTip) * (4.0 * sc));
+                g.lineTo((tip.x - ox) - tLatX * cutR, (tip.y - oy) - tLatY * cutR);
+                g.closePath();
+                g.endFill();
+            }
+        }
+
+        static drawFinWings(g, prevNode, apexNode, finSpan, pal, ox, oy, offX, offY, isShadow, shadAlpha, sc, showCutBase) {
+            const finCol = hexToNumber(pal.fin, 0xd95b52);
+            const shadeCol = hexToNumber(pal.mantleShade, 0x8c2824);
+
+            const ang = (prevNode && apexNode && (prevNode !== apexNode))
+                ? Math.atan2(prevNode.y - apexNode.y, prevNode.x - apexNode.x)
+                : (apexNode.angle || 0);
+            const dirX = Math.cos(ang);
+            const dirY = Math.sin(ang);
+            const latX = -dirY;
+            const latY = dirX;
+
+            const apexX = (apexNode.x - ox) + offX - dirX * (9.0 * sc);
+            const apexY = (apexNode.y - oy) + offY - dirY * (9.0 * sc);
+            const baseAnchorX = prevNode ? ((prevNode.x + apexNode.x) * 0.5 - ox) : ((apexNode.x - ox) + dirX * (7.0 * sc));
+            const baseAnchorY = prevNode ? ((prevNode.y + apexNode.y) * 0.5 - oy) : ((apexNode.y - oy) + dirY * (7.0 * sc));
+            const baseX = baseAnchorX + offX + dirX * (2.0 * sc);
+            const baseY = baseAnchorY + offY + dirY * (2.0 * sc);
+            const wingSpan = finSpan || (26 * sc);
+
+            for (let side = -1; side <= 1; side += 2) {
+                const wingX = baseX - dirX * (6.0 * sc) + latX * (side * wingSpan);
+                const wingY = baseY - dirY * (6.0 * sc) + latY * (side * wingSpan);
+
+                if (isShadow) {
+                    g.lineStyle(0);
+                    g.beginFill(0x020617, shadAlpha);
+                } else {
+                    g.lineStyle(1.5, shadeCol, 0.95);
+                    g.beginFill(finCol, 0.95);
+                }
+                g.moveTo(apexX, apexY);
+                g.lineTo(wingX, wingY);
+                g.lineTo(baseX, baseY);
+                g.closePath();
+                g.endFill();
+            }
+
+            if (showCutBase && !isShadow) {
+                g.lineStyle(1.4, shadeCol, 1.0);
+                g.beginFill(0x881337, 0.9);
+                g.drawCircle(baseX - dirX * (3.0 * sc), baseY - dirY * (3.0 * sc), 3.2 * sc);
+                g.endFill();
+            }
+        }
+
+        static drawSquidHead(g, headX, headY, headAngle, headRadius, pal, eyes, isDeadEyes, hasMantleCollar, ox, oy, offX, offY, isShadow, shadAlpha, sc, eyeState = null) {
+            const headCol = hexToNumber(pal.head, 0xd6685e);
+            const shadeCol = hexToNumber(pal.mantleShade, 0x8c2824);
+            const scleraCol = hexToNumber(pal.eyeSclera, 0xfef3c7);
+            const pupilCol = hexToNumber(pal.pupil, 0x0f172a);
+
+            const hx = (headX - ox) + offX;
+            const hy = (headY - oy) + offY;
+            const cosA = Math.cos(headAngle);
+            const sinA = Math.sin(headAngle);
+            const latX = -sinA;
+            const latY = cosA;
+
+            if (isShadow) {
+                g.lineStyle(0);
+                g.beginFill(0x020617, shadAlpha);
+                g.drawCircle(hx, hy, headRadius * 0.95);
+                g.endFill();
+                return;
+            }
+
+            if (!hasMantleCollar) {
+                g.lineStyle(1.4, shadeCol, 1.0);
+                g.beginFill(0x9f1239, 0.85);
+                g.drawCircle(hx - cosA * (9 * sc), hy - sinA * (9 * sc), 9.5 * sc);
+                g.endFill();
+            }
+
+            g.lineStyle(1.6, shadeCol, 0.95);
+            g.beginFill(headCol, 1.0);
+            g.drawCircle(hx, hy, headRadius * 0.92);
+            g.endFill();
+
+            const eyeFwd = 4.5 * sc;
+            const eyeLat = 12.2 * sc;
+            const eyeR = 4.6 * sc;
+
+            let blinkRatio = 0;
+            let expr = 'NORMAL';
+            if (!isDeadEyes && eyeState) {
+                if (eyeState.isBlinking && eyeState.blinkDuration > 0) {
+                    blinkRatio = Math.sin(Math.min(1.0, Math.max(0.0, eyeState.blinkElapsed / eyeState.blinkDuration)) * Math.PI);
+                }
+                const isHurt = (typeof eyeState.isInjured === 'function') ? eyeState.isInjured() : false;
+                if (eyeState.disorientTimer > 0) expr = 'DAZED';
+                else if (isHurt) expr = 'CRY';
+                else if (eyeState.isDashing) {
+                    expr = (typeof eyeState.isDashTowardsWhale === 'function' && eyeState.isDashTowardsWhale()) ? 'ATTACK_DASH' : 'NEUTRAL_DASH';
+                }
+            }
+            const isFullBlink = !isDeadEyes && blinkRatio >= 0.85;
+            const offXTrack = (eyeState && eyeState.pupilOffsetX !== undefined) ? eyeState.pupilOffsetX : (cosA * 1.3);
+            const offYTrack = (eyeState && eyeState.pupilOffsetY !== undefined) ? eyeState.pupilOffsetY : (sinA * 1.3);
+
+            for (let s = -1; s <= 1; s += 2) {
+                const ex = (eyes && eyes[s === -1 ? 0 : 1]) ? (eyes[s === -1 ? 0 : 1].x - ox) : (hx + cosA * eyeFwd + latX * (s * eyeLat));
+                const ey = (eyes && eyes[s === -1 ? 0 : 1]) ? (eyes[s === -1 ? 0 : 1].y - oy) : (hy + sinA * eyeFwd + latY * (s * eyeLat));
+
+                g.lineStyle(1.2, shadeCol, 0.9);
+                g.beginFill(headCol, 1.0);
+                g.drawCircle(ex, ey, eyeR * 1.18);
+                g.endFill();
+
+                if (isFullBlink) {
+                    // Closed blink eyelid arc
+                    g.lineStyle(1.5, pupilCol, 0.9);
+                    g.moveTo(ex - cosA * (eyeR * 0.78), ey - sinA * (eyeR * 0.78));
+                    g.quadraticCurveTo(ex + latX * (s * eyeR * 0.35), ey + latY * (s * eyeR * 0.35), ex + cosA * (eyeR * 0.78), ey + sinA * (eyeR * 0.78));
+                    continue;
+                }
+
+                g.lineStyle(0);
+                g.beginFill(scleraCol, 1.0);
+                g.drawCircle(ex, ey, eyeR * 0.92);
+                g.endFill();
+
+                if (isDeadEyes) {
+                    g.lineStyle(1.5, pupilCol, 1.0);
+                    const xr = eyeR * 0.48;
+                    g.moveTo(ex - xr, ey - xr);
+                    g.lineTo(ex + xr, ey + xr);
+                    g.moveTo(ex + xr, ey - xr);
+                    g.lineTo(ex - xr, ey + xr);
+                } else if (expr === 'DAZED') {
+                    const px = ex - cosA * (1.0 * sc) + latX * (s * 1.5 * sc);
+                    const py = ey - sinA * (1.0 * sc) + latY * (s * 1.5 * sc);
+                    g.beginFill(pupilCol, 1.0);
+                    g.drawCircle(px, py, eyeR * (1.4 / 1.9) * 0.48);
+                    g.endFill();
+                } else {
+                    let pm = 1.0;
+                    let om = 1.0;
+                    let op = 0.0;
+                    if (expr === 'ATTACK_DASH' || expr === 'NEUTRAL_DASH') { pm = 1.8 / 1.9; om = 0.90; op = 0.35 * sc; }
+                    else if (expr === 'CRY') { pm = 1.6 / 1.9; om = 0.80; }
+                    const px = ex + offXTrack * om - latX * (s * op);
+                    const py = ey + offYTrack * om - latY * (s * op);
+                    const pupR = eyeR * 0.48 * pm;
+                    g.beginFill(pupilCol, 1.0);
+                    g.drawCircle(px, py, pupR);
+                    g.endFill();
+                    g.beginFill(0xffffff, 0.9);
+                    g.drawCircle(px - eyeR * 0.18, py - eyeR * 0.18, eyeR * 0.18);
+                    g.endFill();
+                }
+            }
+        }
+
+        /**
+         * Renders any severed squid ragdoll piece (main body with arms/tentacles/mantle/fin,
+         * severed mantle chunk, severed fin, or severed arm/tentacle/club) in pure WebGL.
+         */
+        static drawSquidRagdollPiece(g, sg, piece, pieceAlpha, shadOffX, shadOffY, pieceShadAlpha, zScale, dynShadows, shadZScale) {
+            const pal = piece.squidPalette || {};
+            const sc = piece.squidScale || 1.0;
+            const ox = piece.x;
+            const oy = piece.y;
+            const nodes = piece.nodes || [];
+            const nLen = nodes.length;
+            const effectiveShadScale = (typeof shadZScale === 'number') ? shadZScale : zScale;
+
+            const drawPass = (target, offX, offY, isShad, shAlpha) => {
+                target.clear();
+                if (piece.isSquidFin) {
+                    const n0 = nodes[0] || piece;
+                    const n1 = nodes[1] || n0;
+                    PixiSquidRenderer.drawFinWings(target, n0, n1, piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, true);
+                    return;
+                }
+
+                if (piece.isSquidLimb) {
+                    if (nLen === 0) return;
+                    const r0 = nodes[0];
+                    const ang = (nLen >= 2) ? Math.atan2(nodes[1].y - r0.y, nodes[1].x - r0.x) : (r0.angle || piece.angle || 0);
+                    PixiSquidRenderer.drawLimbSegments(
+                        target,
+                        r0.x,
+                        r0.y,
+                        ang,
+                        nodes,
+                        piece.squidMaxSegments || nLen,
+                        Boolean(piece.isSquidTentacle),
+                        Boolean(piece.hasSquidClub),
+                        piece.squidCurlBias || 0,
+                        pal,
+                        ox,
+                        oy,
+                        offX,
+                        offY,
+                        isShad,
+                        shAlpha,
+                        sc,
+                        true
+                    );
+                    return;
+                }
+
+                if (piece.isSquidMantle) {
+                    if (nLen === 0) return;
+                    const startP = piece.squidStartPortion || 0;
+                    const pCount = piece.squidPortionCount || nLen;
+                    const hasCollar = (startP === 0);
+                    const hasTip = (startP + pCount >= 4);
+                    if (piece.hasSquidFin && nLen >= 2) {
+                        PixiSquidRenderer.drawFinWings(target, nodes[Math.max(0, nLen - 2)], nodes[nLen - 1], piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, false);
+                    }
+                    PixiSquidRenderer.drawMantleChain(
+                        target,
+                        nodes,
+                        piece.squidSegDist || (14.5 * sc),
+                        pal,
+                        piece.squidSpots || null,
+                        startP,
+                        pCount,
+                        hasCollar,
+                        hasTip,
+                        ox,
+                        oy,
+                        offX,
+                        offY,
+                        isShad,
+                        shAlpha,
+                        sc
+                    );
+                    return;
+                }
+
+                // Dead squid main body: arms + tentacles + head + remaining mantle + fin
+                if (piece.isSquidBody && nLen > 0) {
+                    const head = nodes[0];
+                    const hAng = piece.angle || head.angle || 0;
+                    const tentacles = piece.squidTentacles || [];
+                    const arms = piece.squidArms || [];
+
+                    for (let t = 0; t < tentacles.length; t++) {
+                        const tent = tentacles[t];
+                        if (!tent.segments || tent.segments.length === 0) continue;
+                        const mAng = hAng + tent.mountAngle;
+                        const rx = head.x + Math.cos(mAng) * tent.mountDist;
+                        const ry = head.y + Math.sin(mAng) * tent.mountDist;
+                        PixiSquidRenderer.drawLimbSegments(target, rx, ry, mAng, tent.segments, tent.maxSegments, true, tent.hasClub, tent.curlBias, pal, ox, oy, offX, offY, isShad, shAlpha, sc, false);
+                    }
+                    for (let a = 0; a < arms.length; a++) {
+                        const arm = arms[a];
+                        if (!arm.segments || arm.segments.length === 0) continue;
+                        const mAng = hAng + arm.mountAngle;
+                        const rx = head.x + Math.cos(mAng) * arm.mountDist;
+                        const ry = head.y + Math.sin(mAng) * arm.mountDist;
+                        PixiSquidRenderer.drawLimbSegments(target, rx, ry, mAng, arm.segments, arm.maxSegments, false, false, arm.curlBias, pal, ox, oy, offX, offY, isShad, shAlpha, sc, false);
+                    }
+
+                    const mCount = (typeof piece.squidMantleCount === 'number') ? piece.squidMantleCount : Math.max(0, nLen - 1);
+                    const mantleSlice = (mCount > 0 && nLen > 1) ? nodes.slice(1, 1 + mCount) : null;
+                    const hasCollar = Boolean(mantleSlice && mantleSlice.length > 0);
+
+                    PixiSquidRenderer.drawSquidHead(target, head.x, head.y, hAng, head.radius || (16 * sc), pal, null, true, hasCollar, ox, oy, offX, offY, isShad, shAlpha, sc);
+
+                    if (mantleSlice && mantleSlice.length > 0) {
+                        if (piece.hasSquidFin && mantleSlice.length >= 4) {
+                            PixiSquidRenderer.drawFinWings(target, mantleSlice[2], mantleSlice[3], piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, false);
+                        }
+                        PixiSquidRenderer.drawMantleChain(
+                            target,
+                            mantleSlice,
+                            piece.squidSegDist || (14.5 * sc),
+                            pal,
+                            piece.squidSpots || null,
+                            0,
+                            mantleSlice.length,
+                            true,
+                            mantleSlice.length >= 4,
+                            ox,
+                            oy,
+                            offX,
+                            offY,
+                            isShad,
+                            shAlpha,
+                            sc
+                        );
+                    }
+                }
+            };
+
+            drawPass(g, 0, 0, false, 1.0);
+            g.visible = true;
+            g.position.set(ox, oy);
+            g.rotation = 0;
+            g.scale.set(zScale);
+            g.alpha = pieceAlpha;
+
+            if (sg) {
+                drawPass(sg, 0, 0, true, 1.0);
+                sg.visible = dynShadows;
+                sg.position.set(ox + shadOffX, oy + shadOffY);
+                sg.rotation = 0;
+                sg.scale.set(effectiveShadScale);
+                sg.alpha = pieceShadAlpha;
+            }
+        }
+
+        static drawSquidEntity(g, squid, total3DScale = 1.0, shadOffX = 4.5, shadOffY = 6.0, shadAlpha = 0.22, extraAlpha = 1.0) {
+            if (!g || !squid) return;
+            g.clear();
+            const pal = squid.palette || {};
+            const sc = squid.scale || 1.0;
+            const ox = squid.x;
+            const oy = squid.y;
+            const dynShadows = (typeof dynamicShadowsEnabled === 'undefined' || dynamicShadowsEnabled);
+
+            const mNodes = squid.mantleNodes || [];
+            const mLen = mNodes.length;
+
+            // 1. SEA-FLOOR SHADOW PASS
+            if (dynShadows) {
+                for (let t = 0; t < squid.tentacles.length; t++) {
+                    const tent = squid.tentacles[t];
+                    const mAng = squid.angle + tent.mountAngle;
+                    const rx = squid.x + Math.cos(mAng) * tent.mountDist;
+                    const ry = squid.y + Math.sin(mAng) * tent.mountDist;
+                    PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, tent.segments, tent.maxSegments, true, tent.hasClub, tent.curlBias, pal, ox, oy, shadOffX, shadOffY, true, shadAlpha * 0.85, sc, false);
+                }
+                for (let a = 0; a < squid.arms.length; a++) {
+                    const arm = squid.arms[a];
+                    const mAng = squid.angle + arm.mountAngle;
+                    const rx = squid.x + Math.cos(mAng) * arm.mountDist;
+                    const ry = squid.y + Math.sin(mAng) * arm.mountDist;
+                    PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, arm.segments, arm.maxSegments, false, false, arm.curlBias, pal, ox, oy, shadOffX, shadOffY, true, shadAlpha * 0.85, sc, false);
+                }
+                PixiSquidRenderer.drawSquidHead(g, squid.x, squid.y, squid.angle, squid.radius, pal, squid.eyes, false, mLen > 0, ox, oy, shadOffX, shadOffY, true, shadAlpha, sc);
+                if (mLen > 0) {
+                    PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, ox, oy, shadOffX, shadOffY, true, shadAlpha, sc);
+                }
+                if (squid.hasFin && mLen >= 4) {
+                    PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, ox, oy, shadOffX, shadOffY, true, shadAlpha, sc, false);
+                }
+            }
+
+            // 2. ARMS (5) & TENTACLES (2)
+            for (let t = 0; t < squid.tentacles.length; t++) {
+                const tent = squid.tentacles[t];
+                const mAng = squid.angle + tent.mountAngle;
+                const rx = squid.x + Math.cos(mAng) * tent.mountDist;
+                const ry = squid.y + Math.sin(mAng) * tent.mountDist;
+                PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, tent.segments, tent.maxSegments, true, tent.hasClub, tent.curlBias, pal, ox, oy, 0, 0, false, 1.0, sc, false);
+            }
+            for (let a = 0; a < squid.arms.length; a++) {
+                const arm = squid.arms[a];
+                const mAng = squid.angle + arm.mountAngle;
+                const rx = squid.x + Math.cos(mAng) * arm.mountDist;
+                const ry = squid.y + Math.sin(mAng) * arm.mountDist;
+                PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, arm.segments, arm.maxSegments, false, false, arm.curlBias, pal, ox, oy, 0, 0, false, 1.0, sc, false);
+            }
+
+            // 3. MAIN BODY (HEAD) & 2 PROTRUDING EYES
+            PixiSquidRenderer.drawSquidHead(g, squid.x, squid.y, squid.angle, squid.radius, pal, squid.eyes, false, mLen > 0, ox, oy, 0, 0, false, 1.0, sc, squid);
+
+            // 4. FIN (when intact on apex mantle portion 3)
+            if (squid.hasFin && mLen >= 4) {
+                PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, ox, oy, 0, 0, false, 1.0, sc, false);
+            }
+
+            // 5. MANTLE (4 severable portions) + CHROMATOPHORE SPECKLES
+            if (mLen > 0) {
+                PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, ox, oy, 0, 0, false, 1.0, sc);
+            }
+
+            // 6. FAUNA CONSUMPTION GLOW AT ORAL BASE (0.255s XP conversion)
+            PixiSquidRenderer.drawConsumingPreyAtBase(g, squid, ox, oy, sc);
+
+            g.position.set(ox, oy);
+            g.scale.set(total3DScale);
+            const camoA = (typeof squid.camoAlpha === 'number') ? squid.camoAlpha : 1.0;
+            g.alpha = camoA * extraAlpha;
+        }
+
+        static drawSquidDashBlurGhosts(blurG, blurShadowG, squid, blurMulti, finalShadX, finalShadY, shadAlpha) {
+            if (!blurG || !squid || blurMulti <= 0.04) return;
+            const curSpeed = Math.hypot(squid.vx || 0, squid.vy || 0);
+            const dirX = curSpeed > 0.1 ? (squid.vx / curSpeed) : Math.cos(squid.angle);
+            const dirY = curSpeed > 0.1 ? (squid.vy / curSpeed) : Math.sin(squid.angle);
+            const pal = squid.palette || {};
+            const glowCol = hexToNumber(pal.mantle || squid.color, 0xc2413b);
+            const finCol = hexToNumber(pal.fin || pal.arm, 0xd95b52);
+            const mNodes = squid.mantleNodes || [];
+            const sc = squid.scale || 1.0;
+
+            for (let pass = 0; pass < 3; pass++) {
+                const dist = (14 + pass * 14) * blurMulti;
+                const gAlpha = Math.max(0.05, Math.min(0.45, (0.34 - pass * 0.09) * blurMulti));
+                blurG.lineStyle(0);
+                blurG.beginFill(glowCol, gAlpha);
+                blurG.drawCircle(squid.x - dirX * dist, squid.y - dirY * dist, squid.radius * (0.94 + pass * 0.04));
+                for (let m = 0; m < mNodes.length; m++) {
+                    const mn = mNodes[m];
+                    const atten = Math.max(0.25, 1.0 - (m + 1) * 0.18);
+                    blurG.drawCircle(mn.x - dirX * (dist * atten), mn.y - dirY * (dist * atten), (mn.radius || 10 * sc) * (0.95 + pass * 0.03));
+                }
+                blurG.endFill();
+            }
+
+            // Hydrodynamic siphon & flank jet streaks
+            const normX = -dirY;
+            const normY = dirX;
+            const flankSpan = squid.radius * 0.92;
+            const streakLen = (28 + 10 * sc) * blurMulti;
+            const streakW = Math.max(1.8, 3.8 * sc * blurMulti);
+            blurG.lineStyle(streakW, finCol, Math.max(0.08, Math.min(0.48, 0.42 * blurMulti)));
+            blurG.moveTo(squid.x + normX * flankSpan, squid.y + normY * flankSpan);
+            blurG.lineTo(squid.x + normX * flankSpan - dirX * streakLen, squid.y + normY * flankSpan - dirY * streakLen);
+            blurG.moveTo(squid.x - normX * flankSpan, squid.y - normY * flankSpan);
+            blurG.lineTo(squid.x - normX * flankSpan - dirX * streakLen, squid.y - normY * flankSpan - dirY * streakLen);
+
+            if (blurShadowG && (typeof dynamicShadowsEnabled === 'undefined' || dynamicShadowsEnabled)) {
+                blurShadowG.lineStyle(0);
+                for (let pass = 0; pass < 2; pass++) {
+                    const sDist = (16 + pass * 16) * blurMulti;
+                    const sAlpha = Math.max(0.04, shadAlpha * (0.28 - pass * 0.08) * blurMulti);
+                    blurShadowG.beginFill(0x031424, sAlpha);
+                    blurShadowG.drawCircle(squid.x + finalShadX - dirX * sDist, squid.y + finalShadY - dirY * sDist, squid.radius * 0.95);
+                    for (let m = 0; m < mNodes.length; m++) {
+                        const mn = mNodes[m];
+                        blurShadowG.drawCircle(mn.x + finalShadX - dirX * (sDist * 0.7), mn.y + finalShadY - dirY * (sDist * 0.7), mn.radius || 10 * sc);
+                    }
+                    blurShadowG.endFill();
+                }
+            }
+        }
+
+        static drawConsumingPreyAtBase(g, squid, ox, oy, sc) {
+            const gs = squid && squid._grabState;
+            if (!gs || !gs.active || gs.phase !== 'CONSUMING') return;
+            const dur = Math.max(0.001, gs.consumeDuration || 0.255);
+            const t = Math.max(0, Math.min(1.0, gs.consumeTimer / dur));
+            const baseDist = (squid.radius || 16 * sc) * 0.72;
+            const bx = (squid.x + Math.cos(squid.angle) * baseDist) - ox;
+            const by = (squid.y + Math.sin(squid.angle) * baseDist) - oy;
+            const r = Math.max(2.0, (gs.preyRadius || 8) * (0.35 + 0.65 * t));
+            const preyCol = hexToNumber(gs.preyColor, 0x38bdf8);
+            const xpGlow = 0xa3e635;
+
+            g.lineStyle(0);
+            g.beginFill(preyCol, 0.85 * t);
+            g.drawCircle(bx, by, r);
+            g.endFill();
+
+            const glowR = r * (1.1 + (1.0 - t) * 0.9);
+            g.beginFill(xpGlow, 0.55 * (1.0 - t * 0.5));
+            g.drawCircle(bx, by, glowR);
+            g.endFill();
+        }
+
+        _drawSquid(g, squid) {
+            g.clear();
+            const pal = squid.palette || {};
+            const sc = squid.scale || 1.0;
+            const depth = squid.depth || 1.0;
+            const shadOffX = 4.5 * depth;
+            const shadOffY = 6.0 * depth;
+            const shadAlpha = (typeof globalShadowOpacity !== 'undefined') ? Math.max(0.12, globalShadowOpacity * 0.85) : 0.22;
+            const dynShadows = (typeof dynamicShadowsEnabled === 'undefined' || dynamicShadowsEnabled);
+
+            const mNodes = squid.mantleNodes || [];
+            const mLen = mNodes.length;
+
+            // 1. SEA-FLOOR SHADOW PASS
+            if (dynShadows) {
+                for (let t = 0; t < squid.tentacles.length; t++) {
+                    const tent = squid.tentacles[t];
+                    const mAng = squid.angle + tent.mountAngle;
+                    const rx = squid.x + Math.cos(mAng) * tent.mountDist;
+                    const ry = squid.y + Math.sin(mAng) * tent.mountDist;
+                    PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, tent.segments, tent.maxSegments, true, tent.hasClub, tent.curlBias, pal, 0, 0, shadOffX, shadOffY, true, shadAlpha * 0.85, sc, false);
+                }
+                for (let a = 0; a < squid.arms.length; a++) {
+                    const arm = squid.arms[a];
+                    const mAng = squid.angle + arm.mountAngle;
+                    const rx = squid.x + Math.cos(mAng) * arm.mountDist;
+                    const ry = squid.y + Math.sin(mAng) * arm.mountDist;
+                    PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, arm.segments, arm.maxSegments, false, false, arm.curlBias, pal, 0, 0, shadOffX, shadOffY, true, shadAlpha * 0.85, sc, false);
+                }
+                PixiSquidRenderer.drawSquidHead(g, squid.x, squid.y, squid.angle, squid.radius, pal, squid.eyes, false, mLen > 0, 0, 0, shadOffX, shadOffY, true, shadAlpha, sc);
+                if (mLen > 0) {
+                    PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, 0, 0, shadOffX, shadOffY, true, shadAlpha, sc);
+                }
+                if (squid.hasFin && mLen >= 4) {
+                    PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, 0, 0, shadOffX, shadOffY, true, shadAlpha, sc, false);
+                }
+            }
+
+            // 2. ARMS (5) & TENTACLES (2)
+            for (let t = 0; t < squid.tentacles.length; t++) {
+                const tent = squid.tentacles[t];
+                const mAng = squid.angle + tent.mountAngle;
+                const rx = squid.x + Math.cos(mAng) * tent.mountDist;
+                const ry = squid.y + Math.sin(mAng) * tent.mountDist;
+                PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, tent.segments, tent.maxSegments, true, tent.hasClub, tent.curlBias, pal, 0, 0, 0, 0, false, 1.0, sc, false);
+            }
+            for (let a = 0; a < squid.arms.length; a++) {
+                const arm = squid.arms[a];
+                const mAng = squid.angle + arm.mountAngle;
+                const rx = squid.x + Math.cos(mAng) * arm.mountDist;
+                const ry = squid.y + Math.sin(mAng) * arm.mountDist;
+                PixiSquidRenderer.drawLimbSegments(g, rx, ry, mAng, arm.segments, arm.maxSegments, false, false, arm.curlBias, pal, 0, 0, 0, 0, false, 1.0, sc, false);
+            }
+
+            // 3. MAIN BODY (HEAD) & 2 PROTRUDING EYES
+            PixiSquidRenderer.drawSquidHead(g, squid.x, squid.y, squid.angle, squid.radius, pal, squid.eyes, false, mLen > 0, 0, 0, 0, 0, false, 1.0, sc, squid);
+
+            // 4. FIN (when intact on apex mantle portion 3)
+            if (squid.hasFin && mLen >= 4) {
+                PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, 0, 0, 0, 0, false, 1.0, sc, false);
+            }
+
+            // 5. MANTLE (4 severable portions) + CHROMATOPHORE SPECKLES
+            if (mLen > 0) {
+                PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, 0, 0, 0, 0, false, 1.0, sc);
+            }
+
+            PixiSquidRenderer.drawConsumingPreyAtBase(g, squid, 0, 0, sc);
+
+            g.alpha = (typeof squid.camoAlpha === 'number') ? squid.camoAlpha : 1.0;
+        }
+
+        renderSquids(viewL, viewR, viewT, viewB) {
+            if (!this.parentContainer) return 0;
+            const enabled = (typeof faunaEnabled === 'undefined' || faunaEnabled) && (typeof faunaSquidsEnabled === 'undefined' || faunaSquidsEnabled);
+            const list = (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) ? envSquids : null;
+
+            let sqIdx = 0;
+            if (enabled && list && list.length > 0) {
+                for (let i = 0; i < list.length; i++) {
+                    const sq = list[i];
+                    if (!sq || sq.isDead) continue;
+                    if (sq._bbMaxX < viewL || sq._bbMinX > viewR || sq._bbMaxY < viewT || sq._bbMinY > viewB) continue;
+
+                    const g = this._getPooledGraphics(sqIdx++);
+                    g.visible = true;
+                    this._drawSquid(g, sq);
+                }
+            }
+
+            for (let i = sqIdx; i < this._squidPool.length; i++) {
+                this._squidPool[i].visible = false;
+            }
+            return sqIdx;
+        }
+
+        destroy() {
+            for (let i = 0; i < this._squidPool.length; i++) {
+                const g = this._squidPool[i];
+                if (g && g.parent) g.parent.removeChild(g);
+                if (g && typeof g.destroy === 'function') g.destroy();
+            }
+            this._squidPool.length = 0;
+        }
+    }
+
+    return PixiSquidRenderer;
+}));

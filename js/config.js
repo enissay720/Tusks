@@ -60,7 +60,7 @@ let undeadStumpChance = 40;
 let undeadIgnoreIntegrity = false;
 
 // Player Chassis / Race Model Customization
-let playerModelType = 'ORGANIC'; // 'ORGANIC', 'ROBO', 'HARPOON', 'ZOMBIE'
+let playerModelType = 'ORGANIC'; // 'ORGANIC', 'ROBO', 'HARPOON', 'ZOMBIE', 'SQUID'
 let invisibleToNpcEnabled = false;
 let invisibleToNpcAlpha = 0.50; // 50% translucent when invisible
 
@@ -259,6 +259,7 @@ let roboVocalDeathEnabled = true; // Hydraulic press death croak on death
 // Placement / Spawn Mode state
 let isPlacementMode = false;
 let placementEntityType = 'ffa';
+let placementEntityLevel = 1;
 
 // Combat & Precision Slicing Globals
 let playerRespawnDelaySetting = 1.0;
@@ -1010,6 +1011,7 @@ R.register('foliageOverWhalesRatio', 'slFoliageOverWhales', 0.35, 'float');
 R.register('faunaEnabled', 'cbThemeFauna', true, 'bool');
 R.register('faunaFishEnabled', 'cbFaunaFish', true, 'bool');
 R.register('faunaCrabsEnabled', 'cbFaunaCrabs', true, 'bool');
+R.register('faunaSquidsEnabled', 'cbFaunaSquids', true, 'bool');
 R.register('faunaDensity', 'slFaunaDensity', 1.0, 'float');
 
 R.register('ambientAudioEnabled', 'cbThemeAmbientAudio', true, 'bool');

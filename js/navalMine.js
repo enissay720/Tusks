@@ -589,6 +589,32 @@
                 }
             }
 
+            if ((typeof faunaEnabled === 'undefined' || (faunaEnabled && faunaSquidsEnabled)) && typeof envSquids !== 'undefined' && envSquids && envSquids.length > 0) {
+                for (let s = envSquids.length - 1; s >= 0; s--) {
+                    const squid = envSquids[s];
+                    if (!squid || squid.isDead) continue;
+                    const sdx = squid.x - this.x;
+                    const sdy = squid.y - this.y;
+                    const dist = Math.hypot(sdx, sdy);
+                    if (dist > this.blastRadius) continue;
+
+                    const isShielded = checkObstacleShielding(this.x, this.y, squid.x, squid.y);
+                    const distRatio = dist / this.blastRadius;
+                    const blastAngle = Math.atan2(sdy, sdx);
+                    const forceMag = isShielded
+                        ? (420 * (1.0 - distRatio) * 0.18)
+                        : (1650 * (1.0 - distRatio));
+
+                    if (!isShielded && distRatio < 0.60 && typeof killSquidWithTusk === 'function') {
+                        killSquidWithTusk(squid, { angle: blastAngle, isBlastAttacker: true, blastForce: forceMag });
+                    } else {
+                        squid.vx = (squid.vx || 0) + Math.cos(blastAngle) * forceMag * 0.75;
+                        squid.vy = (squid.vy || 0) + Math.sin(blastAngle) * forceMag * 0.75;
+                        squid.frightIntensity = 1.0;
+                    }
+                }
+            }
+
             // 9. Blast Wake Deflection on Foliage (Kelp & Sea Grass)
             if ((typeof foliageEnabled === 'undefined' || (foliageEnabled && foliageKelpEnabled)) && typeof envKelp !== 'undefined' && envKelp && envKelp.length > 0) {
                 for (let k = 0; k < envKelp.length; k++) {

@@ -653,6 +653,7 @@ const ffaPerfAudit = vm.runInContext(`
     faunaEnabled = true;
     faunaFishEnabled = true;
     faunaCrabsEnabled = true;
+    faunaSquidsEnabled = true;
     tuskSlashRibbonEnabled = true;
     sliceFXEnabled = true;
     tuskClashFXEnabled = true;
@@ -924,8 +925,10 @@ const hotFilesNoBlur = [
     'js/pixi/pixi_whale_textures.js',
     'js/pixi/pixi_entity_manager.js',
     'js/pixi/pixi_ragdoll_manager.js',
+    'js/pixi/pixi_squid_renderer.js',
     'js/entities/narwhal_visual_state.js',
     'js/fauna/fauna_combat.js',
+    'js/fauna/squid_combat.js',
     'js/xpOrbs.js',
     'js/mineralDeposit.js',
     'js/naval/mine_blast.js',

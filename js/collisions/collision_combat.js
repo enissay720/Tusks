@@ -9,14 +9,14 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
     // 2. Tusk vs Tusk Clashing
     for (let i = 0; i < count; i++) {
         const a = alive[i];
-        if (a.isMothership) continue;
+        if (a.isMothership || a.isSquid) continue;
         const tuskA = a.getTuskLine();
 
         for (let j = i + 1; j < count; j++) {
             const b = alive[j];
             const dxClash = b.x - a.x;
             if (dxClash > 300) break;
-            if (b.isMothership) continue;
+            if (b.isMothership || b.isSquid) continue;
             if (a.team !== 0 && a.team === b.team) continue;
             if (Math.abs(a.y - b.y) > 300) continue;
 
@@ -232,7 +232,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
 
     for (let i = 0; i < count; i++) {
         const attacker = alive[i];
-        if (attacker.isDead || attacker.isMothership) continue;
+        if (attacker.isDead || attacker.isMothership || attacker.isSquid) continue;
         const ax = attacker.x;
         const ay = attacker.y;
         while (winStart < count && alive[winStart].x < ax - 320) winStart++;
@@ -246,7 +246,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
         for (let j = winStart; j < count; j++) {
             const victim = alive[j];
             if (victim.x - ax > 320) break;
-            if (attacker === victim || victim.isDead) continue;
+            if (attacker === victim || victim.isDead || victim.isSquid) continue;
             if (attacker.team !== 0 && attacker.team === victim.team) continue;
             if (attacker.isTransforming || victim.isTransforming) continue;
             if (Math.abs(ay - victim.y) > 320) continue;
@@ -356,6 +356,103 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 }
 
                 const attackerIsDashing = Boolean(attacker.isDashing || attacker.isRmbDashing);
+                const isCranialImpact = (cutIndex === 0) || (cutIndex === 1 && hitSegIndex === 0);
+                if (isCranialImpact && !victim.isMothership && victim.nodes && victim.nodes.length > 0) {
+                    const headNode = victim.nodes[0];
+                    const vHeadAng = (headNode.angle !== undefined) ? headNode.angle : (victim.angle || 0);
+                    const vhx = Math.cos(vHeadAng);
+                    const vhy = Math.sin(vHeadAng);
+                    const atkFx = Math.cos(attacker.angle);
+                    const atkFy = Math.sin(attacker.angle);
+                    // Front-facing cone: attacker tusk directed against the front face of victim's head
+                    const headOnDot = -(atkFx * vhx + atkFy * vhy);
+                    const fromHeadX = tusk.rootX - headNode.x;
+                    const fromHeadY = tusk.rootY - headNode.y;
+                    const fromHeadDist = Math.hypot(fromHeadX, fromHeadY);
+                    const rootFrontDot = fromHeadDist > 1.0 ? ((fromHeadX * vhx + fromHeadY * vhy) / fromHeadDist) : headOnDot;
+                    if (headOnDot >= 0.7071 && rootFrontDot >= 0.45) {
+                        let nx = attacker.x - headNode.x;
+                        let ny = attacker.y - headNode.y;
+                        const cDist = Math.hypot(nx, ny);
+                        if (cDist > 0.001) {
+                            nx /= cDist;
+                            ny /= cDist;
+                        } else {
+                            nx = -atkFx;
+                            ny = -atkFy;
+                        }
+
+                        const densA = (typeof attacker.getDensity === 'function') ? attacker.getDensity() : 1.0;
+                        const densV = (typeof victim.getDensity === 'function') ? victim.getDensity() : 1.0;
+                        let massRatioA = 1.0;
+                        let massRatioV = 1.0;
+                        if (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled) {
+                            const kbExp = Math.max(0.2, Math.min(2.0, (typeof densityKnockbackMulti !== 'undefined' ? densityKnockbackMulti : 1.0)));
+                            massRatioA = Math.max(0.18, Math.min(3.5, Math.pow(densV / densA, kbExp)));
+                            massRatioV = Math.max(0.18, Math.min(3.5, Math.pow(densA / densV, kbExp)));
+                        }
+                        const invMassSum = Math.max(0.01, massRatioA + massRatioV);
+                        const gBounce = (typeof globalBounce !== 'undefined' ? globalBounce : 1.0);
+                        const recoilMult = (typeof combatRecoilMulti !== 'undefined' ? combatRecoilMulti : 1.0);
+
+                        const relVx = attacker.vx - victim.vx;
+                        const relVy = attacker.vy - victim.vy;
+                        const totalImpactSpeed = Math.max(80, Math.hypot(relVx, relVy));
+                        const vn = relVx * nx + relVy * ny;
+                        const elasticImpulse = (vn < 0) ? (-(1.45 * vn) / invMassSum) : 0;
+                        const jImpulse = Math.max(140 * gBounce * recoilMult, elasticImpulse * gBounce * recoilMult);
+
+                        attacker.vx += nx * jImpulse * massRatioA;
+                        attacker.vy += ny * jImpulse * massRatioA;
+                        victim.vx -= nx * jImpulse * massRatioV;
+                        victim.vy -= ny * jImpulse * massRatioV;
+
+                        const tipDist = Math.hypot(tusk.tipX - headNode.x, tusk.tipY - headNode.y);
+                        const headR = headNode.radius || victim.baseWidth || 28;
+                        const sep = Math.max(4, Math.min(18, headR - tipDist + 2));
+                        const sepA = sep * (massRatioA / invMassSum);
+                        const sepV = sep - sepA;
+                        attacker.x += nx * sepA;
+                        attacker.y += ny * sepA;
+                        if (attacker.nodes && attacker.nodes[0]) {
+                            attacker.nodes[0].x += nx * sepA;
+                            attacker.nodes[0].y += ny * sepA;
+                        }
+                        victim.x -= nx * sepV;
+                        victim.y -= ny * sepV;
+                        headNode.x -= nx * sepV;
+                        headNode.y -= ny * sepV;
+
+                        if (attacker.isDashing) {
+                            attacker.isDashing = false;
+                            attacker.postDashBubbleTimer = (typeof postDashBubbleDuration !== 'undefined' ? postDashBubbleDuration : 0.35);
+                            if (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled && typeof siltTriggerDashEnd !== 'undefined' && siltTriggerDashEnd) {
+                                spawnSiltBurst(attacker.x, attacker.y, Math.round((typeof siltAmount !== 'undefined' ? siltAmount : 8) * 0.8), null, Math.PI * 2, 0.9, true);
+                            }
+                        }
+
+                        attacker.bumpMemoryTimer = 1.5;
+                        attacker.lastBumpedEntity = victim;
+                        victim.bumpMemoryTimer = 1.5;
+                        victim.lastBumpedEntity = attacker;
+                        if (typeof attacker.triggerReflexBlink === 'function') attacker.triggerReflexBlink(0.2);
+                        if (typeof victim.triggerReflexBlink === 'function') victim.triggerReflexBlink(0.2);
+
+                        for (let s = 0; s < 3; s++) {
+                            particles.push(_spawnSpark(tusk.tipX, tusk.tipY, (Math.random() - 0.5) * 90, (Math.random() - 0.5) * 90, '#ffffff'));
+                        }
+                        if (typeof sfx !== 'undefined' && sfx) {
+                            const isRoboCollision = Boolean(attacker.isRobo || victim.isRobo);
+                            if (typeof sfx.playBodyBumpAt === 'function') {
+                                sfx.playBodyBumpAt(tusk.tipX, tusk.tipY, totalImpactSpeed, isRoboCollision);
+                            } else if (typeof sfx.playClashAt === 'function') {
+                                sfx.playClashAt(tusk.tipX, tusk.tipY);
+                            }
+                        }
+                        break;
+                    }
+                }
+
                 const isHeadHit = (cutIndex === 0) || (cutIndex === 1 && hitSegIndex === 0 && hitSegUb < 0.5);
                 const requireDashForHeadshot = (typeof headshotRequireDash === 'undefined' || headshotRequireDash);
                 const isHeadshot = isHeadHit && !victim.isMothership && !(victim.isRobo && victim.health > 1) && (!requireDashForHeadshot || attackerIsDashing);
@@ -574,6 +671,9 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     intactBody.isHeadshot = true;
                     intactBody.hasFins = true;
                     intactBody.wasInjured = Boolean(intactBody.wasInjured || (typeof victim.isInjured === 'function' ? victim.isInjured() : false));
+                    if (!hadTailBeforeCut && victim.stumpGibProfile) {
+                        intactBody.backGibProfile = victim.stumpGibProfile;
+                    }
                     intactBody.pinnedToWhale = attacker;
                     intactBody.pinnedTimer = (typeof headshotPinDuration !== 'undefined') ? headshotPinDuration : 0.5;
                     intactBody.ownerWhale = victim;
@@ -736,6 +836,9 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         tailPart.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')
                             ? calculateSeveredPartXpOrbs(victim, backNodes.length, totalNodes)
                             : 0;
+                        if (!hadTailBeforeCut && victim.stumpGibProfile) {
+                            tailPart.backGibProfile = victim.stumpGibProfile;
+                        }
                         ragdollPieces.push(tailPart);
                     }
                     if (typeof GameEvents !== 'undefined') {
@@ -786,6 +889,10 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         severedTail.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')
                             ? calculateSeveredPartXpOrbs(victim, backNodes.length, totalNodes)
                             : 0;
+                        if (!hadTailBeforeCut && victim.stumpGibProfile) {
+                            severedTail.backGibProfile = victim.stumpGibProfile;
+                        }
+                        victim.stumpGibProfile = null;
                         const cutFraction = backNodes.length / totalNodes;
                         victim.totalXpConsumed = Math.max(0, Math.round((victim.totalXpConsumed || 0) * (1.0 - cutFraction)));
                         ragdollPieces.push(severedTail);

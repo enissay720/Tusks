@@ -327,7 +327,8 @@
                 const gfx = ng.bodyFxGfx;
                 if (!gfx) return;
                 const hasLaceration = (ent.damagedCutIndex !== null && ent.damagedCutIndex !== undefined && ent.damagedCutIndex < count);
-                const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2) || (ent._isRagdollPiece && !ent.isHeadshot && !(ent.hasHead && ent.hasTail) && count >= 1 && ent.gibProfile);
+                const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2)
+                    || (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1 && Boolean(ent.gibProfile || ent.backGibProfile));
                 const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump);
                 if (!needsBodyGfx) {
                     if (gfx._hasBodyFxContent) {
@@ -527,17 +528,27 @@
                         const last = workNodes[count - 1], prev = workNodes[count - 2];
                         _drawWoundGibsGfx(gfx, ent.stumpGibProfile, last.x, last.y, Math.atan2(last.y - prev.y, last.x - prev.x), last.radius, tintNum);
                     }
-                } else if (ent._isRagdollPiece && !ent.isHeadshot && !(ent.hasHead && ent.hasTail) && count >= 1) {
+                } else if (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1) {
                     const showGibs = (typeof shouldShowGibsFor === 'function')
                         ? shouldShowGibsFor(ent.isPlayer, ent.isRobo, ent.isMothership)
                         : (typeof gibsGlobalEnabled === 'undefined' || gibsGlobalEnabled);
-                    if (showGibs && ent.gibProfile) {
-                        const woundIdx = ent.hasHead ? count - 1 : 0;
-                        const wn = workNodes[woundIdx];
-                        const tVec = tangents[woundIdx] || tangents[0];
-                        const baseAng = tVec ? Math.atan2(tVec.ty, tVec.tx) : (ent.angle || 0);
-                        const outAng = baseAng + (ent.hasHead ? Math.PI : 0);
-                        _drawWoundGibsGfx(gfx, ent.gibProfile, wn.x, wn.y, outAng, wn.radius, tintNum);
+                    if (showGibs) {
+                        if (!ent.hasHead && ent.gibProfile) {
+                            const wn0 = workNodes[0];
+                            const t0 = tangents[0];
+                            const ang0 = t0 ? Math.atan2(t0.ty, t0.tx) : (ent.angle || 0);
+                            _drawWoundGibsGfx(gfx, ent.gibProfile, wn0.x, wn0.y, ang0, wn0.radius, tintNum);
+                        }
+                        if (!ent.hasTail) {
+                            const backGib = ent.backGibProfile || ent.gibProfile;
+                            if (backGib) {
+                                const backIdx = count - 1;
+                                const wn1 = workNodes[backIdx];
+                                const t1 = tangents[backIdx] || tangents[0];
+                                const ang1 = t1 ? Math.atan2(t1.ty, t1.tx) : (ent.angle || 0);
+                                _drawWoundGibsGfx(gfx, backGib, wn1.x, wn1.y, ang1 + Math.PI, wn1.radius, tintNum);
+                            }
+                        }
                     }
                 }
             }

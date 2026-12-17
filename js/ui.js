@@ -356,13 +356,51 @@ bindAdvSlider('slSiltSpread', 'valSiltSpread', v => siltSpreadSpeed = Math.round
 
 // Tab 4 Spawn
 const selSpawnEntityEl = document.getElementById('selSpawnEntity');
+const spawnEntityLevelWrap = document.getElementById('spawnEntityLevelWrap');
+const lblSpawnEntityLevel = document.getElementById('lblSpawnEntityLevel');
+const slSpawnEntityLevel = document.getElementById('slSpawnEntityLevel');
+const valSpawnEntityLevel = document.getElementById('valSpawnEntityLevel');
+const LEVEL_SPAWN_TYPES = {
+    ffa: 'Whale',
+    ffa_noai: 'Whale',
+    friendly: 'Whale',
+    reinforcement: 'Whale',
+    enemy: 'Whale',
+    robowhale: 'Whale',
+    robowhale_noai: 'Whale',
+    dodgeball_team1: 'Whale',
+    dodgeball_team2: 'Whale',
+    zombie: 'Whale',
+    squid: 'Squid'
+};
+const syncSpawnEntityLevelVisibility = (entityType) => {
+    const kind = LEVEL_SPAWN_TYPES[entityType];
+    if (spawnEntityLevelWrap) {
+        if (kind) {
+            spawnEntityLevelWrap.classList.remove('hidden');
+            if (lblSpawnEntityLevel) lblSpawnEntityLevel.innerText = kind + ' Level (1 - 20)';
+        } else {
+            spawnEntityLevelWrap.classList.add('hidden');
+        }
+    }
+};
 if (selSpawnEntityEl) {
+    syncSpawnEntityLevelVisibility(selSpawnEntityEl.value);
     selSpawnEntityEl.addEventListener('change', (e) => {
         placementEntityType = e.target.value;
+        syncSpawnEntityLevelVisibility(placementEntityType);
+    });
+}
+if (slSpawnEntityLevel) {
+    slSpawnEntityLevel.addEventListener('input', (e) => {
+        const lv = Math.min(20, Math.max(1, Math.round(parseFloat(e.target.value) || 1)));
+        placementEntityLevel = lv;
+        if (valSpawnEntityLevel) valSpawnEntityLevel.innerText = 'Lv ' + lv;
     });
 }
 document.getElementById('btnSpawnEntity').addEventListener('click', () => {
     placementEntityType = document.getElementById('selSpawnEntity').value;
+    syncSpawnEntityLevelVisibility(placementEntityType);
     isPlacementMode = true;
 });
 

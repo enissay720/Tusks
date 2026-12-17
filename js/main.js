@@ -218,6 +218,8 @@ function initGame() {
         } else if (currentMode !== 'INFECTION' && playerModelType === 'ZOMBIE') {
             player.makeZombie(false);
             player.team = 4;
+        } else if (currentMode !== 'INFECTION' && currentMode !== 'DODGEBALL' && playerModelType === 'SQUID') {
+            if (typeof applyPlayerModel === 'function') applyPlayerModel('SQUID');
         }
     }
 
