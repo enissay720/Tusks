@@ -492,7 +492,7 @@
                     }
                 }
 
-                // Pure WebGL GLSL XP Dissolve Shader (scoped tight filterArea per GEMINI.md FBO scissoring rule)
+                // Pure WebGL GLSL XP Dissolve Shader (scoped tight filterArea per AGENTS.md FBO scissoring rule)
                 if (targetDisplay) {
                     if (piece.isDematerializing && this.xpDissolveFilter) {
                         const p = Math.max(0, Math.min(1.0, 1.0 - (piece.dematerializeTimer / piece.dematerializeDuration)));

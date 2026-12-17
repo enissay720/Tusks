@@ -26,7 +26,7 @@
     }
 }(typeof self !== 'undefined' ? self : this, function () {
 
-    // Pre-allocated static scratch objects for zero-allocation hot loops (GEMINI.md standard)
+    // Pre-allocated static scratch objects for zero-allocation hot loops (AGENTS.md standard)
     const _scratchTelem = {
         charge: 0,
         tier: 'GREEN',
