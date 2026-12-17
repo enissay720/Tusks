@@ -409,6 +409,9 @@ selObstacles.addEventListener('change', (e) => {
 btnStartGame.addEventListener('click', () => {
     sfx.init();
     mainMenuScreen.classList.add('hidden');
+    if (typeof resetControlsHintForNewMatch === 'function') {
+        resetControlsHintForNewMatch();
+    }
     initGame();
 });
 btnOpenMainMenu.addEventListener('click', () => { mainMenuScreen.classList.remove('hidden'); });

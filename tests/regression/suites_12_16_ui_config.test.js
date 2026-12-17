@@ -1,4 +1,4 @@
-const { runRegressionModules } = require('../helpers/vm_harness');
+const { runRegressionModules, createRegressionSandbox } = require('../helpers/vm_harness');
 
 function registerSuites(ctx) {
     const { vm, sandbox, assert, assertEqual, assertWithin, fs, path, rootDir, jsDir, mockCtx, canvasCalls, dummyElem, getMockElement } = ctx;
@@ -504,6 +504,64 @@ function registerSuites(ctx) {
     assert(basicRes.hardwareAccelerated === false && basicRes.isSoftwareRenderer === true, 'Microsoft Basic Render Driver is flagged as non-accelerated');
     assert(hwAccelTests.shownOnSoftware && hwAccelTests.statusTextSoftware === 'Software Fallback' && hwAccelTests.titleSoftware.includes('Disabled'), 'showHardwareAccelerationWarning displays banner and updates Performance GPU status');
     assert(hwAccelTests.hiddenAfterDismiss && hwAccelTests.staysDismissed, 'dismissHardwareAccelerationWarning hides banner for the rest of the session');
+
+    // Bottom-right Controls Hint Fade (3s hold + 1s fade; reappears only on new menu match)
+    assert(indexHtml.includes('id="hudControlsBox"'), 'index.html assigns #hudControlsBox to the bottom-right controls panel');
+    const uiModeControlsSrc = fs.readFileSync(path.join(jsDir, 'ui_mode_controls.js'), 'utf8');
+    const uiSrc = fs.readFileSync(path.join(jsDir, 'ui.js'), 'utf8');
+    assert(
+      uiModeControlsSrc.includes('btnStartGame.addEventListener') && uiModeControlsSrc.includes('resetControlsHintForNewMatch()'),
+      'btnStartGame click handler resets bottom-right controls hint when starting a match from the menu'
+    );
+    assert(
+      !uiSrc.includes('resetControlsHintForNewMatch'),
+      'Victory/GameOver restart handlers in js/ui.js do not re-trigger the bottom-right controls hint'
+    );
+    const { sandbox: isoHintSandbox } = createRegressionSandbox({ quiet: true });
+    const controlsHintTests = vm.runInContext(`
+      (() => {
+        const box = document.getElementById('hudControlsBox');
+        mainMenuScreen.classList.remove('hidden');
+        resetControlsHintForNewMatch();
+        const opOnMenuPlay = box.style.opacity;
+
+        // Timer must pause while main menu is visible
+        updateControlsHintFade(2.0);
+        const opWhileInMenu = box.style.opacity;
+
+        // In match: stays visible for 3s, fades over 1s
+        mainMenuScreen.classList.add('hidden');
+        updateControlsHintFade(3.0);
+        const opAt3s = box.style.opacity;
+
+        updateControlsHintFade(0.5);
+        const opAt3_5s = box.style.opacity;
+
+        updateControlsHintFade(0.5);
+        const opAt4s = box.style.opacity;
+
+        // Restarting mid-session via initGame (not from menu) must NOT reappear
+        initGame();
+        updateControlsHintFade(0.1);
+        const opAfterRestart = box.style.opacity;
+
+        // Starting a new match from the menu DOES make it reappear
+        resetControlsHintForNewMatch();
+        const opNewMenuMatch = box.style.opacity;
+
+        return { opOnMenuPlay, opWhileInMenu, opAt3s, opAt3_5s, opAt4s, opAfterRestart, opNewMenuMatch };
+      })()
+    `, isoHintSandbox);
+    assert(
+      controlsHintTests.opOnMenuPlay === '1' &&
+      controlsHintTests.opWhileInMenu === '1' &&
+      controlsHintTests.opAt3s === '1' &&
+      controlsHintTests.opAt3_5s === '0.5' &&
+      controlsHintTests.opAt4s === '0' &&
+      controlsHintTests.opAfterRestart === '0' &&
+      controlsHintTests.opNewMenuMatch === '1',
+      'Bottom-right controls hint holds 3s, fades over 1s, stays hidden on restarts, and reappears only on new menu match'
+    );
 
     // --- SUITE 17: Faction-Specific Slice Sounds, Metal Ripping & Electricity SFX ---
 }

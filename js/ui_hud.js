@@ -271,3 +271,49 @@ function updateLeaderboard() {
         `;
     }
 }
+
+const CONTROLS_HINT_HOLD_SECONDS = 3.0;
+const CONTROLS_HINT_FADE_SECONDS = 1.0;
+let _hudControlsBoxEl = null;
+let _controlsHintElapsed = -1;
+let _controlsHintLastAlpha = -1;
+
+function _getHudControlsBox() {
+    if (!_hudControlsBoxEl || _hudControlsBoxEl.isConnected === false) {
+        _hudControlsBoxEl = (typeof document !== 'undefined') ? document.getElementById('hudControlsBox') : null;
+    }
+    return _hudControlsBoxEl;
+}
+
+function resetControlsHintForNewMatch() {
+    _controlsHintElapsed = 0;
+    _controlsHintLastAlpha = 1;
+    const box = _getHudControlsBox();
+    if (box && box.style) {
+        box.style.opacity = '1';
+    }
+}
+
+function updateControlsHintFade(dt) {
+    if (_controlsHintElapsed < 0) return;
+    if (typeof mainMenuScreen !== 'undefined' && mainMenuScreen && mainMenuScreen.classList && !mainMenuScreen.classList.contains('hidden')) {
+        return;
+    }
+    const box = _getHudControlsBox();
+    if (!box || !box.style) return;
+
+    const totalDuration = CONTROLS_HINT_HOLD_SECONDS + CONTROLS_HINT_FADE_SECONDS;
+    if (_controlsHintElapsed >= totalDuration) return;
+
+    _controlsHintElapsed += Math.max(0, dt || 0);
+    let alpha = 1;
+    if (_controlsHintElapsed > CONTROLS_HINT_HOLD_SECONDS) {
+        const fadeProgress = (_controlsHintElapsed - CONTROLS_HINT_HOLD_SECONDS) / CONTROLS_HINT_FADE_SECONDS;
+        alpha = Math.max(0, 1 - fadeProgress);
+    }
+    const rounded = (alpha <= 0.001) ? 0 : Math.round(alpha * 1000) / 1000;
+    if (rounded !== _controlsHintLastAlpha) {
+        _controlsHintLastAlpha = rounded;
+        box.style.opacity = String(rounded);
+    }
+}

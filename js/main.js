@@ -653,6 +653,9 @@ function gameLoop(timestamp) {
     }
 
     updateXpBarHUD();
+    if (typeof updateControlsHintFade === 'function') {
+        updateControlsHintFade(dt);
+    }
     requestAnimationFrame(gameLoop);
 }
 
