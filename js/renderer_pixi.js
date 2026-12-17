@@ -1,6 +1,6 @@
 /**
  * renderer_pixi.js - Hybrid Raster-to-Texture PixiJS WebGL Master Orchestrator
- * Narwhale.io Ultimate - High-Throughput Modular Architecture Edition
+ * Tusks - High-Throughput Modular Architecture Edition
  *
  * Modular Subsystems:
  * - PixiFloorManager: Arena floor chunk baking, seamless themes & boundary borders

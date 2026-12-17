@@ -20,7 +20,7 @@ const vm = require('vm');
 const { performance } = require('perf_hooks');
 
 console.log('================================================================');
-console.log('NARWHALE 1.4.4: LOW-END LAPTOP PERFORMANCE & OPTIMIZATION SUITE');
+console.log('TUSKS: LOW-END LAPTOP PERFORMANCE & OPTIMIZATION SUITE');
 console.log('================================================================\n');
 
 // 1. Mock browser globals and canvas for headless Pixi & Canvas2D testing

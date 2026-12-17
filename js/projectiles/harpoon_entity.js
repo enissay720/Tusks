@@ -1,6 +1,6 @@
 // Projectile Base & Harpoon Physics State Machine
 /**
- * Narwhale 1.5.0 - Modular Projectile Engine
+ * Tusks - Modular Projectile Engine
  * Debuting with the Harpoon Robowhale disembodied tusk & rope tether system.
  * Designed for zero-allocation tick loops, modular extensibility, and PixiJS WebGL rendering.
  */

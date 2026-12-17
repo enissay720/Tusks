@@ -1,30 +1,26 @@
-# Narwhale 1.4.4
+# Tusks
 
-> A modern overhaul, physics sandbox, and feature-rich recreation inspired by the classic web game *Narwhale.io*. Built with vanilla JavaScript and HTML5 Canvas.
+> A 2D physics sandbox game where you play as a narwhal — built with vanilla JavaScript, PixiJS WebGL, Verlet kinematics, and Rapier2D physics. Inspired by and based on the classic web game *Narwhale.io*, with AI-assisted development.
 
 ---
 
-## 🎮 Features
+## 🎮 2D Physics Sandbox & Features
 
+- **2D Physics Sandbox Core**:
+  - **Verlet Multi-Segment Spine Kinematics**: Fluid, articulated narwhal bodies whose turn radius, mass, density, and impact knockback scale dynamically with size and segments.
+  - **Rapier2D Tethers & Projectiles**: Rigid physics simulation for harpoon tethers, dodgeballs, naval mines, and obstacle deflection.
+  - **Ragdoll Slicing & Decapitation**: Momentum-driven tusk strikes sever body segments into physical ragdolls with seabed impacts, silt bursts, and dynamic elevation curves.
+  - **Hydrodynamic Fin & Depth Physics**: Pectoral fin sweep physics and dynamic Z-elevation curves that duck on reverse dashes and breach upward on lunges.
+- **Game Modes**:
+  - **FFA** (Free For All), **TDM** (Team Deathmatch), **Harvest** (defend mineral nodes against robotic harvesters), **Infection**, and **Dodgeball**.
 - **Tri-Faction System**:
-  - **Organic**: Natural movement, dynamic healing, dorsal blowhole bubble emissions, articulated pectoral fins with hydrodynamic sweep physics.
-  - **Robo**: Armored metallic plating, high-torque thrust, spark discharges upon critical damage, and Mothership escort/defense protocols.
-  - **Zombie**: Undead swarm faction with custom viscera, permanent stump mutations, 15% post-dash slow penalty, and infectious combat mechanics.
-- **Advanced Spine & Ragdoll Physics**:
-  - Verlet-integrated multi-segment spine kinematics.
-  - Full ragdoll decapitation and segment slicing with floor shadows, seabed impact silt bursts, and doubled friction.
-  - Dynamic 3D depth illusion: shadow elevation curves that duck on reverse dashes and breach upward on lunges.
-- **Intelligent AI Bots**:
-  - **Predictive Leading**: Advanced bots calculate target velocity and lead their lunges.
-  - **Directional Dash Buffers & Indicators**: Visual windup arrows at the tusk tip (white for organic, red for robos and zombies).
-  - **Defensive Evasion**: Dynamic decision-making between forward lunges and reverse dash dodges.
-  - **AI Difficulty Switch**: Toggle between Simple and Advanced AI modes in the game settings.
-- **Fauna & Marine Ecosystem**:
-  - Mutual circular collisions between schooling fish and scuttling crabs.
-  - Silt disturbance simulation when carving sharp turns or initiating high-speed dashes.
-- **Invisibility & Cosmetics**:
-  - Custom hats and capes with wind-flutter physics.
-  - "Invisible to NPCs" stealth toggle with 50% opacity.
+  - **Organic**: Natural movement, dynamic healing, dorsal blowhole bubble emissions, and articulated pectoral fins.
+  - **Robo**: Armored metallic plating, high-torque thruster fuel, spark discharges, harpoon tether units, and Mothership escort protocols.
+  - **Zombie**: Undead swarm faction with custom viscera, stump mutations, and infectious combat mechanics.
+- **Intelligent AI & Marine Ecosystem**:
+  - Predictive dash leading, defensive evasion, armed mine evacuation, schooling fish, scuttling crabs, and destructible/deflecting sea obstacles.
+- **Pure PixiJS WebGL Rendering**:
+  - Custom volumetric shading, continuous plasma dissolve shaders, procedural GPU textures, and zero-allocation update loops.
 
 ---
 
@@ -39,42 +35,34 @@
 
 ---
 
-## 🚀 Running the Game Locally
+## 🚀 Play & Run Locally
 
-Simply open [`index.html`](index.html) in any modern web browser:
+- **Live on GitHub Pages**: `https://enissay720.github.io/Tusks/`
+- **Run Locally**: Open [`index.html`](index.html) in a WebGL-capable browser or serve via HTTP:
 
 ```bash
-# Or serve with any static HTTP server:
 npx serve .
 ```
 
 ---
 
-## 🧪 Automated Testing & Benchmark
-
-The project includes an automated regression test suite covering all physics, AI, rendering, and gameplay mechanics:
+## 🧪 Automated Testing & Benchmarks
 
 ```bash
-# Run the 66-check regression suite
+# Run the full test orchestrator (unit, regression, PixiJS parity, and performance)
+npm run test:all
+
+# Run the concise regression suite
 npm test
 
-# Run the 60-frame Canvas 2D render benchmark (< 16.6ms target budget)
-npm run benchmark
+# Run the low-end performance & memory audit
+npm run test:perf
 ```
 
 ---
 
-## 🌐 Deploying to GitHub Pages
+## 📜 Attribution & Credits
 
-1. Push this repository to GitHub.
-2. Navigate to **Settings** → **Pages**.
-3. Under **Build and deployment**, choose:
-   - **Source**: `Deploy from a branch`
-   - **Branch**: `main` / `/ (root)`
-4. Click **Save**. Your game will be live and playable at `https://<your-username>.github.io/<repo-name>/`.
-
----
-
-## 📜 Disclaimer & Credits
-
-*This project is an open-source fan recreation and modern overhaul inspired by the classic web game Narwhale.io. Created for educational, research, and non-commercial purposes.*
+- **Inspiration**: Based on and inspired by the classic browser game *Narwhale.io*.
+- **AI-Assisted Development**: Built with AI-assisted coding, shader authoring, optimization, and test-suite development.
+- **License**: [MIT License](LICENSE)

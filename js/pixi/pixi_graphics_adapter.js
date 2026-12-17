@@ -518,7 +518,7 @@
         }
 
         clip() {
-            // Shapes in Narwhale (counter-shading, flukes, eye domes) already trace exact boundary paths
+            // Shapes in Tusks (counter-shading, flukes, eye domes) already trace exact boundary paths
         }
 
         createLinearGradient(x0, y0, x1, y1) {

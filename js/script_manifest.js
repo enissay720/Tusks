@@ -1,6 +1,6 @@
 /**
  * js/script_manifest.js
- * Single source of truth for Narwhale module load ordering across index.html and Node test harnesses.
+ * Single source of truth for Tusks module load ordering across index.html and Node test harnesses.
  * When splitting large files into domain submodules, update MODULE_GROUPS here once so all
  * test runners stay automatically synchronized.
  */

@@ -1,7 +1,7 @@
 /**
  * js/pixi/pixi_prop_lighting_shader.js
  * 3D Volumetric Normal Mapping & Oceanic Sun Lighting Shader for Obstacles & Props
- * Narwhale 1.4.4
+ * Tusks
  *
  * Provides real-time 3D GPU surface normal relief and lighting for:
  * - Boulders: Chiseled rock facets, deep crevice shadows, and Blinn-Phong specular glints

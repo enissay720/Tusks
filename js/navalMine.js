@@ -1,7 +1,7 @@
 /**
  * js/navalMine.js
  * Naval Mine Entity, Prong Arming, Hardware Shockwave Ripple & Blast Severing Subsystem.
- * Narwhale 1.4.4
+ * Tusks
  *
  * - Pushable circular mine entity (~1 whale width in diameter: ~56px).
  * - 8 contact prongs/horns with collision detection against whale nodes and tusks.

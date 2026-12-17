@@ -1,7 +1,7 @@
 // Environment Globals, Decor Chunks & Arena Initialization
 /**
  * environment.js - Arena Themes, Water Shaders, Ambient Decor, Foliage & Fauna
- * Narwhal.io Ultimate
+ * Tusks
  *
  * Implements:
  * - Themes: Light Sand, Dark Sand, Dark Sea Floor, Classic Oceanic

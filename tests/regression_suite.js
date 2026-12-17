@@ -14,5 +14,5 @@ runRegressionModules([
     require('./regression/suites_32_35_pixi_xp_perf.test.js'),
     require('./regression/suites_36_41_robo_mines_perf.test.js')
 ], {
-    title: 'NARWHALE 1.4.4: AUTOMATED REGRESSION TEST SUITE'
+    title: 'TUSKS: AUTOMATED REGRESSION TEST SUITE'
 });

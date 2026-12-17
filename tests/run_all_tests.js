@@ -1,6 +1,6 @@
 /**
  * tests/run_all_tests.js
- * Unified Orchestrator & Dashboard Runner for Narwhale 1.4.4 Test Suites.
+ * Unified Orchestrator & Dashboard Runner for Tusks Test Suites.
  * Runs regression, modular PixiJS batching, performance, and benchmark suites in sequence.
  */
 
@@ -77,7 +77,7 @@ function runSuiteAsync(suite, index) {
 
 (async () => {
   console.log('================================================================================');
-  console.log('              NARWHALE 1.4.4 - UNIFIED TEST RUNNER & SUITE DASHBOARD            ');
+  console.log('                 TUSKS - UNIFIED TEST RUNNER & SUITE DASHBOARD                ');
   console.log('================================================================================\n');
 
   const totalStartTime = Date.now();

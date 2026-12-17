@@ -1,7 +1,7 @@
 {
-  "name": "narwhale-game",
+  "name": "tusks",
   "version": "1.5.0-beta",
-  "description": "Narwhale Beta 1.5 with high-throughput zero-allocation physics, WebGL rendering, and modular systems",
+  "description": "Tusks — a 2D physics sandbox game based on Narwhale.io with zero-allocation physics, WebGL rendering, and modular systems",
   "main": "index.html",
   "scripts": {
     "test": "node tests/regression_suite.js --concise",
@@ -16,10 +16,12 @@
     "arch:index": "node scripts/gen_arch_index.js"
   },
   "keywords": [
+    "tusks",
     "game",
-    "narwhale",
-    "canvas",
-    "physics",
+    "narwhal",
+    "narwhale.io",
+    "2d-physics",
+    "sandbox",
     "multiplayer",
     "webgl"
   ],

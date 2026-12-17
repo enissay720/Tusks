@@ -1,6 +1,6 @@
 /**
  * math.js - High-Performance Mathematical & Geometric Utilities
- * Narwhale 1.4.4
+ * Tusks
  *
  * Core vector, distance, angle normalization, and intersection algorithms.
  * Loaded first to ensure universal availability across all game modules.

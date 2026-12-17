@@ -1,6 +1,6 @@
 /**
  * spatial.js - High-Performance 2D Spatial Indexing
- * Narwhal.io Ultimate
+ * Tusks
  *
  * Uses:
  * - Flatbush: Packed Hilbert R-tree for static scene obstacles (O(log N) lookup)

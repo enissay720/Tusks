@@ -484,7 +484,7 @@ function runRegressionModules(modules, opts = {}) {
     const originalConsoleLog = console.log;
     if (!isQuiet) {
         originalConsoleLog('================================================================');
-        originalConsoleLog(opts.title || 'NARWHALE 1.4.4: AUTOMATED REGRESSION TEST SUITE');
+        originalConsoleLog(opts.title || 'TUSKS: AUTOMATED REGRESSION TEST SUITE');
         originalConsoleLog('================================================================\n');
     }
 

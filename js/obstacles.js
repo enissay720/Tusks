@@ -1,6 +1,6 @@
 /**
  * obstacles.js - Sea Obstacles: Boulders & Shipwreck Parts
- * Narwhal.io Ultimate
+ * Tusks
  *
  * Implements 8 distinct obstacle variants from user reference sketches:
  * - 4 Boulders: Solid irregular, Broken C-shape, Lobed, Hollow U-shape

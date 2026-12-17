@@ -1,6 +1,6 @@
 /**
  * pixi_volumetric_shader.js - 3D Accelerated Volumetric Normal Mapping & Specular Shading
- * Narwhale 1.4.4
+ * Tusks
  *
  * Provides real-time 3D GPU acceleration for Whale Bodies, Pectoral Flippers, and Tusks:
  * - Algorithmic spherical/cylindrical normal reconstruction from silhouette alpha & surface relief
