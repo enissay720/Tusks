@@ -678,6 +678,92 @@ var AIDefault = {
             }
         }
         return false;
+    },
+
+    /**
+     * Zero-allocation steering avoidance around active squid ink clouds in `inkParticles`.
+     * Blends proximity- and radius-weighted repulsion into `bot.targetAngle` so DefaultAI
+     * whales route around ink plumes instead of charging straight through them.
+     */
+    applyInkCloudAvoidance: function(bot, dt, candidateInkClouds) {
+        if (!bot || bot.isDead || bot.isPlayer || bot.isZombie || bot.isInked) return false;
+        var pool = candidateInkClouds || (typeof inkParticles !== 'undefined' ? inkParticles : null);
+        if (!pool || pool.length === 0) return false;
+
+        var bx = bot.x;
+        var by = bot.y;
+        var baseHeading = (typeof bot.targetAngle === 'number') ? bot.targetAngle : (bot.angle || 0);
+        var desX = Math.cos(baseHeading);
+        var desY = Math.sin(baseHeading);
+        var avoidX = 0;
+        var avoidY = 0;
+        var nearAhead = false;
+
+        for (var i = 0; i < pool.length; i++) {
+            var ip = pool[i];
+            if (!ip || ip.life <= 0 || ip.alpha <= 0.12 || ip.kind === 'streak') continue;
+            var cloudR = (typeof ip.radius === 'number' && ip.radius > 0) ? ip.radius : 18;
+            var lookR = 155 + cloudR * 1.65;
+            var dx = bx - ip.x;
+            if (dx > lookR || dx < -lookR) continue;
+            var dy = by - ip.y;
+            if (dy > lookR || dy < -lookR) continue;
+
+            var dSq = dx * dx + dy * dy;
+            var lookRSq = lookR * lookR;
+            if (dSq > lookRSq) continue;
+
+            var radWeight = 0.65 + Math.min(2.0, cloudR / 22.0);
+            if (dSq < 1e-4) {
+                var side = (Math.sin(bot.swimPhase || 0) >= 0) ? 1 : -1;
+                avoidX += -desY * side * 2.2 * radWeight;
+                avoidY += desX * side * 2.2 * radWeight;
+                nearAhead = true;
+                continue;
+            }
+
+            var d = Math.sqrt(dSq);
+            var prox = 1.0 - (d / lookR);
+            var alphaScale = (typeof ip.alpha === 'number') ? Math.max(0.35, Math.min(1.0, ip.alpha)) : 1.0;
+            var weight = prox * (0.7 + 1.6 * prox) * radWeight * alphaScale;
+            var invD = 1.0 / d;
+            var awayX = dx * invD;
+            var awayY = dy * invD;
+            avoidX += awayX * weight;
+            avoidY += awayY * weight;
+
+            if (d < 130 + cloudR && (awayX * desX + awayY * desY) < -0.25) {
+                nearAhead = true;
+            }
+        }
+
+        if (avoidX === 0 && avoidY === 0) return false;
+
+        var avoidMagSq = avoidX * avoidX + avoidY * avoidY;
+        if (avoidMagSq > 1e-6) {
+            var avoidMag = Math.sqrt(avoidMagSq);
+            var normDot = (avoidX * desX + avoidY * desY) / avoidMag;
+            if (normDot < -0.78) {
+                var cross = avoidX * desY - avoidY * desX;
+                var tangentSide = (Math.abs(cross) > 0.05) ? (cross >= 0 ? 1 : -1) : ((Math.sin(bot.swimPhase || 0) >= 0) ? 1 : -1);
+                avoidX += -desY * tangentSide * avoidMag * 0.75;
+                avoidY += desX * tangentSide * avoidMag * 0.75;
+            }
+        }
+
+        var margin = 220;
+        var maxArenaX = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var maxArenaY = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var steerX = desX + avoidX;
+        var steerY = desY + avoidY;
+        if ((bx < margin && steerX < 0) || (bx > maxArenaX - margin && steerX > 0)) steerX = -steerX * 0.5;
+        if ((by < margin && steerY < 0) || (by > maxArenaY - margin && steerY > 0)) steerY = -steerY * 0.5;
+
+        bot.targetAngle = Math.atan2(steerY, steerX);
+        if (nearAhead && bot.dashWindupTimer > 0) {
+            bot.dashWindupTimer = 0;
+        }
+        return true;
     }
 };
 

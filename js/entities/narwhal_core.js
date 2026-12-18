@@ -255,6 +255,7 @@ class Narwhal {
         this.retractLockedHeading = 0;
         this.disorientTimer = 0;
         this.dazeEffectFadeTimer = 0;
+        this.inkDisorientCooldown = 0;
         this.bumpMemoryTimer = 0;
         this.lastBumpedEntity = null;
 
@@ -517,6 +518,19 @@ class Narwhal {
         if (this.isDead) return 0.0;
         if (this.disorientTimer > 0) return 1.0;
         return Math.max(0.0, Math.min(1.0, this.dazeEffectFadeTimer || 0.0));
+    }
+
+    /**
+     * Normalized strength (0..1) of Squid head-ink overlay when playing as a living whale.
+     * 1.0 during hold, smoothly fading out over the 1.0s dissolve/evaporate phase.
+     */
+    getHeadInkEffectStrength() {
+        if (this.isDead || this.isSquid) return 0.0;
+        const headSlot = (this.inkedSegments && this.inkedSegments.length > 0) ? this.inkedSegments[0] : null;
+        if (!headSlot || !headSlot.active) return 0.0;
+        if (headSlot.holdTimer > 0) return 1.0;
+        const dissolveP = Math.max(0.0, Math.min(1.0, (headSlot.dissolveTimer || 0) / 1.0));
+        return Math.max(0.0, 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP));
     }
 
 }

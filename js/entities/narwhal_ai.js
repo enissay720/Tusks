@@ -397,6 +397,7 @@ Narwhal.prototype.updateAI = function(dt) {
         }
         if (aiModule) {
             if (typeof aiModule.checkSquidInkAvoidance === 'function' && aiModule.checkSquidInkAvoidance(this, dt)) {
+                if (typeof aiModule.applyInkCloudAvoidance === 'function') aiModule.applyInkCloudAvoidance(this, dt);
                 return; // Spotted squid priming ink: turning around / steering clear
             }
             const dodge = aiModule.checkDefensiveDodge(this, dt, entities);
@@ -405,11 +406,13 @@ Narwhal.prototype.updateAI = function(dt) {
             }
             const isAvoidingZombie = aiModule.checkZombieAvoidance(this, dt, entities);
             if (isAvoidingZombie) {
+                if (typeof aiModule.applyInkCloudAvoidance === 'function') aiModule.applyInkCloudAvoidance(this, dt);
                 return; // Avoided zombie; skips normal aggression/steering
             }
             if (typeof aiModule.checkDamagedPriority === 'function') {
                 const isPrioritizingXp = aiModule.checkDamagedPriority(this, dt, entities);
                 if (isPrioritizingXp) {
+                    if (typeof aiModule.applyInkCloudAvoidance === 'function') aiModule.applyInkCloudAvoidance(this, dt);
                     return; // Damaged: prioritized XP orbs / hunting fish over fighting!
                 }
             }
@@ -776,6 +779,13 @@ Narwhal.prototype.updateAI = function(dt) {
                     this.startBotDashWindup();
                 }
             }
+        }
+    }
+
+    if (!steerWall && !this.isZombie && !this.isInked && (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER')) {
+        const aiMod = (typeof AIDefault !== 'undefined') ? AIDefault : (typeof AIFlanker !== 'undefined' ? AIFlanker : null);
+        if (aiMod && typeof aiMod.applyInkCloudAvoidance === 'function') {
+            aiMod.applyInkCloudAvoidance(this, dt);
         }
     }
 }

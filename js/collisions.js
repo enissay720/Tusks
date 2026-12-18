@@ -314,6 +314,7 @@ function resolveInkCollisions(alive, count) {
             }
 
             const nLen = ent.nodes.length;
+            let whaleHit = false;
             for (let nIdx = 0; nIdx < nLen; nIdx++) {
                 const node = ent.nodes[nIdx];
                 const sumR = (node.radius || 14) + inkHitR;
@@ -325,7 +326,36 @@ function resolveInkCollisions(alive, count) {
                 if (dx * dx + dy * dy <= sumR * sumR) {
                     ent.applySegmentInk(nIdx, ip);
                     hitAny = true;
+                    whaleHit = true;
                 }
+            }
+
+            // Dashing whale ink disorientation: deflect heading & velocity off-course while preserving dash speed
+            if (whaleHit && ent.isDashing && !(ent.inkDisorientCooldown > 0)) {
+                const sign = (Math.random() < 0.5) ? -1 : 1;
+                const magRad = (25 + Math.random() * 35) * (Math.PI / 180);
+                const deltaTheta = sign * magRad;
+                const normAng = (typeof normalizeAngle === 'function')
+                    ? normalizeAngle
+                    : (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+                ent.angle = normAng((ent.angle || 0) + deltaTheta);
+                if (ent.isInked && typeof ent._inkShakeBaseAngle === 'number') {
+                    ent._inkShakeBaseAngle = normAng(ent._inkShakeBaseAngle + deltaTheta);
+                }
+                if (typeof ent.angularVelocity === 'number') {
+                    ent.angularVelocity *= 0.25;
+                }
+
+                const vx = ent.vx || 0;
+                const vy = ent.vy || 0;
+                if (vx !== 0 || vy !== 0) {
+                    const cosD = Math.cos(deltaTheta);
+                    const sinD = Math.sin(deltaTheta);
+                    ent.vx = vx * cosD - vy * sinD;
+                    ent.vy = vx * sinD + vy * cosD;
+                }
+                ent.inkDisorientCooldown = 0.45;
             }
         }
 

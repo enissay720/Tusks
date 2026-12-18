@@ -82,26 +82,78 @@
         }
     }
 
-    function queueSquidRespawn(_squid) {
-        // Squids do not spawn naturally; manual placement only.
+    function queueSquidRespawn(squid) {
+        if (!squid || squid.isPlayer || squid.isManual) return;
+        if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+        if (typeof faunaEnabled !== 'undefined' && !faunaEnabled) return;
+        if (typeof faunaSquidsEnabled !== 'undefined' && !faunaSquidsEnabled) return;
+        if (typeof squidRespawnQueue === 'undefined' || !Array.isArray(squidRespawnQueue)) return;
+
+        const targetCount = (typeof getNaturalSquidCountForMapSize === 'function') ? getNaturalSquidCountForMapSize() : 2;
+        let currentNatural = 0;
+        if (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) {
+            for (let i = 0; i < envSquids.length; i++) {
+                const s = envSquids[i];
+                if (s && !s.isDead && !s.isManual && !s.isPlayer) currentNatural++;
+            }
+        }
+        if (currentNatural + squidRespawnQueue.length >= targetCount) return;
+
+        squidRespawnQueue.push({
+            timer: 12.0 + Math.random() * 8.0,
+            scale: squid.scale,
+            palette: squid.palette
+        });
     }
 
     function spawnSingleSquid(scale, palette) {
+        if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return null;
         if (typeof faunaEnabled !== 'undefined' && !faunaEnabled) return null;
         if (typeof faunaSquidsEnabled !== 'undefined' && !faunaSquidsEnabled) return null;
         if (typeof envSquids === 'undefined' || !Array.isArray(envSquids)) return null;
         if (typeof Squid !== 'function') return null;
 
         const arenaSize = (typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400;
-        const margin = 180;
-        const sx = margin + Math.random() * Math.max(100, arenaSize - margin * 2);
-        const sy = margin + Math.random() * Math.max(100, arenaSize - margin * 2);
-        const sq = new Squid(sx, sy, { scale, palette, isManual: true });
+        const margin = Math.min(200, arenaSize * 0.15);
+        const usable = Math.max(100, arenaSize - margin * 2);
+        let sx = margin + Math.random() * usable;
+        let sy = margin + Math.random() * usable;
+        const obsList = (typeof obstacles !== 'undefined' && Array.isArray(obstacles)) ? obstacles : null;
+        for (let attempt = 0; attempt < 10; attempt++) {
+            const cx = margin + Math.random() * usable;
+            const cy = margin + Math.random() * usable;
+            let blocked = false;
+            if (obsList) {
+                for (let o = 0; o < obsList.length; o++) {
+                    const obs = obsList[o];
+                    if (!obs) continue;
+                    if (Math.hypot(cx - obs.x, cy - obs.y) < (obs.radius || 40) + 45) {
+                        blocked = true;
+                        break;
+                    }
+                }
+            }
+            sx = cx;
+            sy = cy;
+            if (!blocked) break;
+        }
+        const sq = new Squid(sx, sy, {
+            scale,
+            palette,
+            isManual: false,
+            hasAI: true,
+            locomotionEnabled: true,
+            canGrabFauna: true
+        });
         envSquids.push(sq);
         return sq;
     }
 
     function updateSquidRespawns(dt) {
+        if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') {
+            if (typeof squidRespawnQueue !== 'undefined' && squidRespawnQueue) squidRespawnQueue.length = 0;
+            return;
+        }
         if (typeof faunaEnabled !== 'undefined' && !faunaEnabled) {
             if (typeof squidRespawnQueue !== 'undefined' && squidRespawnQueue) squidRespawnQueue.length = 0;
             return;

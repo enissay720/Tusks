@@ -665,19 +665,20 @@
             // 7. World UI Floating Combat Notices & Moving-Object Daze Distance Blur
             if (this.overlayManager) {
                 this.overlayManager.updateWorldUi();
-                // 8. Screen Overlays, Water Shaders & Smooth Radial Depth Vignette
-                this.overlayManager.updateScreenOverlay(width, height, dt);
+                const activeP = (typeof player !== 'undefined' && player && !player.isDead) ? player : null;
+                const wcScale = (this.worldContainer && this.worldContainer.scale) ? this.worldContainer.scale.x : 1.0;
+                const wcX = this.worldContainer ? this.worldContainer.x : -(camera ? camera.x : 0);
+                const wcY = this.worldContainer ? this.worldContainer.y : -(camera ? camera.y : 0);
+                const pScreenX = activeP ? (activeP.x * wcScale + wcX) : (width * 0.5);
+                const pScreenY = activeP ? (activeP.y * wcScale + wcY) : (height * 0.5);
+
+                // 8. Screen Overlays, Water Shaders, Smooth Radial Depth Vignette & Head-Ink Blotches
+                this.overlayManager.updateScreenOverlay(width, height, dt, pScreenX, pScreenY);
 
                 if (typeof this.overlayManager.updateDazeBlur === 'function') {
                     const dazeStrength = (typeof this.overlayManager.getActiveDazeStrength === 'function')
                         ? this.overlayManager.getActiveDazeStrength()
                         : 0.0;
-                    const activeP = (typeof player !== 'undefined' && player && !player.isDead) ? player : null;
-                    const wcScale = (this.worldContainer && this.worldContainer.scale) ? this.worldContainer.scale.x : 1.0;
-                    const wcX = this.worldContainer ? this.worldContainer.x : -(camera ? camera.x : 0);
-                    const wcY = this.worldContainer ? this.worldContainer.y : -(camera ? camera.y : 0);
-                    const pScreenX = activeP ? (activeP.x * wcScale + wcX) : (width * 0.5);
-                    const pScreenY = activeP ? (activeP.y * wcScale + wcY) : (height * 0.5);
                     this.overlayManager.updateDazeBlur(
                         this.movingObjectsLayer,
                         width,

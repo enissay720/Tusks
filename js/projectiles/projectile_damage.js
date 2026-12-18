@@ -174,7 +174,7 @@ function _spawnWhaleCorpsePieces(victim, harpoonAngle, frontNodes, backNodes, cu
     }
 
     if (backNodes.length >= 1 && !isHeadshot) {
-        const tailVariant = (typeof cloneVisualVariantForPart === 'function' ? cloneVisualVariantForPart(victim, false) : null);
+        const tailVariant = (typeof cloneVisualVariantForPart === 'function' ? cloneVisualVariantForPart(victim, false, frontNodes.length) : null);
         if (tailVariant) {
             tailVariant.wasInjured = wasWhaleInjuredBeforeFatalCut;
         }

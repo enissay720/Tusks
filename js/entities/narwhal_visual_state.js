@@ -216,7 +216,7 @@
         }
     }
 
-    function cloneVisualVariantForPart(victim, hasHead) {
+    function cloneVisualVariantForPart(victim, hasHead, startNodeIndex = 0) {
         ensureEntityVisualVariant(victim);
         const src = victim.visualVariant || {};
         const isVictimInjured = Boolean(
@@ -228,6 +228,40 @@
             (typeof victim.maxTargetSegments === 'number' && victim.nodes && victim.nodes.length < Math.floor(victim.maxTargetSegments)) ||
             (typeof victim.isInjured === 'function' ? victim.isInjured() : false)
         );
+        let clonedInkedSegments = null;
+        if (victim && victim.inkedSegments && victim.inkedSegments.length > 0) {
+            const srcInk = victim.inkedSegments;
+            const startIdx = Math.max(0, startNodeIndex | 0);
+            let anyActive = false;
+            for (let i = startIdx; i < srcInk.length; i++) {
+                if (srcInk[i] && srcInk[i].active) { anyActive = true; break; }
+            }
+            if (anyActive) {
+                clonedInkedSegments = [];
+                for (let i = startIdx; i < srcInk.length; i++) {
+                    const s = srcInk[i];
+                    clonedInkedSegments.push(s && s.active ? {
+                        active: true,
+                        holdTimer: s.holdTimer,
+                        dissolveTimer: s.dissolveTimer,
+                        variant: s.variant || 0,
+                        seed: s.seed || 0,
+                        angleOffset: s.angleOffset || 0,
+                        slideDir: s.slideDir || 1,
+                        bleedSpawned: true
+                    } : {
+                        active: false,
+                        holdTimer: 0,
+                        dissolveTimer: 0,
+                        variant: 0,
+                        seed: 0,
+                        angleOffset: 0,
+                        slideDir: 1,
+                        bleedSpawned: true
+                    });
+                }
+            }
+        }
         const cloned = {
             wasInjured: isVictimInjured,
             roboHeadStyle: src.roboHeadStyle !== undefined ? src.roboHeadStyle : 0,
@@ -249,7 +283,8 @@
             tuskStainColors: victim.tuskStainColors ? [...victim.tuskStainColors] : [],
             latestPlasteredColor: victim.latestPlasteredColor || null,
             jerseyNumber: victim.jerseyNumber !== undefined ? victim.jerseyNumber : (src.jerseyNumber !== undefined ? src.jerseyNumber : null),
-            jerseyTeam: victim.jerseyTeam !== undefined ? victim.jerseyTeam : (src.jerseyTeam !== undefined ? src.jerseyTeam : (victim.team || 1))
+            jerseyTeam: victim.jerseyTeam !== undefined ? victim.jerseyTeam : (src.jerseyTeam !== undefined ? src.jerseyTeam : (victim.team || 1)),
+            inkedSegments: clonedInkedSegments
         };
 
         if (hasHead && victim.isRobo && src.hasAngler && src.anglerNodes && src.anglerNodes.length > 0) {

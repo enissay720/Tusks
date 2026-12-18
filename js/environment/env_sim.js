@@ -267,8 +267,10 @@ function updateEnvironment(dt, narwhals) {
                 ? _whaleSpatialHash.queryBoxScratch(head.x - 380, head.y - 380, head.x + 380, head.y + 380, _candWhalesScratch)
                 : liveWhales;
 
+            const hidePlayerFromFauna = (typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled);
             for (let w = 0; w < fishWhales.length; w++) {
                 const predator = fishWhales[w];
+                if (hidePlayerFromFauna && predator.isPlayer) continue;
                 const dx = head.x - predator.x;
                 if (dx > frightRadius || dx < -frightRadius) continue;
                 const dy = head.y - predator.y;
@@ -712,8 +714,10 @@ function updateEnvironment(dt, narwhals) {
                 ? _whaleSpatialHash.queryBoxScratch(crab.x - 260, crab.y - 260, crab.x + 260, crab.y + 260, _candWhalesScratch)
                 : liveWhales;
 
+            const hidePlayerFromCrab = (typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled);
             for (let w = 0; w < crabWhales.length; w++) {
                 const whale = crabWhales[w];
+                if (hidePlayerFromCrab && whale.isPlayer) continue;
                 const dx = crab.x - whale.x;
                 const dy = crab.y - whale.y;
                 if (Math.abs(dx) < 260 && Math.abs(dy) < 260) {

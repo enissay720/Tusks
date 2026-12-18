@@ -680,7 +680,31 @@
                 PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, ox, oy, 0, 0, false, 1.0, sc);
             }
 
-            // 6. FAUNA CONSUMPTION GLOW AT ORAL BASE (0.255s XP conversion)
+            // 6. BOOST-TO-EAT MANTLE BRUSH RIPPLE & ORAL ANTICIPATION CONTINUITY
+            if ((squid.mantleBrushTimer || 0) > 0 && mLen >= 2) {
+                const bDur = Math.max(0.01, squid.mantleBrushDuration || 0.42);
+                const bp = Math.max(0, Math.min(1.0, squid.mantleBrushTimer / bDur));
+                const mn1 = mNodes[1];
+                const mn2 = mNodes[Math.min(2, mLen - 1)];
+                const mAng = Math.atan2(mn1.y - mn2.y, mn1.x - mn2.x);
+                const side = squid._mantleBrushSide || 1;
+                const latX = -Math.sin(mAng) * side;
+                const latY = Math.cos(mAng) * side;
+                const rOff = ((mn1.radius || 14 * sc) + 3.5 * sc) * (1.0 + (1.0 - bp) * 0.35);
+                g.lineStyle(Math.max(1.0, 1.8 * sc * bp), 0xe0f2fe, 0.55 * bp);
+                g.moveTo((mn1.x - ox) + latX * rOff, (mn1.y - oy) + latY * rOff);
+                g.lineTo((mn2.x - ox) + latX * (rOff * 0.85), (mn2.y - oy) + latY * (rOff * 0.85));
+            }
+            const eatContBlend = (typeof squid.postBoostEatBlend === 'number') ? squid.postBoostEatBlend : 0;
+            if (eatContBlend > 0.05 && (!squid._grabState || !squid._grabState.active)) {
+                const oralDist = (squid.radius || 16 * sc) * 0.72;
+                const oxBase = (squid.x + Math.cos(squid.angle) * oralDist) - ox;
+                const oyBase = (squid.y + Math.sin(squid.angle) * oralDist) - oy;
+                g.lineStyle(Math.max(0.8, 1.3 * sc), 0xbae6fd, 0.40 * eatContBlend);
+                g.drawCircle(oxBase, oyBase, (4.5 + 3.5 * eatContBlend) * sc);
+            }
+
+            // 7. FAUNA CONSUMPTION GLOW AT ORAL BASE (0.255s XP conversion)
             PixiSquidRenderer.drawConsumingPreyAtBase(g, squid, ox, oy, sc);
 
             // 7. ANTERIOR INK SIPHON NOZZLE OPENING (dilates between parted arms during PRIMING / SPRAYING)
@@ -795,25 +819,46 @@
             const sy = barH / 44.0;
             const tScale = Math.min(sx, sy);
             const barBottomY = startY + barH;
+            const sc = (typeof ent.scale === 'number' && ent.scale > 0) ? ent.scale : 1.0;
 
-            // Anchors from lower-left angled tip -> rounded elbow -> bottom-left collar of ink tank
+            // Tank port at bottom-left collar of ink tank
             const p2x = posX - 0.2 * sx;
             const p2y = barBottomY - 2.6 * sy;
-            const elbowX = posX - 13.8 * sx;
-            const elbowY = p2y;
-            const p0x = posX - 19.6 * sx;
-            const p0y = barBottomY + 2.8 * sy;
+
+            // Anchor squid-side hose tip just outside the head's side/base (minimal gap),
+            // dynamically tracking head tilt & swimming sway relative to the tank port
+            const headDrawR = ((typeof ent.radius === 'number' && ent.radius > 0) ? ent.radius : (16 * sc)) * 0.92;
+            const headAng = (typeof ent.angle === 'number') ? ent.angle : 0;
+            const dxPort = p2x - ent.x;
+            const dyPort = p2y - ent.y;
+            const distHeadToPort = Math.hypot(dxPort, dyPort) || 1.0;
+            const toPortAng = Math.atan2(dyPort, dxPort);
+            const baseRel = Math.atan2(Math.sin(headAng + Math.PI - toPortAng), Math.cos(headAng + Math.PI - toPortAng));
+            const swayOffset = (typeof ent._turnEffort === 'number' ? ent._turnEffort * 0.08 : 0) + Math.sin((ent._normalSwimPhase || 0) * Math.PI * 2.0) * 0.04;
+            const attachAng = toPortAng + Math.sin(baseRel) * 0.16 + swayOffset;
+            const attachDist = Math.min(headDrawR + 1.8 * sc, Math.max(2.0, distHeadToPort - 4.0 * tScale));
+            const p0x = ent.x + Math.cos(attachAng) * attachDist;
+            const p0y = ent.y + Math.sin(attachAng) * attachDist;
+
+            // Dynamic rounded elbow adapting cleanly to the vector between head anchor and tank port
+            const elbowX = p0x + (p2x - p0x) * 0.38;
+            const elbowY = p2y + (p0y - p2y) * 0.06;
 
             const entryX = p0x + (elbowX - p0x) * 0.68;
             const entryY = p0y + (elbowY - p0y) * 0.68;
             const exitX = elbowX + (p2x - elbowX) * 0.28;
-            const exitY = elbowY;
+            const exitY = elbowY + (p2y - elbowY) * 0.28;
 
-            const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
-            const rawRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
-            const flowDir = (typeof ent._inkFlowDir === 'number')
-                ? ent._inkFlowDir
-                : ((ent.inkState === 'SPRAYING') ? -1 : ((ent.inkState === 'IDLE' && rawRatio < 0.999) ? 1 : 0));
+            const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 0.70;
+            const curInk = (typeof ent.ink === 'number') ? ent.ink : maxInk;
+            const rawRatio = Math.max(0, Math.min(1.0, curInk / maxInk));
+            const isRefilling = (
+                ent.inkState !== 'SPRAYING' &&
+                ent.inkState !== 'PRIMING' &&
+                rawRatio > 0.0005 &&
+                rawRatio < 0.9995 &&
+                (typeof ent._inkFlowDir !== 'number' || ent._inkFlowDir > 0)
+            );
             const flowPhase = (typeof ent._inkFlowPhase === 'number')
                 ? ent._inkFlowPhase
                 : ((typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : 0.0);
@@ -840,7 +885,7 @@
                 _inkSpineY[i] = spy;
 
                 let hw = 1.15 * tScale;
-                if (flowDir !== 0) {
+                if (isRefilling) {
                     let bulge = 0.0;
                     for (let k = 0; k < 2; k++) {
                         const p = (k * 0.5 + flowPhase) % 1.0;
@@ -882,10 +927,9 @@
                 hg.drawPolygon(_inkTubePoly);
                 hg.endFill();
 
-                // Traveling purple fluid pulse highlight inside the line during refill or spray
-                if (flowDir !== 0) {
-                    const pulseCol = (flowDir < 0) ? 0xc084fc : 0x7e22ce;
-                    hg.lineStyle(Math.max(0.7, 1.35 * tScale), pulseCol, barAlpha * 0.85);
+                // Traveling purple fluid pulse highlight inside the line only while refilling
+                if (isRefilling) {
+                    hg.lineStyle(Math.max(0.7, 1.35 * tScale), 0x7e22ce, barAlpha * 0.85);
                     for (let k = 0; k < 2; k++) {
                         const p = (k * 0.5 + flowPhase) % 1.0;
                         const cIdx = Math.round((-0.05 + p * 1.10) * lastIdx);
@@ -915,10 +959,10 @@
                 for (let i = 1; i < _INK_TUBE_SAMPLES; i++) {
                     hg.lineTo(_inkSpineX[i], _inkSpineY[i]);
                 }
-                if (flowDir !== 0) {
+                if (isRefilling) {
                     const p = flowPhase % 1.0;
                     const cIdx = Math.max(1, Math.min(lastIdx - 1, Math.round(p * lastIdx)));
-                    hg.lineStyle(Math.max(0.8, 1.4 * tScale), (flowDir < 0) ? 0xc084fc : 0x7e22ce, barAlpha * 0.85);
+                    hg.lineStyle(Math.max(0.8, 1.4 * tScale), 0x7e22ce, barAlpha * 0.85);
                     hg.moveTo(_inkSpineX[cIdx - 1], _inkSpineY[cIdx - 1]);
                     hg.lineTo(_inkSpineX[cIdx + 1], _inkSpineY[cIdx + 1]);
                 }

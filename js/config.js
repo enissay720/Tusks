@@ -260,6 +260,7 @@ let roboVocalDeathEnabled = true; // Hydraulic press death croak on death
 let isPlacementMode = false;
 let placementEntityType = 'ffa';
 let placementEntityLevel = 1;
+let placementEntityNoAI = false;
 
 // Combat & Precision Slicing Globals
 let playerRespawnDelaySetting = 1.0;

@@ -363,7 +363,7 @@
                 const hasLaceration = (ent.damagedCutIndex !== null && ent.damagedCutIndex !== undefined && ent.damagedCutIndex < count);
                 const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2)
                     || (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1 && Boolean(ent.gibProfile || ent.backGibProfile));
-                const hasInk = Boolean(!ent._isRagdollPiece && ent._hasActiveInk && ent.inkedSegments && ent.inkedSegments.length > 0);
+                const hasInk = Boolean(ent._hasActiveInk && ent.inkedSegments && ent.inkedSegments.length > 0);
                 const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk);
                 if (!needsBodyGfx) {
                     if (gfx._hasBodyFxContent) {
@@ -1297,7 +1297,7 @@
                 }
 
                 const fx = ng.fxGfx;
-                const headInkSlot = (!isRagdoll && hasHead && ent.inkedSegments && ent.inkedSegments.length > 0 && ent.inkedSegments[0] && ent.inkedSegments[0].active)
+                const headInkSlot = (hasHead && ent.inkedSegments && ent.inkedSegments.length > 0 && ent.inkedSegments[0] && ent.inkedSegments[0].active)
                     ? ent.inkedSegments[0]
                     : null;
                 const hasFxVector = Boolean(

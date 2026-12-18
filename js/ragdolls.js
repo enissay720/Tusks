@@ -82,7 +82,11 @@ class SeveredPart {
         this._bbMinY = 0;
         this._bbMaxY = 0;
         this._hadPieceSep = false;
+        this.inkedSegments = [];
+        this._hasActiveInk = false;
+        this.isInked = false;
 
+        const hadSingleNodeTailShift = Boolean(nodes.length === 1 && this.hasTail);
         if (nodes.length === 1) {
             const n0 = nodes[0];
             const ang = n0.angle || 0;
@@ -122,6 +126,40 @@ class SeveredPart {
         }));
         if (this.hasHead && this.nodes.length >= 2) {
             this.nodes[0].radius = Math.min(this.nodes[0].radius, this.nodes[1].radius);
+        }
+
+        const srcInk = (visualVariant && visualVariant.inkedSegments) ? visualVariant.inkedSegments : null;
+        if (srcInk && srcInk.length > 0 && this.nodes.length > 0) {
+            const slotOffset = hadSingleNodeTailShift ? 1 : 0;
+            for (let i = 0; i < this.nodes.length; i++) {
+                const srcIdx = i - slotOffset;
+                const s = (srcIdx >= 0 && srcIdx < srcInk.length) ? srcInk[srcIdx] : null;
+                if (s && s.active) {
+                    this.inkedSegments.push({
+                        active: true,
+                        holdTimer: s.holdTimer,
+                        dissolveTimer: s.dissolveTimer,
+                        variant: s.variant || 0,
+                        seed: s.seed || 0,
+                        angleOffset: s.angleOffset || 0,
+                        slideDir: s.slideDir || 1,
+                        bleedSpawned: true
+                    });
+                    this._hasActiveInk = true;
+                } else {
+                    this.inkedSegments.push({
+                        active: false,
+                        holdTimer: 0,
+                        dissolveTimer: 0,
+                        variant: 0,
+                        seed: 0,
+                        angleOffset: 0,
+                        slideDir: 1,
+                        bleedSpawned: true
+                    });
+                }
+            }
+            this.isInked = Boolean(this.hasHead && this.inkedSegments[0] && this.inkedSegments[0].active);
         }
     }
 

@@ -357,33 +357,78 @@ bindAdvSlider('slSiltSpread', 'valSiltSpread', v => siltSpreadSpeed = Math.round
 // Tab 4 Spawn
 const selSpawnEntityEl = document.getElementById('selSpawnEntity');
 const spawnEntityLevelWrap = document.getElementById('spawnEntityLevelWrap');
+const spawnEntityLevelHeader = document.getElementById('spawnEntityLevelHeader');
 const lblSpawnEntityLevel = document.getElementById('lblSpawnEntityLevel');
 const slSpawnEntityLevel = document.getElementById('slSpawnEntityLevel');
 const valSpawnEntityLevel = document.getElementById('valSpawnEntityLevel');
+const btnSpawnNoAIEl = document.getElementById('btnSpawnNoAI');
 const LEVEL_SPAWN_TYPES = {
     ffa: 'Whale',
-    ffa_noai: 'Whale',
     friendly: 'Whale',
     reinforcement: 'Whale',
     enemy: 'Whale',
     robowhale: 'Whale',
-    robowhale_noai: 'Whale',
     dodgeball_team1: 'Whale',
     dodgeball_team2: 'Whale',
     zombie: 'Whale',
     squid: 'Squid'
 };
+const NOAI_CAPABLE_SPAWN_TYPES = {
+    ffa: true,
+    friendly: true,
+    reinforcement: true,
+    enemy: true,
+    robowhale: true,
+    robowhale_t2: true,
+    robowhale_t3: true,
+    mothership: true,
+    dodgeball_team1: true,
+    dodgeball_team2: true,
+    zombie: true,
+    squid: true
+};
+const syncSpawnNoAIButton = () => {
+    if (!btnSpawnNoAIEl) return;
+    const active = Boolean(typeof placementEntityNoAI !== 'undefined' && placementEntityNoAI);
+    if (typeof btnSpawnNoAIEl.setAttribute === 'function') {
+        btnSpawnNoAIEl.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    btnSpawnNoAIEl.textContent = active ? 'No AI: ON' : 'No AI';
+    const isHidden = (btnSpawnNoAIEl.classList && btnSpawnNoAIEl.classList.contains('hidden'));
+    if (active) {
+        btnSpawnNoAIEl.className = 'px-2.5 py-1 rounded-md border border-amber-500 bg-amber-500 text-[10px] font-extrabold text-white uppercase tracking-wide whitespace-nowrap shadow-sm hover:bg-amber-600 transition cursor-pointer';
+    } else {
+        btnSpawnNoAIEl.className = 'px-2.5 py-1 rounded-md border border-gray-300 bg-white text-[10px] font-extrabold text-gray-700 uppercase tracking-wide whitespace-nowrap hover:bg-gray-100 transition cursor-pointer';
+    }
+    if (isHidden && btnSpawnNoAIEl.classList) btnSpawnNoAIEl.classList.add('hidden');
+};
+const _setHiddenSafe = (el, hidden) => {
+    if (!el || !el.classList) return;
+    if (hidden) el.classList.add('hidden');
+    else el.classList.remove('hidden');
+};
 const syncSpawnEntityLevelVisibility = (entityType) => {
     const kind = LEVEL_SPAWN_TYPES[entityType];
+    const hasNoAIToggle = Boolean(NOAI_CAPABLE_SPAWN_TYPES[entityType]);
     if (spawnEntityLevelWrap) {
-        if (kind) {
+        if (kind || hasNoAIToggle) {
             spawnEntityLevelWrap.classList.remove('hidden');
-            if (lblSpawnEntityLevel) lblSpawnEntityLevel.innerText = kind + ' Level (1 - 20)';
+            _setHiddenSafe(spawnEntityLevelHeader, !kind);
+            _setHiddenSafe(slSpawnEntityLevel, !kind);
+            if (lblSpawnEntityLevel && kind) lblSpawnEntityLevel.innerText = kind + ' Level (1 - 20)';
+            _setHiddenSafe(btnSpawnNoAIEl, !hasNoAIToggle);
         } else {
             spawnEntityLevelWrap.classList.add('hidden');
         }
     }
 };
+if (btnSpawnNoAIEl) {
+    syncSpawnNoAIButton();
+    btnSpawnNoAIEl.addEventListener('click', () => {
+        placementEntityNoAI = !Boolean(typeof placementEntityNoAI !== 'undefined' && placementEntityNoAI);
+        syncSpawnNoAIButton();
+    });
+}
 if (selSpawnEntityEl) {
     syncSpawnEntityLevelVisibility(selSpawnEntityEl.value);
     selSpawnEntityEl.addEventListener('change', (e) => {

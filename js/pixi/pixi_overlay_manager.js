@@ -51,6 +51,171 @@
         ];
     };
 
+    const _INK_GLOB_COUNT = 16;
+    const _INK_GLOB_SPLAT_DUR = 0.14;
+    const _INK_VIG_RGB = [0.012, 0.004, 0.039];
+
+    // Physical liquid ink glob rest targets in aspect-normalized coordinates (16:9 span: x in [-0.89..+0.89], y in [-0.5..+0.5])
+    const _INK_PHYS_GLOB_SEEDS = [
+        // Outer corners & top/bottom billowing ink pools
+        { tx: -0.74, ty: -0.37, tr: 0.175, stretch: 1.45, ang: 0.35,  delay: 0.00, drip: 0.018 },
+        { tx:  0.73, ty: -0.36, tr: 0.170, stretch: 1.42, ang: -0.40, delay: 0.02, drip: 0.020 },
+        { tx: -0.72, ty:  0.38, tr: 0.180, stretch: 1.48, ang: 0.65,  delay: 0.04, drip: 0.015 },
+        { tx:  0.74, ty:  0.37, tr: 0.175, stretch: 1.44, ang: -0.70, delay: 0.06, drip: 0.016 },
+        { tx: -0.04, ty: -0.44, tr: 0.155, stretch: 1.75, ang: 0.08,  delay: 0.08, drip: 0.026 },
+        { tx:  0.05, ty:  0.44, tr: 0.155, stretch: 1.72, ang: -0.06, delay: 0.10, drip: 0.014 },
+
+        // Wide diagonal smeared ink ribbons crossing side & mid-bands
+        { tx: -0.46, ty: -0.25, tr: 0.135, stretch: 1.82, ang: 0.45,  delay: 0.01, drip: 0.024 },
+        { tx:  0.47, ty: -0.24, tr: 0.130, stretch: 1.80, ang: -0.48, delay: 0.05, drip: 0.022 },
+        { tx: -0.62, ty:  0.02, tr: 0.145, stretch: 1.56, ang: 1.25,  delay: 0.07, drip: 0.028 },
+        { tx:  0.62, ty:  0.01, tr: 0.140, stretch: 1.54, ang: -1.28, delay: 0.09, drip: 0.027 },
+        { tx: -0.45, ty:  0.27, tr: 0.135, stretch: 1.78, ang: -0.38, delay: 0.11, drip: 0.020 },
+        { tx:  0.46, ty:  0.26, tr: 0.135, stretch: 1.76, ang: 0.42,  delay: 0.13, drip: 0.021 },
+
+        // Inner mid-field puddles & central smeared liquid strands (leaving organic windows at ~68-75% total cover)
+        { tx: -0.21, ty: -0.20, tr: 0.095, stretch: 1.40, ang: 0.72,  delay: 0.03, drip: 0.030 },
+        { tx:  0.24, ty: -0.17, tr: 0.095, stretch: 1.42, ang: -0.62, delay: 0.12, drip: 0.029 },
+        { tx: -0.22, ty:  0.19, tr: 0.095, stretch: 1.50, ang: -0.42, delay: 0.15, drip: 0.025 },
+        { tx:  0.20, ty:  0.21, tr: 0.090, stretch: 1.52, ang: 0.50,  delay: 0.17, drip: 0.026 }
+    ];
+
+    const _INK_SCREEN_VERT = `
+        precision highp float;
+        attribute vec2 aVertexPosition;
+        attribute vec2 aTextureCoord;
+        uniform mat3 translationMatrix;
+        uniform mat3 projectionMatrix;
+        varying vec2 vUv;
+        void main() {
+            vUv = aTextureCoord;
+            gl_Position = vec4((projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy, 0.0, 1.0);
+        }
+    `;
+
+    const _INK_SCREEN_FRAG = `
+        precision highp float;
+        varying vec2 vUv;
+        uniform vec2 uResolution;
+        uniform vec2 uPlayerUV;
+        uniform float uTime;
+        uniform float uStrength;
+        uniform float uDissolve;
+        uniform vec2 uWipeDir;
+        uniform vec4 uGlobs[16];
+        uniform vec4 uGlobVel[16];
+
+        float hash21(vec2 p) {
+            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+        }
+
+        float vnoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            float a = hash21(i);
+            float b = hash21(i + vec2(1.0, 0.0));
+            float c = hash21(i + vec2(0.0, 1.0));
+            float d = hash21(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        float fbm2(vec2 p) {
+            float v = 0.0;
+            v += 0.65 * vnoise(p);
+            v += 0.35 * vnoise(p * 2.07 + vec2(17.3, -11.9));
+            return v;
+        }
+
+        float sminInk(float a, float b, float k) {
+            float h = clamp(0.5 + 0.5 * (b - a) / max(0.0001, k), 0.0, 1.0);
+            return mix(b, a, h) - k * h * (1.0 - h);
+        }
+
+        void main() {
+            if (uStrength <= 0.001) {
+                gl_FragColor = vec4(0.0);
+                return;
+            }
+
+            float aspect = uResolution.x / max(1.0, uResolution.y);
+            vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
+
+            // Organic procedural fBm ripple for wet cartoon ink boundaries and internal liquid swirl
+            float nEdge = fbm2(p * 4.2 + vec2(uTime * 0.14, -uTime * 0.11));
+            float nFine = vnoise(p * 10.5 - vec2(uTime * 0.22, uTime * 0.19));
+
+            // Liquid metaball Signed Distance Field over 16 live physics ink globs
+            float sdf = 10.0;
+            for (int i = 0; i < 16; i++) {
+                vec4 g = uGlobs[i];
+                float gRad = g.z;
+                if (gRad > 0.002) {
+                    vec4 gv = uGlobVel[i];
+                    vec2 gDir = gv.xy;
+                    float gStretch = max(1.0, gv.z);
+                    vec2 d = p - g.xy;
+                    float along = dot(d, gDir);
+                    vec2 perp = d - gDir * along;
+                    vec2 sd = perp + gDir * (along / gStretch);
+                    // Gravity teardrop bottom sag
+                    float dropBias = clamp(d.y / max(0.025, gRad), 0.0, 1.0);
+                    sd.x /= (1.0 + 0.18 * dropBias);
+                    float dist = length(sd) - gRad;
+                    sdf = sminInk(sdf, dist, 0.075);
+                }
+            }
+
+            // Scalloped liquid edge wobble + directional wipe/evaporation erosion during wear-off
+            sdf += (nEdge - 0.5) * 0.075 + (nFine - 0.5) * 0.028;
+            if (uDissolve > 0.001) {
+                float wipeProj = clamp(0.5 + dot(p, uWipeDir) * 0.55, 0.0, 1.0);
+                float evapLocal = clamp((uDissolve * 1.42) - wipeProj * 0.42, 0.0, 1.0);
+                float evapEase = evapLocal * evapLocal * (3.0 - 2.0 * evapLocal);
+                sdf += evapEase * (0.16 + 0.24 * nEdge + 0.09 * nFine);
+            }
+
+            float pxAA = 2.2 / max(1.0, uResolution.y);
+            float inkMask = smoothstep(pxAA, -pxAA, sdf);
+            float depthIn = max(0.0, -sdf);
+
+            // Swirling cartoon ink interior + comic contour & cel specular highlights
+            float swirl = fbm2(p * 6.4 + vec2(nEdge * 0.85, -uTime * 0.28));
+            vec3 colVoid = vec3(0.022, 0.006, 0.058);
+            vec3 colPlum = vec3(0.118, 0.032, 0.248);
+            vec3 inkCol = mix(colVoid, colPlum, clamp(swirl * 0.85 + depthIn * 2.2, 0.0, 1.0));
+
+            // Glossy cartoon cel catchlight bands
+            float dome = clamp(depthIn * 12.0, 0.0, 1.0) * smoothstep(0.30, 0.68, nEdge + 0.12 - p.y * 0.10 - p.x * 0.08);
+            float celMid = smoothstep(0.46, 0.53, dome);
+            float celSpec = smoothstep(0.76, 0.81, dome);
+            inkCol = mix(inkCol, vec3(0.36, 0.13, 0.66), celMid * 0.62);
+            inkCol = mix(inkCol, vec3(0.74, 0.50, 0.98), celSpec * 0.44);
+
+            // Crisp comic inner violet rim & bold black cartoon outline contour
+            float innerRim = smoothstep(0.004, 0.009, depthIn) * (1.0 - smoothstep(0.015, 0.024, depthIn));
+            inkCol = mix(inkCol, vec3(0.29, 0.07, 0.56), innerRim * 0.92);
+            float outerLine = 1.0 - smoothstep(0.004, 0.010, depthIn);
+            inkCol = mix(inkCol, vec3(0.008, 0.002, 0.022), outerLine * 0.95);
+
+            float inkAlpha = inkMask * mix(0.86, 0.97, clamp(depthIn * 18.0, 0.0, 1.0)) * clamp(uStrength * 1.15, 0.0, 1.0);
+
+            // Player-centered smooth radial darkness increasing farther from player
+            vec2 pDelta = (vUv - uPlayerUV) * vec2(aspect, 1.0);
+            float pDist = length(pDelta);
+            float darkT = smoothstep(0.05, 0.72, pDist);
+            float darkAlpha = (0.04 + 0.86 * pow(darkT, 0.78)) * uStrength;
+            vec3 darkRGB = vec3(0.016, 0.006, 0.042);
+
+            // Premultiplied alpha Over-compositing (cartoon ink over player-centered darkness)
+            vec3 outRgb = inkCol * inkAlpha + (darkRGB * darkAlpha) * (1.0 - inkAlpha);
+            float outA = clamp(inkAlpha + darkAlpha * (1.0 - inkAlpha), 0.0, 1.0);
+            gl_FragColor = vec4(clamp(outRgb, 0.0, 1.0), outA);
+        }
+    `;
+
     class PixiOverlayManager {
         constructor(screenOverlayLayer, worldUiLayer, shadowGraphics, overlayGraphics, targetContainer = null, dpr = 1) {
             this.screenOverlayLayer = screenOverlayLayer;
@@ -68,6 +233,8 @@
             // Zero-allocation reusable uniform vectors & filter array cache
             this._resVec = [1920, 1080];
             this._vigColorVec = [0.008, 0.024, 0.090];
+            this._effVigColorVec = [0.008, 0.024, 0.090];
+            this._vigCenterVec = [0.5, 0.5];
             this._lastVigColorHex = '#020617';
             this._filtersScratch = [];
             this._oceanicPassActive = true;
@@ -76,6 +243,52 @@
             this._dazeResVec = [1920, 1080];
             this._dazeFilterArray = null;
             this._dazeBlurActive = false;
+
+            // Player Whale Head-Ink Physics + Shader Screen Overlay (Zero Static Sprites, Zero-Allocation)
+            this._inkStateScratch = {
+                active: false,
+                strength: 0.0,
+                dissolveP: 0.0,
+                isDissolving: false,
+                slideDir: 1,
+                seed: 0.0
+            };
+            this._inkScreenProgram = null;
+            this._inkScreenGeom = null;
+            this._inkScreenShader = null;
+            this._inkScreenMesh = null;
+            this._inkGlobVecBuf = new Float32Array(_INK_GLOB_COUNT * 4);
+            this._inkGlobVelBuf = new Float32Array(_INK_GLOB_COUNT * 4);
+            this._inkPlayerUVVec = new Float32Array([0.5, 0.5]);
+            this._inkResVec = new Float32Array([1920, 1080]);
+            this._inkWipeDirVec = new Float32Array([0.92, -0.39]);
+            this._inkGlobs = [];
+            for (let i = 0; i < _INK_GLOB_COUNT; i++) {
+                this._inkGlobs.push({
+                    x: 0.0,
+                    y: 0.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    radius: 0.0,
+                    stretch: 1.0,
+                    dirX: 1.0,
+                    dirY: 0.0,
+                    targetX: 0.0,
+                    targetY: 0.0,
+                    targetR: 0.18,
+                    baseStretch: 1.2,
+                    delay: 0.0,
+                    dripRate: 0.02,
+                    phase: i * 1.13
+                });
+            }
+            this._inkWasActive = false;
+            this._inkWasDissolving = false;
+            this._inkSplatElapsed = 0.0;
+            this._inkDissolveP = 0.0;
+            this._inkStrength = 0.0;
+            this._inkSlideDir = 1;
+            this._inkSeedBias = 0.0;
 
             // FBO-Free Screen-Space Overlays (Pre-baked Vignette & Tiled GPU Caustics)
             this.vignetteSprite = null;
@@ -140,6 +353,18 @@
                 : -1;
             if (gfxIdx >= 0 && typeof this.screenOverlayLayer.addChildAt === 'function') {
                 this.screenOverlayLayer.addChildAt(node, gfxIdx);
+            } else if (typeof this.screenOverlayLayer.addChild === 'function') {
+                this.screenOverlayLayer.addChild(node);
+            }
+        }
+
+        _insertAfterOverlayGraphics(node) {
+            if (!this.screenOverlayLayer || !node) return;
+            const gfxIdx = (this.overlayGraphics && typeof this.screenOverlayLayer.getChildIndex === 'function')
+                ? (() => { try { return this.screenOverlayLayer.getChildIndex(this.overlayGraphics); } catch (e) { return -1; } })()
+                : -1;
+            if (gfxIdx >= 0 && typeof this.screenOverlayLayer.addChildAt === 'function') {
+                this.screenOverlayLayer.addChildAt(node, gfxIdx + 1);
             } else if (typeof this.screenOverlayLayer.addChild === 'function') {
                 this.screenOverlayLayer.addChild(node);
             }
@@ -448,6 +673,7 @@
                     uniform float uVigSoftness;
                     uniform float uApplyVignette;
                     uniform vec3 uVigColor;
+                    uniform vec2 uVigCenter;
                     uniform vec2 uResolution;
 
                     // 3. Color Grading Adjustments
@@ -493,7 +719,7 @@
                         // 3. Aspect-Ratio Corrected Radial Vignette (skipped when vignetteSprite draws directly)
                         float vigStrength = uVigIntensity * uApplyVignette;
                         if (vigStrength > 0.001) {
-                            vec2 uv = (vTextureCoord - 0.5) * 2.0;
+                            vec2 uv = (vTextureCoord - uVigCenter) * 2.0;
                             float aspect = uResolution.x / max(1.0, uResolution.y);
                             if (aspect > 1.0) {
                                 uv.x *= aspect;
@@ -522,6 +748,7 @@
                     uVigSoftness: 0.45,
                     uApplyVignette: 1.0,
                     uVigColor: [0.008, 0.024, 0.09],
+                    uVigCenter: [0.5, 0.5],
                     uResolution: [1920, 1080],
                     uGamma: 1.0,
                     uContrast: 1.0,
@@ -545,6 +772,224 @@
             }
             if (player.disorientTimer > 0) return 1.0;
             return Math.max(0.0, Math.min(1.0, player.dazeEffectFadeTimer || 0.0));
+        }
+
+        /**
+         * Reads the active player whale's head-ink overlay status into outState without allocating.
+         */
+        getActiveHeadInkState(outState) {
+            const st = outState || this._inkStateScratch;
+            st.active = false;
+            st.strength = 0.0;
+            st.dissolveP = 0.0;
+            st.isDissolving = false;
+            st.slideDir = 1;
+            st.seed = 0.0;
+
+            if (typeof player === 'undefined' || !player || player.isDead || player.isSquid) {
+                return st;
+            }
+            const segs = player.inkedSegments;
+            const headSlot = (segs && segs.length > 0 && segs[0] && segs[0].active) ? segs[0] : null;
+            if (!headSlot) return st;
+
+            const isDissolving = (headSlot.holdTimer <= 0 && headSlot.dissolveTimer > 0);
+            const dissolveP = isDissolving ? Math.max(0.0, Math.min(1.0, (headSlot.dissolveTimer || 0) / 1.0)) : 0.0;
+            const strength = (typeof player.getHeadInkEffectStrength === 'function')
+                ? player.getHeadInkEffectStrength()
+                : (isDissolving ? Math.max(0.0, 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP)) : 1.0);
+
+            st.active = true;
+            st.strength = Math.max(0.0, Math.min(1.0, strength));
+            st.dissolveP = dissolveP;
+            st.isDissolving = isDissolving;
+            st.slideDir = (headSlot.slideDir && headSlot.slideDir < 0) ? -1 : 1;
+            st.seed = (typeof headSlot.seed === 'number') ? headSlot.seed : 0.0;
+            return st;
+        }
+
+        _ensureInkShaderResources() {
+            if (this._inkScreenMesh && this._inkScreenShader) return true;
+            if (typeof PIXI === 'undefined' || !PIXI.Program || !PIXI.Geometry || !PIXI.Shader || !PIXI.Mesh) {
+                return false;
+            }
+            try {
+                if (!this._inkScreenProgram) {
+                    this._inkScreenProgram = new PIXI.Program(_INK_SCREEN_VERT, _INK_SCREEN_FRAG);
+                }
+                if (!this._inkScreenGeom) {
+                    this._inkScreenGeom = new PIXI.Geometry()
+                        .addAttribute('aVertexPosition', new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2)
+                        .addAttribute('aTextureCoord', new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2)
+                        .addIndex([0, 1, 2, 0, 2, 3]);
+                }
+                if (!this._inkScreenShader) {
+                    this._inkScreenShader = new PIXI.Shader(this._inkScreenProgram, {
+                        uResolution: this._inkResVec,
+                        uPlayerUV: this._inkPlayerUVVec,
+                        uTime: 0.0,
+                        uStrength: 0.0,
+                        uDissolve: 0.0,
+                        uWipeDir: this._inkWipeDirVec,
+                        uGlobs: this._inkGlobVecBuf,
+                        uGlobVel: this._inkGlobVelBuf
+                    });
+                }
+                if (!this._inkScreenMesh) {
+                    const triMode = PIXI.DRAW_MODES ? PIXI.DRAW_MODES.TRIANGLES : 4;
+                    this._inkScreenMesh = new PIXI.Mesh(this._inkScreenGeom, this._inkScreenShader, null, triMode);
+                    this._inkScreenMesh.visible = false;
+                    this._insertAfterOverlayGraphics(this._inkScreenMesh);
+                }
+                return true;
+            } catch (err) {
+                console.warn('[PixiOverlayManager] Ink screen shader init fallback:', err);
+                return false;
+            }
+        }
+
+        _initInkPhysicsGlobs(slideDir, seed) {
+            const flipSign = (slideDir < 0) ? -1 : 1;
+            const seedBias = (seed - 0.5) * 0.12;
+            const originX = -flipSign * 0.08;
+            const originY = -0.04;
+            for (let i = 0; i < _INK_GLOB_COUNT; i++) {
+                const sd = _INK_PHYS_GLOB_SEEDS[i];
+                const g = this._inkGlobs[i];
+                const tx = sd.tx * flipSign + ((i % 2 === 0) ? seedBias : -seedBias * 0.6);
+                const ty = sd.ty;
+                const ang = (flipSign > 0) ? sd.ang : (Math.PI - sd.ang);
+                g.targetX = tx;
+                g.targetY = ty;
+                g.targetR = sd.tr;
+                g.baseStretch = sd.stretch;
+                g.delay = sd.delay;
+                g.dripRate = sd.drip;
+                g.dirX = Math.cos(ang);
+                g.dirY = Math.sin(ang);
+
+                const dx = tx - originX;
+                const dy = ty - originY;
+                g.x = originX + dx * 0.25;
+                g.y = originY + dy * 0.25;
+                g.vx = dx * 5.2;
+                g.vy = dy * 5.2;
+                g.radius = 0.0;
+                g.stretch = sd.stretch;
+            }
+        }
+
+        _stepInkPhysics(safeDt, inkState) {
+            const flipSign = (this._inkSlideDir < 0) ? -1 : 1;
+            const wipeNx = flipSign * 0.92;
+            const wipeNy = -0.39;
+            this._inkWipeDirVec[0] = wipeNx;
+            this._inkWipeDirVec[1] = wipeNy;
+
+            const drag = Math.exp(-7.4 * safeDt);
+            const dissolveP = inkState.dissolveP;
+            const isDissolving = (dissolveP > 0.001);
+
+            for (let i = 0; i < _INK_GLOB_COUNT; i++) {
+                const g = this._inkGlobs[i];
+                const baseIdx = i * 4;
+
+                if (!isDissolving) {
+                    const localT = (this._inkSplatElapsed - g.delay) / _INK_GLOB_SPLAT_DUR;
+                    if (localT <= 0.0) {
+                        g.radius = 0.0;
+                        this._inkGlobVecBuf[baseIdx] = g.x;
+                        this._inkGlobVecBuf[baseIdx + 1] = g.y;
+                        this._inkGlobVecBuf[baseIdx + 2] = 0.0;
+                        this._inkGlobVecBuf[baseIdx + 3] = 1.0;
+                        continue;
+                    }
+                    const tc = Math.min(1.0, localT);
+                    const smoothT = tc * tc * (3.0 - 2.0 * tc);
+                    const overshoot = (localT < 1.0) ? (0.16 * Math.sin(tc * Math.PI)) : 0.0;
+                    const pulse = 1.0 + 0.025 * Math.sin(this.internalTime * 2.3 + g.phase);
+                    g.radius = g.targetR * (0.28 + 0.72 * smoothT + overshoot) * pulse;
+
+                    // Splash velocity decelerating against screen lens + soft spring lock + gentle gravity drip creep
+                    g.vx *= drag;
+                    g.vy *= drag;
+                    const springX = (g.targetX - g.x) * 8.5;
+                    const springY = (g.targetY - g.y) * 8.5;
+                    g.vx += springX * safeDt;
+                    g.vy += (springY + g.dripRate) * safeDt;
+                    g.x += g.vx * safeDt;
+                    g.y += g.vy * safeDt;
+
+                    // Gravity drip creep shifts target slightly downward over the hold duration
+                    g.targetY = Math.min(0.62, g.targetY + g.dripRate * 0.42 * safeDt);
+                    const spd = Math.hypot(g.vx, g.vy);
+                    g.stretch = g.baseStretch + Math.min(0.75, spd * 0.28);
+                } else {
+                    // Wipe impulse + evaporation physics independent of player movement
+                    const wipeProj = Math.max(0.0, Math.min(1.0, 0.5 + (g.x * wipeNx + g.y * wipeNy) * 0.65));
+                    const uStart = wipeProj * 0.40;
+                    const u = Math.max(0.0, Math.min(1.0, (dissolveP - uStart) / 0.60));
+                    const uEase = u * u * (3.0 - 2.0 * u);
+
+                    g.vx += wipeNx * (1.85 * uEase) * safeDt;
+                    g.vy += wipeNy * (1.85 * uEase) * safeDt;
+                    g.x += g.vx * safeDt;
+                    g.y += g.vy * safeDt;
+                    g.radius = Math.max(0.0, g.targetR * (1.0 - 0.85 * uEase));
+                    g.stretch = g.baseStretch + 0.85 * Math.sin(u * Math.PI);
+                    if (u > 0.05) {
+                        g.dirX = wipeNx;
+                        g.dirY = wipeNy;
+                    }
+                }
+
+                this._inkGlobVecBuf[baseIdx] = g.x;
+                this._inkGlobVecBuf[baseIdx + 1] = g.y;
+                this._inkGlobVecBuf[baseIdx + 2] = g.radius;
+                this._inkGlobVecBuf[baseIdx + 3] = g.stretch;
+
+                this._inkGlobVelBuf[baseIdx] = g.dirX;
+                this._inkGlobVelBuf[baseIdx + 1] = g.dirY;
+                this._inkGlobVelBuf[baseIdx + 2] = g.stretch;
+                this._inkGlobVelBuf[baseIdx + 3] = g.phase;
+            }
+        }
+
+        _hideInkScreenShader() {
+            if (this._inkScreenMesh) this._inkScreenMesh.visible = false;
+            if (this._inkScreenShader && this._inkScreenShader.uniforms) {
+                this._inkScreenShader.uniforms.uStrength = 0.0;
+                this._inkScreenShader.uniforms.uDissolve = 0.0;
+            }
+        }
+
+        _updateHeadInkShader(width, height, safeDt, pScreenX, pScreenY, inkStrength, inkState) {
+            if (!inkState.active || inkStrength <= 0.001) {
+                this._hideInkScreenShader();
+                return;
+            }
+            if (!this._ensureInkShaderResources()) return;
+
+            this._stepInkPhysics(safeDt, inkState);
+
+            this._inkResVec[0] = Math.max(1, width || 1920);
+            this._inkResVec[1] = Math.max(1, height || 1080);
+            this._inkPlayerUVVec[0] = Math.max(0.0, Math.min(1.0, pScreenX / this._inkResVec[0]));
+            this._inkPlayerUVVec[1] = Math.max(0.0, Math.min(1.0, pScreenY / this._inkResVec[1]));
+
+            const u = this._inkScreenShader.uniforms;
+            u.uResolution = this._inkResVec;
+            u.uPlayerUV = this._inkPlayerUVVec;
+            u.uTime = this.internalTime;
+            u.uStrength = inkStrength;
+            u.uDissolve = inkState.dissolveP;
+            u.uWipeDir = this._inkWipeDirVec;
+            u.uGlobs = this._inkGlobVecBuf;
+            u.uGlobVel = this._inkGlobVelBuf;
+
+            this._inkScreenMesh.position.set(0, 0);
+            this._inkScreenMesh.scale.set(this._inkResVec[0], this._inkResVec[1]);
+            this._inkScreenMesh.visible = true;
         }
 
         /**
@@ -662,6 +1107,7 @@
                     uniform float uRadius;
                     uniform float uSoftness;
                     uniform vec3 uColor;
+                    uniform vec2 uVigCenter;
                     uniform vec2 uResolution;
 
                     void main(void) {
@@ -671,8 +1117,8 @@
                             return;
                         }
 
-                        // Normalized UV centered at (0, 0), spanning [-1.0, 1.0]
-                        vec2 uv = (vTextureCoord - 0.5) * 2.0;
+                        // Normalized UV centered at uVigCenter (screen center normally, player UV while inked)
+                        vec2 uv = (vTextureCoord - uVigCenter) * 2.0;
 
                         // Widescreen Aspect-Ratio Correction
                         float aspect = uResolution.x / max(1.0, uResolution.y);
@@ -698,6 +1144,7 @@
                     uRadius: 0.85,
                     uSoftness: 0.45,
                     uColor: [0.008, 0.024, 0.09],
+                    uVigCenter: [0.5, 0.5],
                     uResolution: [1920, 1080]
                 });
             } catch (err) {
@@ -784,8 +1231,9 @@
             }
         }
 
-        updateScreenOverlay(width, height, dt) {
+        updateScreenOverlay(width, height, dt, pScreenX, pScreenY) {
             if (!this.overlayGraphics) return;
+            const safeDt = (typeof dt === 'number' && dt > 0 && dt < 0.25) ? dt : 0.016;
             this.internalTime += dt;
             this.overlayGraphics.clear();
 
@@ -895,12 +1343,44 @@
             }
 
             // 2. High-Performance Unified Oceanic Master Shader (Single-Pass Warp + Color Grading + Vignette)
+            const inkState = this.getActiveHeadInkState(this._inkStateScratch);
+            const psx = (typeof pScreenX === 'number' && Number.isFinite(pScreenX)) ? pScreenX : (width * 0.5);
+            const psy = (typeof pScreenY === 'number' && Number.isFinite(pScreenY)) ? pScreenY : (height * 0.5);
+
+            if (inkState.active) {
+                if (!this._inkWasActive || (this._inkWasDissolving && !inkState.isDissolving)) {
+                    this._inkSplatElapsed = 0.0;
+                    this._inkSeedBias = inkState.seed;
+                    this._inkSlideDir = inkState.slideDir;
+                    this._initInkPhysicsGlobs(this._inkSlideDir, this._inkSeedBias);
+                }
+                this._inkSplatElapsed += safeDt;
+                this._inkSlideDir = inkState.slideDir;
+            } else {
+                this._inkSplatElapsed = 0.0;
+            }
+            this._inkWasActive = inkState.active;
+            this._inkWasDissolving = inkState.isDissolving;
+            this._inkDissolveP = inkState.dissolveP;
+
+            const splatRampRaw = Math.max(0.0, Math.min(1.0, this._inkSplatElapsed / 0.22));
+            const splatRampSmooth = splatRampRaw * splatRampRaw * (3.0 - 2.0 * splatRampRaw);
+            const inkStrength = inkState.active ? Math.min(1.0, inkState.strength * (0.50 + 0.50 * splatRampSmooth)) : 0.0;
+            this._inkStrength = inkStrength;
+
             const vigIntensity = (typeof vignetteIntensity !== 'undefined') ? vignetteIntensity : 0.40;
             const dazeStrength = this.getActiveDazeStrength();
-            const effVigIntensity = (vigIntensity > 0.001)
+            const baseVigIntensity = (vigIntensity > 0.001)
                 ? Math.min(1.0, vigIntensity * (1.0 + 0.40 * dazeStrength))
                 : (dazeStrength > 0.001 ? 0.22 * dazeStrength : 0.0);
-            const vigRadius = (typeof vignetteRadius !== 'undefined') ? vignetteRadius : 0.85;
+            const effVigIntensity = (inkStrength > 0.001)
+                ? Math.min(1.0, baseVigIntensity + (0.94 - baseVigIntensity) * 0.85 * inkStrength)
+                : baseVigIntensity;
+            const baseVigRadius = (typeof vignetteRadius !== 'undefined') ? vignetteRadius : 0.85;
+            const effVigRadius = (inkStrength > 0.001)
+                ? Math.max(0.24, baseVigRadius * (1.0 - 0.50 * inkStrength))
+                : baseVigRadius;
+            const effVigSoftness = (inkStrength > 0.001) ? (0.45 + 0.12 * inkStrength) : 0.45;
             const vigColorHex = (typeof vignetteColor !== 'undefined') ? vignetteColor : '#020617';
 
             const warpEnabled = (typeof waterWarpEnabled !== 'undefined' && waterWarpEnabled) || mode === 'warp_refraction';
@@ -916,8 +1396,25 @@
                 this._lastVigColorHex = vigColorHex;
                 hexToRgbInto(vigColorHex, this._vigColorVec);
             }
+            if (inkStrength > 0.001) {
+                this._effVigColorVec[0] = this._vigColorVec[0] + (_INK_VIG_RGB[0] - this._vigColorVec[0]) * inkStrength;
+                this._effVigColorVec[1] = this._vigColorVec[1] + (_INK_VIG_RGB[1] - this._vigColorVec[1]) * inkStrength;
+                this._effVigColorVec[2] = this._vigColorVec[2] + (_INK_VIG_RGB[2] - this._vigColorVec[2]) * inkStrength;
+                const pUVx = Math.max(0.0, Math.min(1.0, psx / Math.max(1, width)));
+                const pUVy = Math.max(0.0, Math.min(1.0, psy / Math.max(1, height)));
+                this._vigCenterVec[0] = 0.5 + (pUVx - 0.5) * inkStrength;
+                this._vigCenterVec[1] = 0.5 + (pUVy - 0.5) * inkStrength;
+            } else {
+                this._effVigColorVec[0] = this._vigColorVec[0];
+                this._effVigColorVec[1] = this._vigColorVec[1];
+                this._effVigColorVec[2] = this._vigColorVec[2];
+                this._vigCenterVec[0] = 0.5;
+                this._vigCenterVec[1] = 0.5;
+            }
 
-            const hasVignetteSprite = this._updateVignetteSprite(width, height, effVigIntensity, vigRadius, vigColorHex);
+            const effVigColorStr = (inkStrength > 0.45) ? '#03010a' : vigColorHex;
+            const hasVignetteSprite = this._updateVignetteSprite(width, height, effVigIntensity, baseVigRadius, effVigColorStr);
+            this._updateHeadInkShader(width, height, safeDt, psx, psy, inkStrength, inkState);
 
             if (this.unifiedOceanicFilter && this.unifiedOceanicFilter.uniforms) {
                 const u = this.unifiedOceanicFilter.uniforms;
@@ -928,10 +1425,11 @@
                 u.uWarpFrequency = warpFreq;
 
                 u.uVigIntensity = (effVigIntensity > 0.001) ? Math.min(1.0, effVigIntensity) : 0.0;
-                u.uVigRadius = vigRadius;
-                u.uVigSoftness = 0.45;
+                u.uVigRadius = effVigRadius;
+                u.uVigSoftness = effVigSoftness;
                 u.uApplyVignette = hasVignetteSprite ? 0.0 : 1.0;
-                u.uVigColor = this._vigColorVec;
+                u.uVigColor = this._effVigColorVec;
+                u.uVigCenter = this._vigCenterVec;
 
                 if (!filtersEnabled || mode === 'none') {
                     u.uGamma = 1.0;
@@ -973,9 +1471,10 @@
                     if (effVigIntensity > 0.001) {
                         this.vignetteFilter.enabled = true;
                         this.vignetteFilter.uniforms.uIntensity = Math.min(1.0, effVigIntensity);
-                        this.vignetteFilter.uniforms.uRadius = vigRadius;
-                        this.vignetteFilter.uniforms.uSoftness = 0.45;
-                        this.vignetteFilter.uniforms.uColor = this._vigColorVec;
+                        this.vignetteFilter.uniforms.uRadius = effVigRadius;
+                        this.vignetteFilter.uniforms.uSoftness = effVigSoftness;
+                        this.vignetteFilter.uniforms.uColor = this._effVigColorVec;
+                        this.vignetteFilter.uniforms.uVigCenter = this._vigCenterVec;
                         this.vignetteFilter.uniforms.uResolution = this._resVec;
                     } else {
                         this.vignetteFilter.enabled = false;
@@ -1109,22 +1608,24 @@
                     if (titleEl) {
                         let deployName = 'Random FFA Enemy (T0)';
                         const pType = (typeof placementEntityType !== 'undefined') ? placementEntityType : '';
+                        const isPropType = (pType === 'mineral' || pType === 'mine' || pType === 'dodgeball');
                         if (pType === 'mineral') deployName = 'Mineral Deposit (15 HP)';
                         else if (pType === 'mine') deployName = 'Naval Mine (Explosive • 8 Prongs)';
                         else if (pType === 'mothership') deployName = 'Mothership Boss (T3, Non-Mission)';
                         else if (pType === 'robowhale') deployName = 'Robowhale (Tier 1)';
-                        else if (pType === 'robowhale_noai') deployName = 'Robowhale (No AI / Dummy Target)';
                         else if (pType === 'robowhale_t2') deployName = 'Tier 2 Robowhale [Lv 10, 2 HP]';
                         else if (pType === 'robowhale_t3') deployName = 'Tier 3 Robowhale [Lv 20, 3 HP]';
-                        else if (pType === 'ffa_noai') deployName = 'FFA Bot (No AI / Dummy Target)';
                         else if (pType === 'reinforcement') deployName = 'reinforcmentAI (T1 • 100s Default)';
                         else if (pType === 'friendly') deployName = 'Friendly AI (T1)';
                         else if (pType === 'enemy') deployName = 'Enemy AI (T2)';
                         else if (pType === 'zombie') deployName = 'Undead Zombie (T4 • Infectious)';
-                        else if (pType === 'squid') deployName = 'Squid (Physics • 5 Arms, 2 Tentacles)';
+                        else if (pType === 'squid') deployName = 'Squid (Utility AI • 5 Arms, 2 Tentacles)';
                         else if (pType === 'dodgeball') deployName = 'Dodgeball (Neutral / Team Combat Ball)';
                         else if (pType === 'dodgeball_team1') deployName = 'DodgeballAI (Team 1 • Blue)';
                         else if (pType === 'dodgeball_team2') deployName = 'DodgeballAI (Team 2 • Red)';
+                        if (!isPropType && typeof placementEntityNoAI !== 'undefined' && placementEntityNoAI) {
+                            deployName += ' [No AI]';
+                        }
                         titleEl.textContent = `Multi-Deploy: ${deployName}`;
                     }
                 }
@@ -1340,6 +1841,20 @@
                 this._vignetteTexture.destroy(true);
                 this._vignetteTexture = null;
             }
+            if (this._inkScreenMesh) {
+                if (this._inkScreenMesh.parent) this._inkScreenMesh.parent.removeChild(this._inkScreenMesh);
+                if (typeof this._inkScreenMesh.destroy === 'function') this._inkScreenMesh.destroy();
+                this._inkScreenMesh = null;
+            }
+            if (this._inkScreenGeom && typeof this._inkScreenGeom.destroy === 'function') {
+                this._inkScreenGeom.destroy();
+                this._inkScreenGeom = null;
+            }
+            if (this._inkScreenProgram && typeof this._inkScreenProgram.destroy === 'function') {
+                this._inkScreenProgram.destroy();
+            }
+            this._inkScreenProgram = null;
+            this._inkScreenShader = null;
             if (this.causticSprite1) {
                 if (this.causticSprite1.parent) this.causticSprite1.parent.removeChild(this.causticSprite1);
                 this.causticSprite1.destroy();

@@ -348,6 +348,83 @@ assert.strictEqual(mockMovingLayer.filters, null, 'Daze distance blur filter com
 global.player = null;
 console.log('PASS: Native WebGL GLSL Vignette Shader (+40% daze boost) & Daze Distance Blur verified.');
 
+// Verify Whale Head-Ink Screen Overlay (Physics + Cartoon GLSL Shader, No Static Sprites, No Player-Motion Shifting)
+global.vignetteIntensity = 0.40;
+global.vignetteRadius = 0.85;
+global.vignetteColor = '#020617';
+global.player = {
+    isDead: false,
+    isSquid: false,
+    x: 500,
+    y: 500,
+    vx: 0,
+    vy: 0,
+    angle: 0,
+    inkedSegments: [{ active: true, holdTimer: 4.0, dissolveTimer: 0.0, slideDir: 1, seed: 0.35 }]
+};
+// Frame 1: staggered fast splat-in starts partially + vignette strengthens centered around player
+overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
+const inkFrame1VigI = overlayMgr.unifiedOceanicFilter ? overlayMgr.unifiedOceanicFilter.uniforms.uVigIntensity : overlayMgr.vignetteFilter.uniforms.uIntensity;
+const inkFrame1VigR = overlayMgr.unifiedOceanicFilter ? overlayMgr.unifiedOceanicFilter.uniforms.uVigRadius : overlayMgr.vignetteFilter.uniforms.uRadius;
+assert.ok(inkFrame1VigI > 0.55, 'Head ink strengthens vignette immediately upon impact');
+assert.ok(inkFrame1VigR < 0.85, 'Head ink tightens vignette radius around player');
+assert.ok(overlayMgr._inkScreenMesh && overlayMgr._inkScreenMesh.visible === true && !overlayMgr._inkBlotchSprites, 'Head ink renders via live WebGL PIXI.Mesh shader (zero static sprites)');
+const shaderU = overlayMgr._inkScreenShader.uniforms;
+assert.ok(Math.abs(shaderU.uPlayerUV[0] - (640 / 1920)) < 0.01 && Math.abs(shaderU.uPlayerUV[1] - (420 / 1080)) < 0.01, 'Shader centers distance darkening on player UV coordinates');
+const earlyActiveGlobs = overlayMgr._inkGlobs.filter(g => g.radius > 0.002).length;
+assert.ok(earlyActiveGlobs > 0 && earlyActiveGlobs < overlayMgr._inkGlobs.length, 'Physics ink globs splash on gradually in staggered fast sequence (' + earlyActiveGlobs + '/' + overlayMgr._inkGlobs.length + ')');
+
+// Step through fast splat-on completion
+for (let f = 0; f < 25; f++) {
+    overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
+}
+const fullActiveGlobs = overlayMgr._inkGlobs.filter(g => g.radius > 0.002).length;
+assert.strictEqual(fullActiveGlobs, overlayMgr._inkGlobs.length, 'All ' + overlayMgr._inkGlobs.length + ' liquid ink physics globs land smoothly');
+const preMotionGlobX0 = overlayMgr._inkGlobs[0].x;
+const preMotionGlobY0 = overlayMgr._inkGlobs[0].y;
+
+// Verify player motion does NOT alter ink glob positions (run same physics dt with huge player velocity)
+global.player.vx = 820;
+global.player.vy = -440;
+global.player.x += 200;
+global.player.y -= 120;
+overlayMgr.updateScreenOverlay(1920, 1080, 0.032, 640, 420);
+const movingGlobX0 = overlayMgr._inkGlobs[0].x;
+const movingGlobY0 = overlayMgr._inkGlobs[0].y;
+assert.ok(Math.abs(movingGlobX0 - preMotionGlobX0) < 0.025 && Math.abs(movingGlobY0 - preMotionGlobY0) < 0.025, 'Ink globs obey internal splash/gravity physics without player-motion shifting');
+for (let f = 0; f < 45; f++) {
+    overlayMgr.updateScreenOverlay(1920, 1080, 0.032, 640, 420);
+}
+assert.ok(overlayMgr._inkGlobs[0].y > preMotionGlobY0, 'Gravity creep slowly slides settled ink globs downward over hold phase');
+
+// Wear-off phase: directional wipe impulse + shader evaporation dissolve
+const preWipeR0 = overlayMgr._inkGlobs[0].radius;
+const preWipeX1 = overlayMgr._inkGlobs[1].x;
+global.player.vx = 0;
+global.player.vy = 0;
+global.player.inkedSegments[0].holdTimer = 0.0;
+global.player.inkedSegments[0].dissolveTimer = 0.55;
+overlayMgr.updateScreenOverlay(1920, 1080, 0.032, 640, 420);
+assert.ok(shaderU.uDissolve > 0.5, 'Shader receives dissolve progress for procedural fBm evaporation');
+assert.ok(overlayMgr._inkGlobs[0].radius < preWipeR0 && overlayMgr._inkGlobs[1].x > preWipeX1, 'Physics globs shrink and wipe away across screen during wear-off dissolve');
+
+// Complete wear-off & verify squid exclusion + clean reset
+global.player.inkedSegments[0].dissolveTimer = 1.0;
+global.player.inkedSegments[0].active = false;
+overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
+assert.strictEqual(overlayMgr._inkScreenMesh.visible, false, 'Ink shader mesh hides cleanly once ink wears off');
+assert.strictEqual(shaderU.uStrength, 0.0, 'Ink shader uStrength resets to 0 when idle');
+const postInkVigI = overlayMgr.unifiedOceanicFilter ? overlayMgr.unifiedOceanicFilter.uniforms.uVigIntensity : overlayMgr.vignetteFilter.uniforms.uIntensity;
+assert.ok(Math.abs(postInkVigI - 0.40) < 0.001, 'Vignette restores baseline intensity after ink wears off');
+
+global.player.isSquid = true;
+global.player.inkedSegments[0].active = true;
+global.player.inkedSegments[0].holdTimer = 4.0;
+overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
+assert.strictEqual(overlayMgr._inkScreenMesh.visible, false, 'Squid player never activates whale head-ink screen shader');
+global.player = null;
+console.log('PASS: Whale Head-Ink Shader & Physics Overlay (Cartoon GLSL Metaballs, Splat-On, Gravity Drip, Evaporate+Wipe, Vignette & Distance Darkening) verified.');
+
 // Test Water Warp Shader Filter configuration
 global.waterWarpEnabled = true;
 global.waterWarpStrength = 0.85;

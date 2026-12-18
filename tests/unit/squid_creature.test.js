@@ -9,7 +9,8 @@ function registerTests(ctx) {
     uiBox.globalThis = uiBox;
     vm.runInNewContext(settingsUiCode, uiBox);
     const tabsHtml = (typeof uiBox.renderSettingsTabsHtml === 'function') ? uiBox.renderSettingsTabsHtml() : '';
-    testAssert(tabsHtml.includes('id="spawnEntityLevelWrap"') && tabsHtml.includes('id="slSpawnEntityLevel"'), 'Spawn menu renders shared Entity Level slider (1-20) for whales and squids');
+    testAssert(tabsHtml.includes('id="spawnEntityLevelWrap"') && tabsHtml.includes('id="slSpawnEntityLevel"') && tabsHtml.includes('id="btnSpawnNoAI"'), 'Spawn menu renders shared Entity Level slider (1-20) with No AI button next to it');
+    testAssert(!tabsHtml.includes('value="ffa_noai"') && !tabsHtml.includes('value="robowhale_noai"') && !tabsHtml.includes('No AI / Dummy Target'), 'Spawn menu removes standalone No AI dropdown entries in favor of the No AI toggle');
     testAssert(tabsHtml.includes('id="selPlayerModel"') && tabsHtml.includes('value="SQUID"'), 'Cosmetics tab includes playable Squid option in Player Model selector');
     vm.runInContext(`(() => {
         setGameMode('FFA');
@@ -56,7 +57,7 @@ function registerTests(ctx) {
         // 3. Active Ink Jet Stream & Prepared Hiding Hooks
         testAssert(sqA.inkSacCapacity === 100 && sqA.inkSacCharge === 100 && sqA.inkSacIntact === true, 'Squid ink sac state prepared');
         testAssert(sqA.isShootingInk === false && sqA.isHiding === false && sqA.camoAlpha === 1.0, 'Ink shooting and hiding are inactive by default');
-        testAssert(sqA.canShootInk() === true && sqA.ink === 1.0 && sqA.inkState === 'IDLE' && sqA.enterHideState() === false, 'Forward idle squid can shoot ink and hide stub remains deferred');
+        testAssert(sqA.canShootInk() === true && Math.abs(sqA.maxInk - 0.70) < 1e-6 && Math.abs(sqA.ink - 0.70) < 1e-6 && sqA.inkState === 'IDLE' && sqA.enterHideState() === false, 'Forward idle squid initializes 0.70 max ink, can shoot ink, and hide stub remains deferred');
         testAssert(Number.isFinite(sqA.inkSiphonSocket.x) && Number.isFinite(sqA.inkSiphonSocket.y), 'Ink siphon socket transform is tracked');
 
         // 4. Fin & Sub-lethal Mantle Severing + Tentacle Club & Arm Severing
@@ -192,19 +193,42 @@ function registerTests(ctx) {
         }
         entities = [];
 
-        // 8. Squids Do Not Spawn Naturally; Manual Spawn Only + Dodgeball Purge
-        setGameMode('FFA');
+        // 8. Natural Squid Spawning by Map Size (Small=1, Medium=2, Large=3 in all modes except Dodgeball)
         faunaEnabled = true;
         faunaSquidsEnabled = true;
-        initEnvironment(3400);
-        testAssert(envSquids.length === 0, 'FFA initEnvironment does NOT spawn squids naturally');
+        const spawnCheckModes = ['FFA', 'TDM', 'HARVEST', 'INFECTION', 'ROBO'];
+        for (let m = 0; m < spawnCheckModes.length; m++) {
+            setGameMode(spawnCheckModes[m]);
+            initEnvironment(2200);
+            testAssert(envSquids.length === 1 && envSquids[0].hasAI && envSquids[0].locomotionEnabled && !envSquids[0].isManual, spawnCheckModes[m] + ' small map spawns 1 natural AI squid');
+            initEnvironment(3400);
+            testAssert(envSquids.length === 2, spawnCheckModes[m] + ' medium map spawns 2 natural AI squids');
+            initEnvironment(4800);
+            testAssert(envSquids.length === 3, spawnCheckModes[m] + ' large map spawns 3 natural AI squids');
+        }
 
+        setGameMode('FFA');
+        initEnvironment(2200);
+        const naturalSq = envSquids[0];
         const manualSq = spawnSquid(500, 500, { isManual: true });
-        testAssert(envSquids.length === 1 && envSquids[0] === manualSq, 'Manual spawnSquid spawns squid on demand');
+        testAssert(envSquids.length === 2 && envSquids[1] === manualSq, 'Manual spawnSquid appends squid alongside natural map squids');
+        killSquidWithTusk(manualSq, null);
+        testAssert(squidRespawnQueue.length === 0, 'Manual squid does not queue natural respawn');
+        killSquidWithTusk(naturalSq, null);
+        testAssert(squidRespawnQueue.length === 1, 'Natural squid death queues replacement respawn');
+        updateSquidRespawns(25.0);
+        testAssert(envSquids.length === 1 && squidRespawnQueue.length === 0, 'updateSquidRespawns restores small-map squid count to 1');
+
+        faunaSquidsEnabled = false;
+        initEnvironment(4800);
+        testAssert(envSquids.length === 0, 'faunaSquidsEnabled=false prevents natural squid spawning');
+        faunaSquidsEnabled = true;
 
         setGameMode('DODGEBALL');
         initEnvironment(2200);
-        testAssert(envSquids.length === 0, 'Dodgeball mode purges envSquids');
+        testAssert(envSquids.length === 0, 'Dodgeball mode spawns 0 squids and purges envSquids');
+        initEnvironment(4800);
+        testAssert(envSquids.length === 0, 'Dodgeball mode never spawns squids even on large arena sizes');
         setGameMode('FFA');
         ARENA_SIZE = 3400;
         ARENA_WIDTH = 3400;
@@ -713,7 +737,7 @@ function registerTests(ctx) {
         for (let s = 0; s < 35; s++) {
             sqInk.update(0.02, 2.0 + s * 0.02, 5000, []); // 0.70s total
         }
-        testAssert(sqInk.inkState === 'SPRAYING' && sqInk.isShootingInk === true && sqInk.ink < 0.96 && inkParticles.length >= 4, 'After 0.4s prime, squid enters SPRAYING, drains ink, and emits rapid ink cloud stream');
+        testAssert(sqInk.inkState === 'SPRAYING' && sqInk.isShootingInk === true && sqInk.ink < sqInk.maxInk * 0.96 && inkParticles.length >= 4, 'After 0.4s prime, squid enters SPRAYING, drains ink, and emits rapid ink cloud stream');
         const firstInk = inkParticles.find(p => p.kind === 'cloud') || inkParticles[0];
         const hasStreakDash = inkParticles.some(p => p.kind === 'streak');
         const inkInitRadius = firstInk.radius;
@@ -920,18 +944,26 @@ function registerTests(ctx) {
                 const holdCircles = detailCalls.filter(c => c.op === 'circle');
                 testAssert(mockNg.bodyFxGfx.visible === true && holdCircles.length >= 6 && detailCalls.some(c => c.op === 'beginFill' && c.c === 0x060310 && Math.abs(c.a - 0.92) < 0.05), 'PixiWhaleDetails draws dark indigo-black ink splotches on inked segments');
 
-                // Mid-slide/dissolve (~4.5s total -> dissolveP = 0.5): blotches shift & fade smoothly
+                // Mid-slide/dissolve (~4.5s total -> dissolveP = 0.5): blotches shift & fade smoothly while emitting black droplets gradually
+                const activeInkedCount = victim.inkedSegments.filter(s => s && s.active).length;
+                bloodDroplets = [];
                 victim.updateSegmentInk(4.5);
                 detailCalls.length = 0;
                 PixiWhaleMeshRenderer.prototype._syncBodyDetails.call(mockWr, mockNg, victim, workN, tangs, workN, workN, workN.length, 0x38bdf8);
                 const midDissolveFill = detailCalls.find(c => c.op === 'beginFill' && c.c === 0x060310);
-                testAssert(victim.inkedSegments[7].holdTimer === 0 && victim.inkedSegments[7].dissolveTimer > 0.4 && Boolean(midDissolveFill && midDissolveFill.a < 0.65), 'After 4s hold, ink enters 1s slide-off & dissolve animation with fading opacity');
+                const midDropCount = bloodDroplets.length;
+                testAssert(victim.inkedSegments[7].holdTimer === 0 && victim.inkedSegments[7].dissolveTimer > 0.4 && Boolean(midDissolveFill && midDissolveFill.a < 0.65) && midDropCount >= activeInkedCount && midDropCount < activeInkedCount * 6, 'After 4s hold, ink enters 1s slide-off & dissolve animation with fading opacity and gradual droplet shedding');
 
-                // Finishing the 1s dissolve (total >= 5.0s) clears ink and emits black blood FX
-                bloodDroplets = [];
-                victim.updateSegmentInk(0.6);
-                const hasBlackBlood = bloodDroplets.length >= 6 && bloodDroplets.every(d => d && (d.color === '#09090b' || d.color === '#0f0714' || d.color === '#171717'));
-                testAssert(!victim.inkedSegments[7].active && !victim.inkedSegments[8].active && hasBlackBlood, 'Completing the 1s ink slide/dissolve clears splotches and creates black blood FX');
+                // Step-by-step across remaining dissolve: black blood FX comes off progressively across frames instead of all at once
+                const stepCounts = [];
+                for (let s = 0; s < 6; s++) {
+                    const before = bloodDroplets.length;
+                    victim.updateSegmentInk(0.1);
+                    stepCounts.push(bloodDroplets.length - before);
+                }
+                const nonZeroSteps = stepCounts.filter(c => c > 0).length;
+                const hasBlackBlood = bloodDroplets.length === activeInkedCount * 6 && bloodDroplets.every(d => d && (d.color === '#09090b' || d.color === '#0f0714' || d.color === '#171717'));
+                testAssert(!victim.inkedSegments[7].active && !victim.inkedSegments[8].active && nonZeroSteps >= 2 && hasBlackBlood, 'Completing the 1s ink slide/dissolve clears splotches while shedding black blood FX gradually across frames');
             }
 
             // Head Inked Status Effect + DefaultAI focus loss & side-to-side shake-off
@@ -981,6 +1013,588 @@ function registerTests(ctx) {
             const noticed = AIDefault.checkSquidInkAvoidance(scout, 0.016, { chance: 1.0 });
             const turnedAwayFromSquid = Math.abs(normalizeAngle(scout.targetAngle - 0)) < 1.1; // Heading away from squid (+x) instead of PI (-x)
             testAssert(missed === false && dupRoll === false && noticed === true && turnedAwayFromSquid && scout.dashWindupTimer === 0, 'DefaultAI rolls once per squid prime windup and turns head around / cancels lunge when noticing imminent ink');
+        }
+
+        // 14. Dashing Whale Ink Disorientation, Ink Capacity/Range Tuning, DefaultAI Cloud Avoidance,
+        //     Dynamic Ink Tank Hose & Refill-Only Pulse, and Boost-to-Eat Mantle Continuity & Facing Gate
+        {
+            // 14a. Dashing Whale Ink Disorientation + Cooldown Guard
+            const dasher = new Narwhal(false, 1500, 1500, 'Dasher', 'DEFAULT', false, 0);
+            dasher.invulnTimer = 0;
+            dasher.isDashing = true;
+            dasher.angle = 0;
+            dasher.vx = 600;
+            dasher.vy = 0;
+            dasher.buildInitialSpine();
+            const preSpeed = Math.hypot(dasher.vx, dasher.vy);
+            entities = [dasher];
+            inkParticles = [
+                new InkCloudParticle(dasher.nodes[2].x, dasher.nodes[2].y, 0, 0, 12, 1.5, 'cloud', 0)
+            ];
+            resolveCollisions();
+            const postSpeed = Math.hypot(dasher.vx, dasher.vy);
+            const headingShiftDeg = Math.abs(normalizeAngle(dasher.angle - 0)) * (180 / Math.PI);
+            const velAngleShiftDeg = Math.abs(normalizeAngle(Math.atan2(dasher.vy, dasher.vx) - 0)) * (180 / Math.PI);
+            testAssert(
+                headingShiftDeg >= 24.9 && headingShiftDeg <= 60.1 &&
+                velAngleShiftDeg >= 24.9 && velAngleShiftDeg <= 60.1 &&
+                Math.abs(postSpeed - preSpeed) < 1e-6 &&
+                dasher.inkDisorientCooldown > 0.3,
+                'Ink hit on dashing whale applies 25-60 deg deflection to heading & velocity while preserving dash speed and setting cooldown'
+            );
+
+            // Second immediate overlapping puff must NOT re-spin whale while cooldown active
+            const angleAfterFirstHit = dasher.angle;
+            inkParticles.push(new InkCloudParticle(dasher.nodes[3].x, dasher.nodes[3].y, 0, 0, 12, 1.5, 'cloud', 1));
+            resolveCollisions();
+            testAssert(Math.abs(normalizeAngle(dasher.angle - angleAfterFirstHit)) < 1e-9, 'inkDisorientCooldown prevents overlapping ink puffs from repeatedly spinning dashing whale');
+
+            // 14b. Ink Capacity (0.70) & Emission Range (1.05x max, 80-100% distribution)
+            const sqRange = new Squid(1200, 1200, { isPlayer: true, level: 1, angle: 0 });
+            sqRange.vx = 0; sqRange.vy = 0;
+            inkParticles = [];
+            let minCloudSpd = Infinity, maxCloudSpd = 0;
+            const expectedMinSpd = 576 * 1.05 * 0.80 * sqRange.scale;
+            const expectedMaxSpd = 576 * 1.05 * 1.00 * sqRange.scale;
+            for (let s = 0; s < 40; s++) {
+                const puff = sqRange.shootInk();
+                const spd = Math.hypot(puff.vx, puff.vy);
+                if (spd < minCloudSpd) minCloudSpd = spd;
+                if (spd > maxCloudSpd) maxCloudSpd = spd;
+            }
+            testAssert(
+                Math.abs(sqRange.maxInk - 0.70) < 1e-6 &&
+                minCloudSpd >= expectedMinSpd - 1e-6 &&
+                maxCloudSpd <= expectedMaxSpd + 1e-6 &&
+                maxCloudSpd > 576 * sqRange.scale * 0.85,
+                'Squid ink maxInk is 0.70 (-30%) and emitted clouds span 80-100% of 1.05x max range speed'
+            );
+
+            // 14c. DefaultAI Ink Cloud Avoidance (zero-alloc steering around plumes)
+            const navBot = new Narwhal(false, 1000, 1000, 'NavBot', 'DEFAULT', false, 0);
+            navBot.invulnTimer = 0;
+            navBot.angle = 0;
+            navBot.targetAngle = 0;
+            navBot.dashWindupTimer = 0.2;
+            inkParticles = [];
+            testAssert(AIDefault.applyInkCloudAvoidance(navBot, 0.016) === false, 'DefaultAI ink cloud avoidance returns false when ink pool is empty');
+            inkParticles = [new InkCloudParticle(1110, 1004, 0, 0, 32, 2.0, 'cloud', 0)];
+            const steered = AIDefault.applyInkCloudAvoidance(navBot, 0.016);
+            testAssert(
+                steered === true && Math.abs(normalizeAngle(navBot.targetAngle - 0)) > 0.25 && navBot.dashWindupTimer === 0,
+                'DefaultAI actively steers around nearby ink cloud and cancels dash windup into plume'
+            );
+
+            // 14d. Dynamic Ink Tank Hose Endpoint Continuity & Refill-Only Pulse Animation
+            if (typeof PixiSquidRenderer === 'function') {
+                const hoseCalls = [];
+                const mockHg = {
+                    lineStyle(w, c, a) { hoseCalls.push({ op: 'lineStyle', w, c, a }); },
+                    beginFill(c, a) { hoseCalls.push({ op: 'beginFill', c, a }); },
+                    endFill() {},
+                    drawPolygon(pts) {
+                        const arr = Array.from(pts);
+                        hoseCalls.push({ op: 'poly', x0: arr[0], y0: arr[1], len: arr.length });
+                    },
+                    moveTo(x, y) { hoseCalls.push({ op: 'moveTo', x, y }); },
+                    lineTo(x, y) { hoseCalls.push({ op: 'lineTo', x, y }); }
+                };
+                const sqHose = new Squid(600, 600, { isPlayer: true, level: 4, angle: Math.PI * 0.5 });
+                sqHose.ink = 0.35;
+                sqHose.inkState = 'IDLE';
+                sqHose.updateInkAndHideState(0.05, false);
+                const refillPhase1 = sqHose._inkFlowPhase;
+                testAssert(sqHose._inkFlowDir === 1, 'Refilling squid sets _inkFlowDir === 1');
+
+                hoseCalls.length = 0;
+                PixiSquidRenderer.drawSquidInkHoseHUD(mockHg, sqHose, sqHose.x + 36, sqHose.y - 19.8, 12.6, 39.6, 0.90);
+                const refillPoly = hoseCalls.find(c => c.op === 'poly');
+                const headDrawR = sqHose.radius * 0.92;
+                const distFromHeadEdge = refillPoly ? (Math.hypot(refillPoly.x0 - sqHose.x, refillPoly.y0 - sqHose.y) - headDrawR) : 999;
+                const hasRefillFlow = hoseCalls.some(c => c.op === 'lineStyle' && c.c === 0x7e22ce);
+                testAssert(
+                    Boolean(refillPoly) && distFromHeadEdge >= 0.5 && distFromHeadEdge <= 4.0 && hasRefillFlow,
+                    'Dynamic ink hose anchors just outside squid head and draws traveling pulse while refilling'
+                );
+
+                // During SPRAYING (discharging): flow dir must be 0, phase paused, and NO pulse drawn
+                sqHose.inkState = 'SPRAYING';
+                sqHose.updateInkAndHideState(0.05, true);
+                hoseCalls.length = 0;
+                PixiSquidRenderer.drawSquidInkHoseHUD(mockHg, sqHose, sqHose.x + 36, sqHose.y - 19.8, 12.6, 39.6, 0.90);
+                const hasSprayPulse = hoseCalls.some(c => c.op === 'lineStyle' && (c.c === 0x7e22ce || c.c === 0xc084fc));
+                testAssert(
+                    sqHose._inkFlowDir === 0 && Math.abs(sqHose._inkFlowPhase - refillPhase1) < 1e-9 && !hasSprayPulse,
+                    'Hose fluid-refill animation pauses and hides pulse while discharging (SPRAYING)'
+                );
+
+                // When completely full or empty: NO pulse drawn
+                sqHose.inkState = 'IDLE';
+                sqHose.ink = sqHose.maxInk;
+                hoseCalls.length = 0;
+                PixiSquidRenderer.drawSquidInkHoseHUD(mockHg, sqHose, sqHose.x + 36, sqHose.y - 19.8, 12.6, 39.6, 0.90);
+                const hasFullPulse = hoseCalls.some(c => c.op === 'lineStyle' && c.c === 0x7e22ce);
+                sqHose.ink = 0;
+                hoseCalls.length = 0;
+                PixiSquidRenderer.drawSquidInkHoseHUD(mockHg, sqHose, sqHose.x + 36, sqHose.y - 19.8, 12.6, 39.6, 0.90);
+                const hasEmptyPulse = hoseCalls.some(c => c.op === 'lineStyle' && c.c === 0x7e22ce);
+                testAssert(!hasFullPulse && !hasEmptyPulse, 'Hose hides refill pulse when tank is completely full or completely empty');
+            }
+
+            // 14e. Boost-to-Eat Mantle Continuity & Strict Oral Facing Gate
+            envFish = [];
+            envCrabs = [];
+            const sqGate = new Squid(2000, 2000, { isPlayer: true, level: 2, angle: 0 }); // oral faces +X, mantle faces -X
+            player = sqGate;
+            entities = [sqGate];
+            const rearFish = {
+                x: 1962, y: 2004, angle: 0, targetAngle: 0,
+                radius: 8, segSpacing: 8, baseCruiseSpeed: 0, currSpeed: 0,
+                tailPhase: 0, wiggleRate: 5, frightIntensity: 0, isDead: false,
+                spine: [{ x: 1962, y: 2004, radius: 8, angle: 0 }]
+            };
+            envFish.push(rearFish);
+            camera.x = 0; camera.y = 0;
+            mouse.x = sqGate.x + 400; mouse.y = sqGate.y;
+            isInputDashing = false;
+            isInputRetracting = false;
+            sqGate.update(0.016, 0, 5000, []);
+            testAssert(sqGate._grabState.active === false && sqGate.primedTarget === null, 'Strict facing gate rejects grabbing or priming fauna on squid mantle side');
+
+            // Boost mantle-first into prey -> sets mantleBrushTimer / postBoostEatBlend without eating;
+            // then stop boosting and reorient toward prey -> smoothly enters grab/eat once oral faces prey
+            sqGate.angle = 0;
+            sqGate.isBoosting = true;
+            sqGate.isReorienting = false;
+            sqGate._flippedForDash = true;
+            sqGate._syncBodyNodes();
+            const mNode1 = sqGate.mantleNodes[1];
+            rearFish.x = mNode1.x; rearFish.y = mNode1.y + 4;
+            rearFish.spine[0].x = rearFish.x; rearFish.spine[0].y = rearFish.y;
+            isInputDashing = true;
+            mouse.x = sqGate.x - 400; mouse.y = sqGate.y; // Boosting mantle-first (-X) toward rearFish
+            sqGate.update(0.016, 0.05, 5000, []);
+            testAssert(
+                sqGate._grabState.active === false && sqGate.mantleBrushTimer > 0.25 && sqGate.mantleBrushTarget === rearFish && sqGate.postBoostEatBlend > 0.2,
+                'Boosting mantle contact triggers brush continuity state without snapping into eating'
+            );
+
+            // Release boost and aim cursor toward rearFish (-X): squid flips around, maintains continuity blend while turning, then snatches once facing gate passes
+            isInputDashing = false;
+            mouse.x = rearFish.x; mouse.y = rearFish.y;
+            let sawMidTurnContinuity = false;
+            let grabbedAfterTurn = false;
+            for (let step = 0; step < 50; step++) {
+                mouse.x = rearFish.x; mouse.y = rearFish.y;
+                sqGate.update(0.02, 0.1 + step * 0.02, 5000, []);
+                if (!sqGate._grabState.active && sqGate.postBoostEatBlend > 0.1) {
+                    sawMidTurnContinuity = true;
+                }
+                if (sqGate._grabState.active) {
+                    grabbedAfterTurn = true;
+                    break;
+                }
+            }
+            testAssert(sawMidTurnContinuity && grabbedAfterTurn, 'Releasing boost after mantle brush blends smoothly through turn and snatches prey once oral facing gate passes');
+        }
+
+        // 15. Squid Utility AI: Staggered Cadence, Inertia Bonus, PATROL, HUNT_AMBUSH, FLEE_BOOST, HIDE_OBSTACLE, INK_ESCAPE
+        if (typeof AISquid === 'object' && AISquid) {
+            const origObsSetting = (typeof obstacleSetting !== 'undefined') ? obstacleSetting : 'on';
+            if (typeof obstacleSetting !== 'undefined') obstacleSetting = 'on';
+            const origObstacles = Array.isArray(obstacles) ? obstacles.slice() : [];
+            if (typeof projectileManager !== 'undefined' && projectileManager && Array.isArray(projectileManager.projectiles)) projectileManager.projectiles.length = 0;
+            if (typeof dodgeballs !== 'undefined' && Array.isArray(dodgeballs)) dodgeballs.length = 0;
+            if (typeof navalMines !== 'undefined' && Array.isArray(navalMines)) navalMines.length = 0;
+            obstacles = [];
+            entities = [];
+            envFish = [];
+            envCrabs = [];
+            envSquids = [];
+            inkParticles = [];
+
+            // 15a. Opt-in hasAI / spawnSquid({ isManual: true }), PATROL baseline & zero-alloc flat state
+            const aiSq = spawnSquid(1000, 1000, { isManual: true, level: 2, angle: 0 });
+            testAssert(
+                aiSq.hasAI === true && aiSq.locomotionEnabled === true &&
+                aiSq.aiDecisionTimer >= 0 && aiSq.aiDecisionTimer <= 0.32 &&
+                aiSq.aiState === 'PATROL',
+                'Manual/AI squid enables Utility AI with staggered initial decision timer and PATROL default'
+            );
+            aiSq.aiDecisionTimer = 0;
+            const patrolAction = AISquid.evaluateUtility(aiSq, 3400, { candidateEntities: [], obstacles: [] });
+            testAssert(
+                patrolAction === 'PATROL' &&
+                Math.abs(aiSq.aiScorePatrol - 0.20) < 1e-6 &&
+                aiSq.aiScoreHunt === 0 && aiSq.aiScoreFlee === 0 && aiSq.aiScoreHide === 0 && aiSq.aiScoreInk === 0,
+                'PATROL wins with 0.20 baseline when no prey or whale threats are nearby'
+            );
+
+            // 15b. HUNT_AMBUSH with cover approach around blocking SeaObstacle + boost-to-grab
+            const ambushRock = new SeaObstacle('boulder_solid', 1140, 1000, { scale: 1.0 });
+            obstacles = [ambushRock];
+            const ambushFish = {
+                x: 1320, y: 1000, angle: Math.PI, targetAngle: Math.PI,
+                radius: 8, segSpacing: 8, baseCruiseSpeed: 0, currSpeed: 0,
+                tailPhase: 0, wiggleRate: 5, frightIntensity: 0, isDead: false,
+                spine: [{ x: 1320, y: 1000, radius: 8, angle: Math.PI }]
+            };
+            envFish = [ambushFish];
+            aiSq.x = 980; aiSq.y = 1000; aiSq.angle = 0;
+            aiSq.aiDecisionTimer = 0;
+            AISquid.update(aiSq, 0.016, 3400, obstacles, { candidateEntities: [], obstacles });
+            const flankAngle = Math.abs(normalizeAngle(aiSq.aiMoveAngle - 0));
+            testAssert(
+                aiSq.aiState === 'HUNT_AMBUSH' && aiSq.aiScoreHunt > 0.32 && flankAngle > 0.25 && aiSq.wantsBoost === false,
+                'HUNT_AMBUSH routes around blocking SeaObstacle flank edge before dashing'
+            );
+
+            // Clear line-of-sight at strike range -> triggers dash() boost to close gap
+            obstacles = [];
+            aiSq.x = 1130; aiSq.y = 1000; aiSq.angle = 0;
+            AISquid.update(aiSq, 0.016, 3400, [], { candidateEntities: [], obstacles: [] });
+            testAssert(aiSq.wantsBoost === true && aiSq.aiBoostTimer > 0, 'HUNT_AMBUSH calls dash() boost to close final strike gap when LOS is clear');
+            aiSq.wantsBoost = false; aiSq.aiBoostTimer = 0; aiSq.isBoosting = false; aiSq.isReorienting = false; aiSq._flippedForDash = false;
+
+            // 15c. FLEE_BOOST: Whale spotted with safe lead distance & boost charge (no ink/cover priority)
+            envFish = [];
+            const distantWhale = new Narwhal(false, 680, 1000, 'ThreatWhale', 'DEFAULT', false, 0);
+            distantWhale.angle = Math.PI; // facing away so pursuitFactor is low -> FLEE_BOOST beats HIDE_OBSTACLE
+            distantWhale.invulnTimer = 0;
+            entities = [distantWhale];
+            aiSq.x = 1000; aiSq.y = 1000; aiSq.angle = 0;
+            aiSq.ink = 0.0; // low ink so INK_ESCAPE doesn't take over
+            aiSq.fuel = aiSq.maxFuel;
+            aiSq.aiState = 'PATROL';
+            aiSq.aiDecisionTimer = 0;
+            AISquid.update(aiSq, 0.016, 3400, [], { candidateEntities: [distantWhale], obstacles: [] });
+            testAssert(
+                aiSq.aiState === 'FLEE_BOOST' && aiSq.wantsBoost === true && Math.abs(normalizeAngle(aiSq.aiMoveAngle - 0)) < 0.6,
+                'FLEE_BOOST turns away from whale and activates dash() boost when safe lead distance & fuel are available'
+            );
+            aiSq.wantsBoost = false; aiSq.aiBoostTimer = 0; aiSq.isBoosting = false; aiSq.isReorienting = false; aiSq._flippedForDash = false;
+
+            // 15d. HIDE_OBSTACLE: Pursuing whale + nearby SeaObstacle -> shadow-side cover point + enterHideState(obstacle)
+            const hideRock = new SeaObstacle('boulder_solid', 1120, 1000, { scale: 1.0 });
+            obstacles = [hideRock];
+            const chaserWhale = new Narwhal(false, 940, 1000, 'Chaser', 'DEFAULT', false, 0);
+            chaserWhale.angle = 0; // actively heading toward squid
+            chaserWhale.isDashing = true;
+            chaserWhale.invulnTimer = 0;
+            entities = [chaserWhale];
+            aiSq.x = 1190; aiSq.y = 1000; aiSq.angle = 0;
+            aiSq.ink = 0.0; // force cover hide instead of ink
+            aiSq.fuel = 10; aiSq.isBoostLocked = true; // cornered/low fuel
+            aiSq.aiState = 'PATROL';
+            aiSq.aiDecisionTimer = 0;
+            AISquid.computeCoverPoint(aiSq, hideRock, chaserWhale.x, chaserWhale.y);
+            const expectedCoverX = hideRock.x + (hideRock.radius + aiSq.radius + 10 * aiSq.scale);
+            testAssert(Math.abs(aiSq._aiCoverX - expectedCoverX) < 1e-6 && Math.abs(aiSq._aiCoverY - hideRock.y) < 1e-6, 'Shadow-side cover point sits just past obstacle far side opposite whale');
+
+            aiSq.x = expectedCoverX; aiSq.y = hideRock.y;
+            for (let s = 0; s < 12; s++) {
+                aiSq.update(0.05, s * 0.05, 3400, obstacles);
+            }
+            testAssert(
+                aiSq.aiState === 'HIDE_OBSTACLE' && aiSq.isHiding === true && aiSq.hideTarget === hideRock && aiSq.camoAlpha < 0.95,
+                'Pursued squid moves to shadow side of obstacle, clings, and activates enterHideState(obstacle) camouflage'
+            );
+
+            // 15e. INK_ESCAPE: Pursuing whale in ink range with >= 0.35 ink -> aims siphon, sprays 0.5-0.9s, then transitions to HIDE_OBSTACLE or FLEE_BOOST
+            aiSq.exitHideState();
+            hideRock.x = 1220; hideRock.y = 1160; // Cover rock offset to the side so shot at chaserWhale is clear
+            aiSq.fuel = aiSq.maxFuel; aiSq.isBoostLocked = false;
+            aiSq.ink = aiSq.maxInk; // 0.70 >= 0.35
+            aiSq.inkState = 'IDLE';
+            aiSq.aiInkCooldown = 0;
+            aiSq.isBoosting = false; aiSq.isReorienting = false; aiSq._flippedForDash = false;
+            chaserWhale.x = 1040; chaserWhale.y = 1000; chaserWhale.angle = 0;
+            aiSq.x = 1220; aiSq.y = 1000; aiSq.angle = Math.PI; // Facing chaserWhale (-X)
+            aiSq.aiState = 'PATROL';
+            aiSq.aiDecisionTimer = 0;
+            inkParticles = [];
+
+            let sawInkSpray = false;
+            let brokeToEscapeAfterInk = false;
+            for (let step = 0; step < 95; step++) {
+                aiSq.update(0.02, step * 0.02, 3400, obstacles);
+                if (aiSq.aiState === 'INK_ESCAPE' && aiSq.inkState === 'SPRAYING') {
+                    sawInkSpray = true;
+                }
+                if (sawInkSpray && (aiSq.aiState === 'HIDE_OBSTACLE' || aiSq.aiState === 'FLEE_BOOST')) {
+                    brokeToEscapeAfterInk = true;
+                    break;
+                }
+            }
+            testAssert(sawInkSpray && inkParticles.length > 0 && brokeToEscapeAfterInk, 'INK_ESCAPE fires strategic ink burst toward pursuing whale then immediately transitions to HIDE_OBSTACLE or FLEE_BOOST');
+
+            // 15f. Inertia bonus (+0.12) prevents action flickering near tie
+            const sqInertia = new Squid(1500, 1500, { hasAI: true, angle: 0 });
+            sqInertia.aiState = 'PATROL';
+            const weakFish = { x: 1960, y: 1500, radius: 8, isDead: false, spine: [{ x: 1960, y: 1500, radius: 8 }] };
+            envFish = [weakFish];
+            entities = [];
+            obstacles = [];
+            // At ~460px, preyProximity ~ 1 - 460/700 = 0.343 vs PATROL 0.20 + 0.12 = 0.32 -> check near-tie at 500px (0.286 < 0.32)
+            weakFish.x = 2000; weakFish.spine[0].x = 2000;
+            const heldPatrol = AISquid.evaluateUtility(sqInertia, 3400, { candidateEntities: [], obstacles: [] });
+            testAssert(heldPatrol === 'PATROL' && sqInertia.aiScoreHunt > 0.20 && sqInertia.aiScoreHunt < 0.32, 'Active-action +0.12 inertia bonus prevents jittering when competing score is only marginally above baseline');
+
+            // 15g. Close-range open-water whale approach (< 150px, low ink) still triggers FLEE_BOOST
+            const closeWhale = new Narwhal(false, 1000, 1000, 'ClosePlayer', 'DEFAULT', false, 1);
+            closeWhale.invulnTimer = 0; closeWhale.angle = 0; closeWhale.buildInitialSpine();
+            entities = [closeWhale];
+            obstacles = [];
+            inkParticles = [];
+            const sqCloseFlee = spawnSquid(1140, 1000, { isManual: true, level: 1, angle: 0 });
+            sqCloseFlee.ink = 0.05;
+            sqCloseFlee.aiDecisionTimer = 0;
+            let sawCloseBoost = false;
+            for (let s = 0; s < 55; s++) {
+                sqCloseFlee.update(0.016, s * 0.016, 3400, []);
+                if (sqCloseFlee.isBoosting && !sqCloseFlee.isReorienting) sawCloseBoost = true;
+            }
+            testAssert(sqCloseFlee.aiState === 'FLEE_BOOST' && sawCloseBoost && sqCloseFlee.x > 1190, 'Close-range whale (<150px) triggers FLEE_BOOST escape in open water');
+
+            // 15h. Approaching whale while squid faces away -> squid turns, inks whale, then boosts away
+            envSquids = [];
+            const pApproach = new Narwhal(true, 1000, 1000, 'PlayerApproach', 'DEFAULT', false, 1);
+            pApproach.invulnTimer = 0; pApproach.angle = 0; pApproach.vx = 180; pApproach.vy = 0; pApproach.buildInitialSpine();
+            entities = [pApproach];
+            inkParticles = [];
+            const sqInkFlee = spawnSquid(1260, 1000, { isManual: true, level: 1, angle: 0 });
+            sqInkFlee.aiDecisionTimer = 0;
+            let inkedApproacher = false;
+            let boostedAfterInking = false;
+            for (let s = 0; s < 150; s++) {
+                pApproach.x += pApproach.vx * 0.016;
+                pApproach.updateSpine(0.016);
+                sqInkFlee.update(0.016, s * 0.016, 3400, []);
+                for (let k = 0; k < inkParticles.length; k++) inkParticles[k].update(0.016);
+                resolveCollisions();
+                if (pApproach.isInked || pApproach._hasActiveInk) inkedApproacher = true;
+                if (inkedApproacher && sqInkFlee.isBoosting) boostedAfterInking = true;
+            }
+            testAssert(inkedApproacher && boostedAfterInking, 'Squid turns toward approaching whale, inks it, and immediately boosts away');
+
+            // 15i. Invisible to AI: squids and fauna (fish & crabs) do NOT sense the player when invisibleToNpcEnabled is true
+            const origInvis = (typeof invisibleToNpcEnabled !== 'undefined') ? invisibleToNpcEnabled : false;
+            invisibleToNpcEnabled = true;
+            const invisPlayer = new Narwhal(true, 1000, 1000, 'GhostPlayer', 'DEFAULT', false, 1);
+            invisPlayer.invulnTimer = 0; invisPlayer.angle = 0; invisPlayer.vx = 120; invisPlayer.vy = 0;
+            invisPlayer.buildInitialSpine();
+            entities = [invisPlayer];
+            envSquids = [];
+            const sqIgnore = spawnSquid(1140, 1000, { isManual: true, level: 1, angle: Math.PI });
+            sqIgnore.aiState = 'FLEE_BOOST';
+            sqIgnore.aiTarget = invisPlayer;
+            sqIgnore.aiDecisionTimer = 0;
+            sqIgnore.update(0.016, 0, 3400, []);
+            testAssert(
+                sqIgnore.aiState === 'PATROL' && sqIgnore.aiTarget === null && sqIgnore.aiScoreFlee === 0 && sqIgnore.aiScoreInk === 0,
+                'Invisible-to-AI hides player from squid Utility AI threat detection and clears existing player target'
+            );
+
+            // Fauna fish & crabs ignore invisible player inside predator radius
+            faunaEnabled = true; faunaFishEnabled = true; faunaCrabsEnabled = true;
+            const calmFish = {
+                x: 1120, y: 1000, angle: 0, targetAngle: 0,
+                radius: 8, segSpacing: 8, baseCruiseSpeed: 50, currSpeed: 50,
+                tailPhase: 0, wiggleRate: 5, frightIntensity: 0, evadeState: 'CALM', isDead: false,
+                spine: [{ x: 1120, y: 1000, radius: 8, angle: 0 }, { x: 1112, y: 1000, radius: 7, angle: 0 }]
+            };
+            const calmCrab = {
+                x: 1120, y: 1040, vx: 0, vy: 0, facingAngle: 0, targetFacing: 0,
+                crawlDir: 1, radius: 12, legPhase: 0, pincerCycle: 0, panicTimer: 0, isDead: false
+            };
+            envFish = [calmFish];
+            envCrabs = [calmCrab];
+            if (typeof updateEnvironment === 'function') {
+                updateEnvironment(0.05, entities);
+            }
+            testAssert(
+                calmFish.evadeState === 'CALM' && calmFish.frightIntensity === 0 && calmCrab.panicTimer === 0,
+                'Invisible-to-AI prevents fauna (fish and crabs) from sensing or fleeing the player'
+            );
+            invisibleToNpcEnabled = origInvis;
+
+            obstacles = origObstacles;
+            if (typeof obstacleSetting !== 'undefined') obstacleSetting = origObsSetting;
+        }
+
+        // Section 16: Ragdoll Ink Inheritance & Permanent Ink Retention on Whale Death
+        {
+            const inkAtk = new Narwhal(false, 1000, 1400, 'InkKiller', 'DEFAULT', false, 1);
+            inkAtk.invulnTimer = 0; inkAtk.protectionTimer = 0;
+            inkAtk.angle = Math.PI / 2;
+            inkAtk.isDashing = true;
+            inkAtk.vx = 0; inkAtk.vy = 600;
+            inkAtk.buildInitialSpine();
+
+            const inkVic = new Narwhal(false, 1000, 1450, 'InkedVictim', 'DEFAULT', false, 2);
+            inkVic.invulnTimer = 0; inkVic.protectionTimer = 0;
+            inkVic.angle = 0;
+            inkVic.health = 1;
+            inkVic.buildInitialSpine();
+            // Align spine so seg 3..4 is right under attacker's downward tusk (fatal cut at splitIdx=4)
+            for (let si = 0; si < inkVic.nodes.length; si++) {
+                inkVic.nodes[si].x = 1044 - si * 11;
+                inkVic.nodes[si].y = 1450;
+            }
+            inkVic.x = inkVic.nodes[0].x;
+            inkVic.y = inkVic.nodes[0].y;
+
+            // Coat head (seg 0), mid-front (seg 2), and tail (seg 7 & 8) with ink
+            inkVic.applySegmentInk(0, null);
+            inkVic.applySegmentInk(2, null);
+            inkVic.applySegmentInk(7, null);
+            inkVic.applySegmentInk(8, null);
+            const seg0Variant = inkVic.inkedSegments[0].variant;
+            const seg2Variant = inkVic.inkedSegments[2].variant;
+            const seg7Variant = inkVic.inkedSegments[7].variant;
+
+            // Move attacker downward directly across seg 3->4 (x = 1005)
+            inkAtk.x = (inkVic.nodes[3].x + inkVic.nodes[4].x) * 0.5;
+            inkAtk.y = 1395;
+            inkAtk.nodes[0].x = inkAtk.x; inkAtk.nodes[0].y = 1395;
+
+            ragdollPieces = [];
+            bloodDroplets = [];
+            inkParticles = [];
+            entities = [inkAtk, inkVic];
+            resolveCollisions();
+
+            const headRag = ragdollPieces.find(p => p.hasHead);
+            const tailRag = ragdollPieces.find(p => !p.hasHead && p.hasTail);
+            const splitLen = headRag ? headRag.nodes.length : -1;
+            const seg2Owner = (splitLen > 2) ? headRag : tailRag;
+            const seg2Idx = (splitLen > 2) ? 2 : (2 - splitLen);
+            testAssert(
+                inkVic.isDead === true && Boolean(headRag) && Boolean(tailRag) &&
+                headRag._hasActiveInk === true && headRag.isInked === true &&
+                headRag.inkedSegments[0] && headRag.inkedSegments[0].active === true && headRag.inkedSegments[0].variant === seg0Variant &&
+                seg2Owner && seg2Owner.inkedSegments[seg2Idx] && seg2Owner.inkedSegments[seg2Idx].active === true && seg2Owner.inkedSegments[seg2Idx].variant === seg2Variant &&
+                (!headRag.inkedSegments[1] || !headRag.inkedSegments[1].active) &&
+                tailRag._hasActiveInk === true &&
+                tailRag.inkedSegments[7 - splitLen] && tailRag.inkedSegments[7 - splitLen].active === true && tailRag.inkedSegments[7 - splitLen].variant === seg7Variant &&
+                tailRag.inkedSegments[8 - splitLen] && tailRag.inkedSegments[8 - splitLen].active === true,
+                'Fatally sliced inked whale transfers per-segment inked state cleanly to both head and tail ragdolls'
+            );
+
+            // Simulate 6.5s of ragdoll updates (> 4s hold + 1s dissolve): ink must NOT come off or spawn black ink bleed
+            const holdBefore = headRag.inkedSegments[0].holdTimer;
+            const dissolveBefore = headRag.inkedSegments[0].dissolveTimer;
+            bloodDroplets = [];
+            headRag.bleedTimer = 0;
+            tailRag.bleedTimer = 0;
+            for (let f = 0; f < 65; f++) {
+                headRag.update(0.1);
+                tailRag.update(0.1);
+            }
+            const hasWashOffInkDrops = bloodDroplets.some(d => d && (d.color === '#09090b' || d.color === '#0f0714' || d.color === '#171717'));
+            testAssert(
+                headRag._hasActiveInk === true &&
+                headRag.inkedSegments[0].active === true &&
+                headRag.inkedSegments[0].holdTimer === holdBefore &&
+                headRag.inkedSegments[0].dissolveTimer === dissolveBefore &&
+                tailRag.inkedSegments[7 - splitLen].active === true &&
+                !hasWashOffInkDrops,
+                'Inked ragdolls retain their ink permanently without washing/sliding off or emitting ink-dissolve droplets'
+            );
+
+            // Headshot intact corpse also inherits inked segments and renders via PixiWhaleDetails even as _isRagdollPiece=true
+            const hsAtk = new Narwhal(false, 1200, 1400, 'HsKiller', 'DEFAULT', false, 1);
+            hsAtk.invulnTimer = 0; hsAtk.protectionTimer = 0; hsAtk.angle = Math.PI / 2; hsAtk.isDashing = true; hsAtk.vx = 0; hsAtk.vy = 600; hsAtk.buildInitialSpine();
+            const hsVic = new Narwhal(false, 1200, 1445, 'HsInked', 'DEFAULT', false, 2);
+            hsVic.invulnTimer = 0; hsVic.protectionTimer = 0; hsVic.angle = 0; hsVic.health = 1; hsVic.buildInitialSpine();
+            hsVic.nodes[0].x = 1200; hsVic.nodes[0].y = 1445;
+            hsVic.applySegmentInk(0, null);
+            hsVic.applySegmentInk(5, null);
+            ragdollPieces = [];
+            entities = [hsAtk, hsVic];
+            resolveCollisions();
+            const intactRag = ragdollPieces[0];
+            testAssert(
+                Boolean(intactRag && intactRag.isHeadshot && intactRag.inkedSegments[0] && intactRag.inkedSegments[0].active && intactRag.inkedSegments[5] && intactRag.inkedSegments[5].active),
+                'Headshot intact ragdoll inherits all per-segment ink slots from the killed whale'
+            );
+
+            if (typeof PixiWhaleMeshRenderer === 'function' && intactRag) {
+                intactRag._isRagdollPiece = true;
+                const ragCalls = [];
+                const mkRagGfx = () => ({
+                    visible: false,
+                    _hasBodyFxContent: false,
+                    _hasFxContent: false,
+                    clear() {},
+                    lineStyle() {},
+                    beginFill(c, a) { ragCalls.push({ op: 'beginFill', c, a }); },
+                    endFill() {},
+                    drawCircle(x, y, r) { ragCalls.push({ op: 'circle', x, y, r }); },
+                    moveTo() {}, lineTo() {}, quadraticCurveTo() {}, bezierCurveTo() {}, closePath() {}, drawPolygon() {}, drawRect() {}, drawRoundedRect() {}, drawEllipse() {}
+                });
+                if (typeof _attachPixiWhaleDetails === 'function') _attachPixiWhaleDetails(PixiWhaleMeshRenderer);
+                const mockWr = Object.assign(Object.create(PixiWhaleMeshRenderer.prototype), {
+                    finFillTexture: null, hatTextures: null, hatZombieTextures: null,
+                    glowDiscTexture: null, eyeWhiteTexture: null, eyePupilTexture: null,
+                    roboHeadFillTextures: null, roboHeadFrameTextures: null,
+                    blowholeTexture: null, roboBlowholeTexture: null, zombieBlowholeTexture: null
+                });
+                const mockNg = {
+                    bodyFxGfx: mkRagGfx(), fxGfx: mkRagGfx(), jerseyGfx: null, jerseyNumSprite: null,
+                    blowhole: { visible: false, position: { set() {} }, scale: { set() {} } },
+                    tusk: { visible: false, position: { set() {} }, scale: { set() {} } }, tuskDecalGfx: null,
+                    eyeWL: { visible: false, position: { set() {} }, scale: { set() {} } },
+                    eyeWR: { visible: false, position: { set() {} }, scale: { set() {} } },
+                    pupL: { visible: false, position: { set() {} }, scale: { set() {} } },
+                    pupR: { visible: false, position: { set() {} }, scale: { set() {} } },
+                    hatSprite: { visible: false }, stalkGlowSprite: { visible: false },
+                    shadWingGfx: null, finLFill: { visible: false }, finLRim: { visible: false },
+                    finRFill: { visible: false }, finRRim: { visible: false }
+                };
+                const workN = intactRag.nodes.map(n => ({ x: n.x, y: n.y, radius: n.radius }));
+                const tangs = workN.map((n, idx) => {
+                    const p = idx > 0 ? workN[idx - 1] : null;
+                    const nx = p ? p.x - n.x : 1, ny = p ? p.y - n.y : 0;
+                    const l = Math.hypot(nx, ny) || 1;
+                    return { tx: nx / l, ty: ny / l };
+                });
+                PixiWhaleMeshRenderer.prototype._syncAllWhaleDetails.call(mockWr, mockNg, intactRag, workN, tangs, workN, workN, workN.length, 0x38bdf8, { dorsalAlpha: 0.25, ventralAlpha: 0.2 });
+                const hasRagBodyInk = ragCalls.some(c => c.op === 'beginFill' && c.c === 0x060310 && Math.abs(c.a - 0.92) < 0.05);
+                const hasRagHeadInk = ragCalls.some(c => c.op === 'beginFill' && c.c === 0x060310 && Math.abs(c.a - 0.90) < 0.05);
+                testAssert(mockNg.bodyFxGfx.visible === true && hasRagBodyInk && hasRagHeadInk, 'PixiWhaleDetails renders inherited body splotches and head ink overlay on ragdoll corpses');
+            }
+        }
+
+        // =========================================================================
+        // 17. WHALE HEAD-INK SCREEN OVERLAY STRENGTH GATING
+        // =========================================================================
+        {
+            const ovWhale = new Narwhal(true, 1000, 1000, 'InkOverlayWhale', 'DEFAULT', false, 2);
+            ovWhale.isSquid = false;
+            ovWhale.isDead = false;
+            testAssert(ovWhale.getHeadInkEffectStrength() === 0.0, 'Whale getHeadInkEffectStrength is 0 before being inked');
+
+            ovWhale.applySegmentInk(3, { x: 1000, y: 1000 });
+            testAssert(ovWhale.getHeadInkEffectStrength() === 0.0, 'Body-only ink does not trigger head-ink screen overlay strength');
+
+            ovWhale.applySegmentInk(0, { x: 1000, y: 1000 });
+            testAssert(ovWhale.getHeadInkEffectStrength() === 1.0, 'Head ink triggers full strength (1.0) during hold phase');
+
+            ovWhale.inkedSegments[0].holdTimer = 0;
+            ovWhale.inkedSegments[0].dissolveTimer = 0.5;
+            const midStr = ovWhale.getHeadInkEffectStrength();
+            testAssert(Math.abs(midStr - 0.5) < 0.02, 'Head ink strength smoothly fades midway through wear-off dissolve (' + midStr.toFixed(2) + ')');
+
+            ovWhale.inkedSegments[0].dissolveTimer = 1.0;
+            testAssert(ovWhale.getHeadInkEffectStrength() === 0.0, 'Head ink strength reaches 0.0 at end of dissolve');
+
+            ovWhale.applySegmentInk(0, { x: 1000, y: 1000 });
+            ovWhale.isSquid = true;
+            testAssert(ovWhale.getHeadInkEffectStrength() === 0.0, 'Squid player never activates whale head-ink screen overlay strength');
+            ovWhale.isSquid = false;
+            ovWhale.isDead = true;
+            testAssert(ovWhale.getHeadInkEffectStrength() === 0.0, 'Dead whale clears head-ink screen overlay strength');
         }
 
         // Restore global state

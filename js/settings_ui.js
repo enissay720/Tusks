@@ -468,12 +468,10 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <label class="text-gray-700 font-bold block text-[11px]">Entity Choice</label>
 <select id="selSpawnEntity" class="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-bold text-gray-800 cursor-pointer shadow-sm">
 <option value="ffa">Random FFA Enemy (Team 0)</option>
-<option value="ffa_noai">FFA Bot (No AI / Dummy Target)</option>
 <option value="friendly">Friendly AI (Team 1)</option>
 <option value="reinforcement">reinforcmentAI (Team 1)</option>
 <option value="enemy">Enemy AI (Team 2)</option>
 <option value="robowhale">Robowhale (Tier 1 • Team 3)</option>
-<option value="robowhale_noai">Robowhale (No AI / Dummy Target)</option>
 <option value="robowhale_t2">Tier 2 Robowhale [Lv 10 • 2 HP]</option>
 <option value="robowhale_t3">Tier 3 Robowhale [Lv 20 • 3 HP]</option>
 <option value="mothership">Mothership Boss (Team 3, Non-Mission)</option>
@@ -483,15 +481,18 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <option value="dodgeball_team1">DodgeballAI (Team 1 • Blue)</option>
 <option value="dodgeball_team2">DodgeballAI (Team 2 • Red)</option>
 <option value="zombie">Undead Zombie (Team 4 • Infected)</option>
-<option value="squid">Squid (Physics Creature • No AI)</option>
+<option value="squid">Squid (Utility AI Creature)</option>
 </select>
 </div>
 <div id="spawnEntityLevelWrap" class="pt-1 space-y-1">
-<div class="flex justify-between items-center text-[11px] font-bold text-gray-700">
+<div id="spawnEntityLevelHeader" class="flex justify-between items-center text-[11px] font-bold text-gray-700">
 <span id="lblSpawnEntityLevel">Whale Level (1 - 20)</span>
 <span id="valSpawnEntityLevel" class="text-emerald-700 font-mono font-bold">Lv 1</span>
 </div>
-<input type="range" id="slSpawnEntityLevel" min="1" max="20" step="1" value="1" class="w-full cursor-pointer accent-emerald-600">
+<div class="flex items-center gap-2">
+<input type="range" id="slSpawnEntityLevel" min="1" max="20" step="1" value="1" class="flex-1 cursor-pointer accent-emerald-600">
+<button type="button" id="btnSpawnNoAI" aria-pressed="false" class="px-2.5 py-1 rounded-md border border-gray-300 bg-white text-[10px] font-extrabold text-gray-700 uppercase tracking-wide whitespace-nowrap hover:bg-gray-100 transition cursor-pointer">No AI</button>
+</div>
 </div>
 <button id="btnSpawnEntity" class="stone-btn-moss w-full py-2.5 px-3 text-xs flex items-center justify-center gap-1.5">
 <span>Activate Placement Mode</span>

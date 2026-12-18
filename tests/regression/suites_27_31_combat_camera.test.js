@@ -591,8 +591,8 @@ function registerSuites(ctx) {
       headshotRagdoll.update(0.26);
       const releasedAfter05 = (headshotRagdoll.pinnedTimer === 0 && headshotRagdoll.pinnedToWhale === null);
 
-      // 6. Head-on strike to the front face of a whale's head does NOT cut/kill; they simply collide and bounce apart
-      const attackerFront = new Narwhal(true, 240, 300, "AttackerFront", 'DEFAULT', false, 1);
+      // 6. Head-on strike to the front face of a whale's head does NOT cut/kill; whales collide naturally with no artificial knockback or momentum stopping
+      const attackerFront = new Narwhal(false, 240, 300, "AttackerFront", 'DEFAULT', false, 1);
       attackerFront.angle = 0; // Facing rightward (+X)
       attackerFront.isDashing = true;
       attackerFront.vx = 600; attackerFront.vy = 0;
@@ -618,7 +618,7 @@ function registerSuites(ctx) {
       resolveCollisions();
 
       const frontStrikeNoCut = (victimFront.isDead === false && victimFront.health === 3 && victimFront.nodes.length === victimFrontOrigNodes && attackerFront.kills === 0 && ragdollPieces.length === 0 && bloodDroplets.length === 0);
-      const frontStrikeCollided = (attackerFront.vx < 200 && victimFront.vx > 50 && attackerFront.isDashing === false && particles.length > 0 && attackerFront.lastBumpedEntity === victimFront && victimFront.lastBumpedEntity === attackerFront);
+      const frontStrikeCollided = (attackerFront.isDashing === true && attackerFront.vx > 500 && victimFront.vx > 0 && victimFront.vx < 60 && Math.abs(attackerFront.x - 240) < 0.001 && Math.abs(victimFront.x - 285) < 0.001 && attackerFront.lastBumpedEntity === victimFront && victimFront.lastBumpedEntity === attackerFront);
 
       // 7. Robo Headshot (side strike): emits spark FX from head upon hit and from ragdoll head node
       const attackerRobo = new Narwhal(true, 285, 355, "AttackerRobo", 'DEFAULT', false, 1);
@@ -806,7 +806,7 @@ function registerSuites(ctx) {
     assert(suite30Tests.initialHeadNoThicker && suite30Tests.allLevelsHeadNoThicker && suite30Tests.severedHeadNoThicker && suite30Tests.silhouetteClampsHead, 'Whale head is strictly constrained to be no thicker than the closest body segment attached to it');
     assert(suite30Tests.blurZeroAtCruise && suite30Tests.blurHighAtDash && suite30Tests.blurAttenuatesDownSpine && suite30Tests.blurDecaysBackToZero && suite30Tests.whaleDrawBlurClean, 'Dashing applies speed-proportional blur on whale and shadow that attenuates from head to tail and gradually ends at cruise speed');
     assert(suite30Tests.victimDiedInstantly && suite30Tests.attackerGotKill && suite30Tests.intactSingleRagdollSpawned && suite30Tests.ragdollPreservedAllNodes && suite30Tests.ragdollHasHeadAndTail && suite30Tests.ragdollIsHeadshot && suite30Tests.ragdollHasFins && suite30Tests.bloodParticlesEmittedFromHead && suite30Tests.ragdollPinnedToAttacker && suite30Tests.ragdollPinnedDuration05 && suite30Tests.stillPinnedAt025 && suite30Tests.releasedAfter05, 'Head struck from the side instantly kills whale without severing, preserving intact ragdoll body with flippers, stuck to attacker tusk for 0.5s');
-    assert(suite30Tests.frontStrikeNoCut && suite30Tests.frontStrikeCollided, 'Striking a whale head straight-on does not register a cut/kill and simply makes both whales collide/bounce apart');
+    assert(suite30Tests.frontStrikeNoCut && suite30Tests.frontStrikeCollided, 'Striking a whale head straight-on does not register a cut/kill and simply collides naturally with no artificial knockback or dash momentum stopping');
     assert(suite30Tests.roboFatalHeadshot && suite30Tests.roboIntactRagdollWithFins && suite30Tests.roboSparksEmittedFromHead && suite30Tests.roboZapsEmittedFromHead && suite30Tests.roboRagdollEmittedHeadSparksOrZaps, 'Robo narwhals who suffer headshots emit spark FX and electric zaps from their head');
     assert(suite30Tests.headshotRequireDashDefault && suite30Tests.noDashStrikeNotHeadshot, 'Headshots are strictly only possible when actively dashing (non-dash head strikes do not trigger headshot mode)');
     assert(suite30Tests.injuredMidPiecePreservesBackGib, 'Slicing an already-injured whale preserves stumpGibProfile as backGibProfile on the severed middle piece and clears live stumpGibProfile');

@@ -135,6 +135,14 @@ function _sampleBiomeCoord(margin, usableSize, scale, offsetX, offsetY, maxTries
     return _biomeCoordScratch;
 }
 
+function getNaturalSquidCountForMapSize(arenaSize) {
+    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return 0;
+    const sz = arenaSize || (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+    if (sz >= 4200) return 3; // Large map (4800)
+    if (sz >= 2800) return 2; // Medium map (3400)
+    return 1;                 // Small map (2200)
+}
+
 /**
  * Initializes or regenerates the entire environmental ecosystem
  */
@@ -419,8 +427,47 @@ function initEnvironment(arenaSize) {
         }
     }
 
-    // --- 8. FAUNA: Squids (Manual placement only; do NOT spawn naturally) ---
+    // --- 8. FAUNA: Squids (Small: 1, Medium: 2, Large: 3 across all modes except Dodgeball) ---
     envSquids = [];
+    if (typeof squidRespawnQueue !== 'undefined' && Array.isArray(squidRespawnQueue)) {
+        squidRespawnQueue.length = 0;
+    }
+    if (faunaEnabled && faunaSquidsEnabled && typeof spawnSquid === 'function') {
+        const squidTargetCount = getNaturalSquidCountForMapSize(size);
+        const sqMargin = Math.min(200, size * 0.15);
+        const sqUsable = Math.max(100, size - sqMargin * 2);
+        const obsList = (typeof obstacles !== 'undefined' && Array.isArray(obstacles)) ? obstacles : null;
+        for (let i = 0; i < squidTargetCount; i++) {
+            let sx = sqMargin + Math.random() * sqUsable;
+            let sy = sqMargin + Math.random() * sqUsable;
+            for (let attempt = 0; attempt < 12; attempt++) {
+                const cx = sqMargin + Math.random() * sqUsable;
+                const cy = sqMargin + Math.random() * sqUsable;
+                if (Math.hypot(cx - size * 0.5, cy - size * 0.5) < 280) continue;
+                let blocked = false;
+                if (obsList) {
+                    for (let o = 0; o < obsList.length; o++) {
+                        const obs = obsList[o];
+                        if (!obs) continue;
+                        const minR = (obs.radius || 40) + 45;
+                        if (Math.hypot(cx - obs.x, cy - obs.y) < minR) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                }
+                sx = cx;
+                sy = cy;
+                if (!blocked) break;
+            }
+            spawnSquid(sx, sy, {
+                isManual: false,
+                hasAI: true,
+                locomotionEnabled: true,
+                canGrabFauna: true
+            });
+        }
+    }
 
     // Group fish by schoolId for O(1) local school cohesion
     const schoolGroups = {};

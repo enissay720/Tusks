@@ -371,84 +371,8 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     const fromHeadDist = Math.hypot(fromHeadX, fromHeadY);
                     const rootFrontDot = fromHeadDist > 1.0 ? ((fromHeadX * vhx + fromHeadY * vhy) / fromHeadDist) : headOnDot;
                     if (headOnDot >= 0.7071 && rootFrontDot >= 0.45) {
-                        let nx = attacker.x - headNode.x;
-                        let ny = attacker.y - headNode.y;
-                        const cDist = Math.hypot(nx, ny);
-                        if (cDist > 0.001) {
-                            nx /= cDist;
-                            ny /= cDist;
-                        } else {
-                            nx = -atkFx;
-                            ny = -atkFy;
-                        }
-
-                        const densA = (typeof attacker.getDensity === 'function') ? attacker.getDensity() : 1.0;
-                        const densV = (typeof victim.getDensity === 'function') ? victim.getDensity() : 1.0;
-                        let massRatioA = 1.0;
-                        let massRatioV = 1.0;
-                        if (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled) {
-                            const kbExp = Math.max(0.2, Math.min(2.0, (typeof densityKnockbackMulti !== 'undefined' ? densityKnockbackMulti : 1.0)));
-                            massRatioA = Math.max(0.18, Math.min(3.5, Math.pow(densV / densA, kbExp)));
-                            massRatioV = Math.max(0.18, Math.min(3.5, Math.pow(densA / densV, kbExp)));
-                        }
-                        const invMassSum = Math.max(0.01, massRatioA + massRatioV);
-                        const gBounce = (typeof globalBounce !== 'undefined' ? globalBounce : 1.0);
-                        const recoilMult = (typeof combatRecoilMulti !== 'undefined' ? combatRecoilMulti : 1.0);
-
-                        const relVx = attacker.vx - victim.vx;
-                        const relVy = attacker.vy - victim.vy;
-                        const totalImpactSpeed = Math.max(80, Math.hypot(relVx, relVy));
-                        const vn = relVx * nx + relVy * ny;
-                        const elasticImpulse = (vn < 0) ? (-(1.45 * vn) / invMassSum) : 0;
-                        const jImpulse = Math.max(140 * gBounce * recoilMult, elasticImpulse * gBounce * recoilMult);
-
-                        attacker.vx += nx * jImpulse * massRatioA;
-                        attacker.vy += ny * jImpulse * massRatioA;
-                        victim.vx -= nx * jImpulse * massRatioV;
-                        victim.vy -= ny * jImpulse * massRatioV;
-
-                        const tipDist = Math.hypot(tusk.tipX - headNode.x, tusk.tipY - headNode.y);
-                        const headR = headNode.radius || victim.baseWidth || 28;
-                        const sep = Math.max(4, Math.min(18, headR - tipDist + 2));
-                        const sepA = sep * (massRatioA / invMassSum);
-                        const sepV = sep - sepA;
-                        attacker.x += nx * sepA;
-                        attacker.y += ny * sepA;
-                        if (attacker.nodes && attacker.nodes[0]) {
-                            attacker.nodes[0].x += nx * sepA;
-                            attacker.nodes[0].y += ny * sepA;
-                        }
-                        victim.x -= nx * sepV;
-                        victim.y -= ny * sepV;
-                        headNode.x -= nx * sepV;
-                        headNode.y -= ny * sepV;
-
-                        if (attacker.isDashing) {
-                            attacker.isDashing = false;
-                            attacker.postDashBubbleTimer = (typeof postDashBubbleDuration !== 'undefined' ? postDashBubbleDuration : 0.35);
-                            if (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled && typeof siltTriggerDashEnd !== 'undefined' && siltTriggerDashEnd) {
-                                spawnSiltBurst(attacker.x, attacker.y, Math.round((typeof siltAmount !== 'undefined' ? siltAmount : 8) * 0.8), null, Math.PI * 2, 0.9, true);
-                            }
-                        }
-
-                        attacker.bumpMemoryTimer = 1.5;
-                        attacker.lastBumpedEntity = victim;
-                        victim.bumpMemoryTimer = 1.5;
-                        victim.lastBumpedEntity = attacker;
-                        if (typeof attacker.triggerReflexBlink === 'function') attacker.triggerReflexBlink(0.2);
-                        if (typeof victim.triggerReflexBlink === 'function') victim.triggerReflexBlink(0.2);
-
-                        for (let s = 0; s < 3; s++) {
-                            particles.push(_spawnSpark(tusk.tipX, tusk.tipY, (Math.random() - 0.5) * 90, (Math.random() - 0.5) * 90, '#ffffff'));
-                        }
-                        if (typeof sfx !== 'undefined' && sfx) {
-                            const isRoboCollision = Boolean(attacker.isRobo || victim.isRobo);
-                            if (typeof sfx.playBodyBumpAt === 'function') {
-                                sfx.playBodyBumpAt(tusk.tipX, tusk.tipY, totalImpactSpeed, isRoboCollision);
-                            } else if (typeof sfx.playClashAt === 'function') {
-                                sfx.playClashAt(tusk.tipX, tusk.tipY);
-                            }
-                        }
+                        // Straight frontal strikes to the front face of a whale's head do not slice or trigger headshots;
+                        // apply no artificial knockback or dash momentum loss so normal soft-body whale collision governs contact.
                         break;
                     }
                 }
@@ -828,7 +752,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                             victim.segmentDist,
                             victim.isPlayer,
                             null,
-                            cloneVisualVariantForPart(victim, false),
+                            cloneVisualVariantForPart(victim, false, splitIdx),
                             tailHasFins,
                             false,
                             tailFinNodeIdx
@@ -883,7 +807,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                             victim.segmentDist,
                             victim.isPlayer,
                             null,
-                            cloneVisualVariantForPart(victim, false),
+                            cloneVisualVariantForPart(victim, false, splitIdx),
                             false
                         );
                         severedTail.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')

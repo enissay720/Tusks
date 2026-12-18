@@ -99,6 +99,7 @@ Narwhal.prototype.update = function(dt) {
 
     if (this.hitGraceTimer > 0) this.hitGraceTimer -= dt;
     if (this.protectionTimer > 0) this.protectionTimer = Math.max(0, this.protectionTimer - dt);
+    if (this.inkDisorientCooldown > 0) this.inkDisorientCooldown = Math.max(0, this.inkDisorientCooldown - dt);
 
     // Natural & Reflex Blinking for Organic Whales
     if (!this.isRobo && !this.isZombie) {
@@ -1238,7 +1239,44 @@ Narwhal.prototype.updateSpine = function(dt) {
 
 const _INK_HOLD_DURATION = 4.0;
 const _INK_DISSOLVE_DURATION = 1.0;
+const _INK_DROPLET_TOTAL = 6;
 const _INK_BLOOD_COLORS = ['#09090b', '#0f0714', '#171717'];
+
+function _spawnSegmentInkDroplet(whale, segIdx, slot, dissolveP, emitIdx) {
+    if ((typeof bloodyEffectEnabled !== 'undefined' && !bloodyEffectEnabled) ||
+        typeof bloodDroplets === 'undefined' || !bloodDroplets) {
+        return;
+    }
+    const node = (whale.nodes && whale.nodes[segIdx]) ? whale.nodes[segIdx] : whale;
+    const prev = (segIdx > 0 && whale.nodes) ? whale.nodes[segIdx - 1] : null;
+    let fx = Math.cos(whale.angle || 0);
+    let fy = Math.sin(whale.angle || 0);
+    if (prev && node) {
+        const dx = prev.x - node.x;
+        const dy = prev.y - node.y;
+        const dLen = Math.hypot(dx, dy);
+        if (dLen > 0.001) { fx = dx / dLen; fy = dy / dLen; }
+    }
+    const nx = -fy, ny = fx;
+    const nr = node.radius || (whale.baseWidth ? whale.baseWidth * 0.5 : 14);
+    const slideSign = slot.slideDir || 1;
+    const slideEase = dissolveP * dissolveP;
+    const baseBx = node.x - fx * (nr * (0.20 + 0.85 * slideEase)) + nx * (slideSign * nr * (0.22 + 0.55 * slideEase));
+    const baseBy = node.y - fy * (nr * (0.20 + 0.85 * slideEase)) + ny * (slideSign * nr * (0.22 + 0.55 * slideEase));
+    const washBack = 36 + Math.random() * 54;
+    const washLat = (24 + Math.random() * 44) * slideSign;
+    const dvx = -fx * washBack + nx * washLat + (Math.random() - 0.5) * 34 + (whale.vx || 0) * 0.25;
+    const dvy = -fy * washBack + ny * washLat + (Math.random() - 0.5) * 34 + (whale.vy || 0) * 0.25;
+    const jx = baseBx + (Math.random() - 0.5) * (nr * 0.45);
+    const jy = baseBy + (Math.random() - 0.5) * (nr * 0.45);
+    const col = _INK_BLOOD_COLORS[emitIdx % _INK_BLOOD_COLORS.length];
+    const drop = (typeof getPooledBloodDroplet === 'function')
+        ? getPooledBloodDroplet(jx, jy, dvx, dvy, col)
+        : new BloodDroplet(jx, jy, dvx, dvy, col);
+    const fadeScale = 1.0 - 0.30 * Math.max(0, Math.min(1, dissolveP));
+    drop.size = (2.1 + Math.random() * 2.2) * fadeScale;
+    bloodDroplets.push(drop);
+}
 
 /**
  * Applies a Squid ink splotch to a specific whale spine segment with per-segment visual variation.
@@ -1257,7 +1295,8 @@ Narwhal.prototype.applySegmentInk = function(segIdx, inkParticle) {
             seed: 0,
             angleOffset: 0,
             slideDir: 1,
-            bleedSpawned: false
+            bleedSpawned: false,
+            bleedEmittedCount: 0
         });
     }
 
@@ -1296,6 +1335,7 @@ Narwhal.prototype.applySegmentInk = function(segIdx, inkParticle) {
     slot.holdTimer = _INK_HOLD_DURATION;
     slot.dissolveTimer = 0;
     slot.bleedSpawned = false;
+    slot.bleedEmittedCount = 0;
     this._hasActiveInk = true;
 
     if (segIdx === 0) {
@@ -1355,47 +1395,27 @@ Narwhal.prototype.updateSegmentInk = function(dt) {
             slot.dissolveTimer += dt;
         }
 
+        if (slot.holdTimer <= 0 && slot.dissolveTimer > 0 && !slot.bleedSpawned) {
+            const dissolveP = Math.min(1.0, slot.dissolveTimer / _INK_DISSOLVE_DURATION);
+            const targetEmitted = Math.min(_INK_DROPLET_TOTAL, Math.floor(dissolveP * _INK_DROPLET_TOTAL + 1e-6));
+            let emitted = slot.bleedEmittedCount || 0;
+            while (emitted < targetEmitted) {
+                const stepP = (emitted + 1) / _INK_DROPLET_TOTAL;
+                _spawnSegmentInkDroplet(this, i, slot, Math.min(dissolveP, stepP), emitted);
+                emitted++;
+            }
+            slot.bleedEmittedCount = emitted;
+            if (emitted >= _INK_DROPLET_TOTAL) {
+                slot.bleedSpawned = true;
+            }
+        }
+
         if (slot.holdTimer <= 0 && slot.dissolveTimer >= _INK_DISSOLVE_DURATION) {
             slot.active = false;
             slot.holdTimer = 0;
             slot.dissolveTimer = 0;
-
-            if (!slot.bleedSpawned) {
-                slot.bleedSpawned = true;
-                if ((typeof bloodyEffectEnabled === 'undefined' || bloodyEffectEnabled) &&
-                    typeof bloodDroplets !== 'undefined' && bloodDroplets) {
-                    const node = this.nodes[i] || this;
-                    const prev = i > 0 ? this.nodes[i - 1] : null;
-                    let fx = Math.cos(this.angle || 0);
-                    let fy = Math.sin(this.angle || 0);
-                    if (prev && node) {
-                        const dx = prev.x - node.x;
-                        const dy = prev.y - node.y;
-                        const dLen = Math.hypot(dx, dy);
-                        if (dLen > 0.001) { fx = dx / dLen; fy = dy / dLen; }
-                    }
-                    const nx = -fy, ny = fx;
-                    const nr = node.radius || (this.baseWidth ? this.baseWidth * 0.5 : 14);
-                    const slideSign = slot.slideDir || 1;
-                    const baseBx = node.x - fx * (nr * 0.65) + nx * (slideSign * nr * 0.55);
-                    const baseBy = node.y - fy * (nr * 0.65) + ny * (slideSign * nr * 0.55);
-                    const dropCount = 6;
-                    for (let d = 0; d < dropCount; d++) {
-                        const washBack = 42 + Math.random() * 58;
-                        const washLat = (28 + Math.random() * 48) * slideSign;
-                        const dvx = -fx * washBack + nx * washLat + (Math.random() - 0.5) * 38 + (this.vx || 0) * 0.25;
-                        const dvy = -fy * washBack + ny * washLat + (Math.random() - 0.5) * 38 + (this.vy || 0) * 0.25;
-                        const jx = baseBx + (Math.random() - 0.5) * (nr * 0.5);
-                        const jy = baseBy + (Math.random() - 0.5) * (nr * 0.5);
-                        const col = _INK_BLOOD_COLORS[d % _INK_BLOOD_COLORS.length];
-                        const drop = (typeof getPooledBloodDroplet === 'function')
-                            ? getPooledBloodDroplet(jx, jy, dvx, dvy, col)
-                            : new BloodDroplet(jx, jy, dvx, dvy, col);
-                        drop.size = 2.2 + Math.random() * 2.4;
-                        bloodDroplets.push(drop);
-                    }
-                }
-            }
+            slot.bleedSpawned = true;
+            slot.bleedEmittedCount = _INK_DROPLET_TOTAL;
             continue;
         }
 

@@ -201,7 +201,7 @@
                         victim.segmentDist,
                         victim.isPlayer,
                         null,
-                        (typeof cloneVisualVariantForPart === 'function') ? cloneVisualVariantForPart(victim, false) : null,
+                        (typeof cloneVisualVariantForPart === 'function') ? cloneVisualVariantForPart(victim, false, splitIdx) : null,
                         tailHasFins,
                         false,
                         tailFinNodeIdx
@@ -254,7 +254,7 @@
                     victim.segmentDist,
                     victim.isPlayer,
                     null,
-                    (typeof cloneVisualVariantForPart === 'function') ? cloneVisualVariantForPart(victim, false) : null,
+                    (typeof cloneVisualVariantForPart === 'function') ? cloneVisualVariantForPart(victim, false, splitIdx) : null,
                     false,
                     false
                 );
