@@ -377,7 +377,12 @@ function initEnvironment(arenaSize) {
                     depth: 0.55 + Math.random() * 0.95,
                     tailPhase: Math.random() * Math.PI * 2,
                     frightIntensity: 0,
-                    wiggleRate: 6.0
+                    wiggleRate: 6.0,
+                    evadeState: 'CALM',
+                    evadeTimer: 0,
+                    noticeCooldown: 0,
+                    stallCooldown: 0,
+                    escapeSpeedMult: 1.0
                 });
             }
         }

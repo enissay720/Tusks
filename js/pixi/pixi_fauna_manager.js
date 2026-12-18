@@ -376,13 +376,15 @@
                     entry.headCap.tint = headCol;
 
                     const tailScale = (head.radius * 2.5) / 18;
+                    const tailBeatAmp = (fish.evadeState === 'FLEE_DART') ? 0.22 : (fish.evadeState === 'STALLED' ? 0.04 : 0.12);
+                    const tailVisualRot = tailNode.angle + Math.sin(fish.tailPhase || 0) * tailBeatAmp;
                     entry.tail.position.set(tailNode.x, tailNode.y);
-                    entry.tail.rotation = tailNode.angle;
+                    entry.tail.rotation = tailVisualRot;
                     entry.tail.scale.set(tailScale, tailScale);
                     entry.tail.tint = finCol;
 
                     entry.tailShadow.position.set(tailNode.x + shadOffX, tailNode.y + shadOffY);
-                    entry.tailShadow.rotation = tailNode.angle;
+                    entry.tailShadow.rotation = tailVisualRot;
                     entry.tailShadow.scale.set(tailScale, tailScale);
                     entry.tailShadow.alpha = shadAlpha * 0.85;
 

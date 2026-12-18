@@ -302,6 +302,7 @@ Narwhal.prototype.retract = function() {
 }
 
 Narwhal.prototype.canSense = function(target) {
+    if (this.isInked) return false;
     if (!target || target.isDead || target.invulnTimer > 0) return false;
     if (target.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) return false;
     const d = dist(this.x, this.y, target.x, target.y);

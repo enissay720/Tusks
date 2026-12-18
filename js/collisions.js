@@ -51,7 +51,8 @@ function resolveCollisions() {
 
     const needBloodQuery = Boolean(count > 5 && typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodCollisionsOn !== 'undefined' && bloodCollisionsOn && typeof bloodDroplets !== 'undefined' && bloodDroplets && bloodDroplets.length > 0);
     const needRagdollQuery = Boolean(count > 5 && typeof ragdollCollisionsOn !== 'undefined' && ragdollCollisionsOn && typeof ragdollPieces !== 'undefined' && ragdollPieces && ragdollPieces.length > 0);
-    if ((needBloodQuery || needRagdollQuery) && typeof rebuildEntitySpatialIndex === 'function') {
+    const needInkQuery = Boolean(count > 5 && typeof inkParticles !== 'undefined' && inkParticles && inkParticles.length > 0);
+    if ((needBloodQuery || needRagdollQuery || needInkQuery) && typeof rebuildEntitySpatialIndex === 'function') {
         rebuildEntitySpatialIndex(alive);
     }
 
@@ -272,8 +273,65 @@ function resolveCollisions() {
     if (typeof checkWhaleSquidPushCollisions === 'function') {
         checkWhaleSquidPushCollisions();
     }
+    if (typeof resolveInkCollisions === 'function') {
+        resolveInkCollisions(alive, count);
+    }
     if (typeof projectileManager !== 'undefined' && projectileManager) {
         const stepDt = (typeof dt !== 'undefined') ? dt : 0.016;
         projectileManager.update(stepDt, alive, obstacles);
+    }
+}
+
+/**
+ * Checks active Squid ink clouds against living whale spine segments and applies
+ * per-segment ink splotches cleanly with broadphase + squared-distance pruning.
+ */
+function resolveInkCollisions(alive, count) {
+    if (typeof inkParticles === 'undefined' || !inkParticles || inkParticles.length === 0) return;
+    if (!alive || count <= 0) return;
+
+    const useSpatial = (count > 5 && typeof getNearbyEntities === 'function');
+    for (let k = 0; k < inkParticles.length; k++) {
+        const ip = inkParticles[k];
+        if (!ip || ip.life <= 0 || ip.alpha <= 0.12) continue;
+
+        const inkHitR = (ip.kind === 'streak') ? ((ip.radius || 8) * 0.50) : ((ip.radius || 10) * 0.82);
+        if (inkHitR <= 0.1) continue;
+
+        const candidates = useSpatial ? getNearbyEntities(ip.x, ip.y, inkHitR + 180) : alive;
+        let hitAny = false;
+
+        for (let eIdx = 0; eIdx < candidates.length; eIdx++) {
+            const ent = candidates[eIdx];
+            if (!ent || ent.isDead || ent.isSquid || !ent.nodes || ent.nodes.length === 0) continue;
+            if (typeof ent.applySegmentInk !== 'function') continue;
+
+            if (ent._bbMinX !== undefined) {
+                if (ip.x + inkHitR < ent._bbMinX || ip.x - inkHitR > ent._bbMaxX ||
+                    ip.y + inkHitR < ent._bbMinY || ip.y - inkHitR > ent._bbMaxY) {
+                    continue;
+                }
+            }
+
+            const nLen = ent.nodes.length;
+            for (let nIdx = 0; nIdx < nLen; nIdx++) {
+                const node = ent.nodes[nIdx];
+                const sumR = (node.radius || 14) + inkHitR;
+                const dx = ip.x - node.x;
+                if (dx > sumR || dx < -sumR) continue;
+                const dy = ip.y - node.y;
+                if (dy > sumR || dy < -sumR) continue;
+
+                if (dx * dx + dy * dy <= sumR * sumR) {
+                    ent.applySegmentInk(nIdx, ip);
+                    hitAny = true;
+                }
+            }
+        }
+
+        if (hitAny) {
+            ip.vx *= 0.94;
+            ip.vy *= 0.94;
+        }
     }
 }

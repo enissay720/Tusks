@@ -206,6 +206,8 @@
             'fauna/fauna_combat.js',
             'entities/squid_core.js',
             'fauna/squid_combat.js',
+            'ai/aiDodging.js',
+            'ai/aiDefault.js',
             '@narwhal',
             '@collisions',
             'lib/rapier2d.js',

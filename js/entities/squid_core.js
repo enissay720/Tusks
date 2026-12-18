@@ -152,7 +152,20 @@
 
     // Zero-allocation scratch objects for hot physics ticks
     const _squidCurrentScratch = { vx: 0, vy: 0 };
-    const _squidLocoScratch = { pulseFreq: 1.0, dragRate: 2.75, slowCruiseSpeed: 25, pulseDeltaV: 365, gSpeed: 1.0 };
+    const _squidLocoScratch = {
+        pulseFreq: 1.0,
+        normalAnimFreq: 0.85,
+        dragRate: 2.75,
+        boostDragRate: 1.05,
+        targetAvgSpeed: 140,
+        boostAvgSpeed: 305,
+        boostMaxSpeed: 350,
+        slowCruiseSpeed: 137,
+        pulseDeltaV: 132,
+        normalSlowCruiseSpeed: 112,
+        normalPulseDeltaV: 54,
+        gSpeed: 1.0
+    };
     const _squidFinSegsScratch = [
         { x1: 0, y1: 0, x2: 0, y2: 0, side: -1 },
         { x1: 0, y1: 0, x2: 0, y2: 0, side: 1 }
@@ -165,8 +178,22 @@
         return 0.5 * (1.0 - Math.cos(Math.PI * s));
     }
 
+    function _squidNormalWakeCumul(u) {
+        const clamped = Math.max(0, Math.min(1.0, u));
+        return clamped - Math.sin(clamped * Math.PI * 2.0) / (Math.PI * 2.0);
+    }
+
     const SQUID_BASE_SCALE = 0.9;
     const SQUID_MAX_LEVEL = 20;
+    const SQUID_FUEL_CAPACITY_MULTI = 1.6;
+    const SQUID_EAT_ANIM_SPEED_SCALE = 0.7;
+    const SQUID_CONSUME_BASE_DURATION = 0.255;
+    const SQUID_CONSUME_DURATION = SQUID_CONSUME_BASE_DURATION / SQUID_EAT_ANIM_SPEED_SCALE;
+    const SQUID_INK_PRIME_DURATION = 0.4;
+    const SQUID_INK_MIN_TO_FIRE = 0.12;
+    const SQUID_INK_REFILL_RATE = 0.14;
+    const SQUID_INK_DRAIN_RATE = 0.38;
+    const SQUID_INK_EMIT_INTERVAL = 0.095;
     const SQUID_MANTLE_RADII = [17.5, 16.0, 12.8, 7.2];
 
     class Squid {
@@ -234,9 +261,32 @@
             this.speedMulti = 1.0 + lvlBonus * ((typeof advSpeedPerLv !== 'undefined') ? advSpeedPerLv : 0.015);
             this.chargeRegenMulti = 1.0 + lvlBonus * ((typeof advRegenPerLv !== 'undefined') ? advRegenPerLv : 0.015);
 
-            // Dash square & dash state
+            // Energy bar (Robo-style fuel tank mechanics with 1.6x squid capacity) & boost reorientation state
             this.maxCharges = 1;
-            this.chargeMeter = (opts.chargeMeter !== undefined) ? opts.chargeMeter : 1.0;
+            const baseFuelCap = ((typeof roboBaseFuelCapacity !== 'undefined') ? roboBaseFuelCapacity : 70) * SQUID_FUEL_CAPACITY_MULTI;
+            this.maxFuel = (opts.maxFuel !== undefined) ? opts.maxFuel : baseFuelCap;
+            if (opts.fuel !== undefined) {
+                this.fuel = Math.min(this.maxFuel, Math.max(0, opts.fuel));
+            } else if (opts.chargeMeter !== undefined) {
+                this.fuel = Math.min(this.maxFuel, Math.max(0, opts.chargeMeter)) * this.maxFuel;
+            } else {
+                this.fuel = this.maxFuel;
+            }
+            this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+            this.boostDrainRate = (typeof roboBoostDrainRate !== 'undefined') ? roboBoostDrainRate : 35;
+            this.boostRechargeRate = (typeof roboBoostRechargeRate !== 'undefined') ? roboBoostRechargeRate : 19.6;
+            this.boostResumeRatio = 0.35;
+            this.isBoostLocked = false;
+            this.isBoosting = false;
+            this.boostLockoutTimer = 0;
+            this.boostIdleTimer = 0;
+            this.tankFade = 1.0;
+            this.isReorienting = false;
+            this.reorientTimer = 0;
+            this.reorientDuration = 0.5;
+            this._reorientStartAngle = this.angle;
+            this._reorientDir = 1;
+            this._mantleBoostActive = false;
             this.isDashing = false;
             this.dashTimer = 0;
             this.dashSettleTimer = 0;
@@ -246,11 +296,12 @@
             this.lmbDashBufferTimer = 0;
             this.rmbDashBufferTimer = 0;
 
-            // Pulsed wake locomotion & dynamic turning animation state
+            // Smooth normal locomotion & boost wake-paddling animation state
             this.targetAngle = this.angle;
             this.locomotionEnabled = (opts.locomotionEnabled !== undefined) ? Boolean(opts.locomotionEnabled) : this.isPlayer;
             this.canGrabFauna = (opts.canGrabFauna !== undefined) ? Boolean(opts.canGrabFauna) : Boolean(opts.isPlayer || opts.locomotionEnabled);
             this.swimPulsePhase = (typeof opts.swimPulsePhase === 'number') ? opts.swimPulsePhase : 0;
+            this._normalSwimPhase = (typeof opts.normalSwimPhase === 'number') ? opts.normalSwimPhase : 0;
             this._turnEffort = 0;
             this._strokeIntensity = 0;
             this._mantleBreath = 1.0;
@@ -265,6 +316,10 @@
             this.pupilOffsetY = Math.sin(this.angle) * 1.3;
             this._tuskLine = { rootX: this.x, rootY: this.y, tipX: this.x, tipY: this.y, isDummy: true };
             this._oralBaseScratch = { x: this.x, y: this.y };
+            this._primedTargetScratch = { x: this.x, y: this.y };
+            this.primedTarget = null;
+            this.armPrimeBlend = 0;
+            this._primePhase = 0;
             this._grabState = {
                 active: false,
                 phase: 'IDLE',
@@ -272,7 +327,7 @@
                 kind: null,
                 elapsed: 0,
                 consumeTimer: 0,
-                consumeDuration: 0.255,
+                consumeDuration: SQUID_CONSUME_DURATION,
                 targetX: this.x,
                 targetY: this.y,
                 preyColor: '#38bdf8',
@@ -318,10 +373,28 @@
             this._bbMaxY = this.y + 90;
 
             // =========================================================================
-            // PREPARED INK SHOOTING & HIDING STATE (Hooks only — NOT implemented yet)
+            // ACTIVE INK JET STREAM & PREPARED HIDING STATE
             // =========================================================================
+            this.maxInk = (typeof opts.maxInk === 'number') ? Math.max(0.1, opts.maxInk) : 1.0;
+            this.ink = (typeof opts.ink === 'number') ? Math.max(0, Math.min(this.maxInk, opts.ink)) : this.maxInk;
+            this.inkRefillRate = (typeof opts.inkRefillRate === 'number') ? opts.inkRefillRate : SQUID_INK_REFILL_RATE;
+            this.inkDrainRate = (typeof opts.inkDrainRate === 'number') ? opts.inkDrainRate : SQUID_INK_DRAIN_RATE;
+            this.inkState = 'IDLE';        // 'IDLE' | 'PRIMING' | 'SPRAYING'
+            this.inkPrimeTimer = 0;        // Counts up to 0.4s
+            this.inkPrimeBlend = 0;        // 0..1 smooth appendage parting interpolation
+            this.inkEmitAccum = 0;         // Accumulator for rapid cloud spawning
+            this.inkBarFade = 1.0;
+            this._inkIdleTimer = 0;
+            this._inkRechargePhase = 0;
+            this._inkFlowDir = 0;
+            this._inkFlowPhase = 0;
+            this._inkPrimeSeq = 0;
+            this._inkDisplayRatio = this.ink / this.maxInk;
+            this._flippedForDash = false;
+            this.wantsInk = false;
+
             this.inkSacCapacity = 100;
-            this.inkSacCharge = 100;
+            this.inkSacCharge = Math.round((this.ink / this.maxInk) * 100);
             this.inkSacIntact = true;
             this.inkCooldown = 0;
             this.inkSiphonSocket = { x: this.x, y: this.y, angle: this.angle };
@@ -461,9 +534,31 @@
             }
         }
 
+        _syncFuelCapacity() {
+            const baseFuelCap = ((typeof roboBaseFuelCapacity !== 'undefined') ? roboBaseFuelCapacity : 70) * SQUID_FUEL_CAPACITY_MULTI;
+            let fuelCapMulti = 1.0;
+            const c2Lv = (typeof advCharge2Lv !== 'undefined') ? advCharge2Lv : 5;
+            const c3Lv = (typeof advCharge3Lv !== 'undefined') ? advCharge3Lv : 20;
+            const lvlClamped = Math.min(SQUID_MAX_LEVEL, Math.max(1, Math.round(this.level || 1)));
+            if (lvlClamped >= c2Lv) fuelCapMulti *= 1.10;
+            if (lvlClamped >= c3Lv) fuelCapMulti *= 1.10;
+            const newMaxFuel = Math.round(baseFuelCap * fuelCapMulti * 10) / 10;
+            const oldMaxFuel = this.maxFuel || baseFuelCap;
+            this.maxFuel = newMaxFuel;
+            if (this.maxFuel > oldMaxFuel) {
+                this.fuel = Math.min(this.maxFuel, (typeof this.fuel === 'number' ? this.fuel : oldMaxFuel) + (this.maxFuel - oldMaxFuel));
+            } else if (typeof this.fuel !== 'number') {
+                this.fuel = this.maxFuel;
+            } else {
+                this.fuel = Math.min(this.fuel, this.maxFuel);
+            }
+            this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+        }
+
         updateStats() {
             this.level = Math.min(SQUID_MAX_LEVEL, Math.max(1, Math.round(this.level || 1)));
             this._applyScale(Squid.getScaleForLevel(this.level));
+            this._syncFuelCapacity();
         }
 
         setLevel(targetLevel) {
@@ -477,13 +572,8 @@
         }
 
         levelUp() {
-            if (this.level >= SQUID_MAX_LEVEL) return false;
-            this.level++;
-            this.updateStats();
-            if (this.isPlayer && typeof levelDisplay !== 'undefined' && levelDisplay) {
-                levelDisplay.innerText = this.level === 20 ? '20 (MAX)' : String(this.level);
-            }
-            return true;
+            // Squids do not level up
+            return false;
         }
 
         _regrowOneMissingPart() {
@@ -571,14 +661,7 @@
             if (this.isPlayer && this._regrowOneMissingPart()) {
                 return true;
             }
-            if (this.level < SQUID_MAX_LEVEL) {
-                this.xp = (this.xp || 0) + 1;
-                const needed = this.getXpForNextLevel();
-                if (this.xp >= needed) {
-                    this.xp -= needed;
-                    this.levelUp();
-                }
-            }
+            // Squids do not accumulate XP or level up
             return true;
         }
 
@@ -625,12 +708,12 @@
             if (typeof dashBlurEffectEnabled !== 'undefined' && !dashBlurEffectEnabled) return 0;
             const curSpeed = Math.hypot(this.vx, this.vy);
             const prof = this._computeLocomotionProfile();
-            const baseThreshold = Math.max(180, prof.pulseDeltaV * 0.72);
-            if (this.isDashing) {
-                return Math.max(0.70, Math.min(1.0, curSpeed / 560));
+            const baseThreshold = Math.max(180, (prof.targetAvgSpeed || 165) * 1.18);
+            if (this.isBoosting && !this.isReorienting) {
+                return Math.max(0.55, Math.min(1.0, curSpeed / 420));
             }
             if (curSpeed <= baseThreshold) return 0;
-            return Math.max(0, Math.min(0.65, (curSpeed - baseThreshold) / 360));
+            return Math.max(0, Math.min(0.65, (curSpeed - baseThreshold) / 300));
         }
 
         getTagText() {
@@ -674,7 +757,11 @@
         }
 
         isDashTowardsWhale() {
-            if (!this.isDashing) return false;
+            if (!this.isBoosting && !this.isDashing) return false;
+            const moveAng = (this.isBoosting && this._mantleBoostActive) ? (this.angle + Math.PI) : this.angle;
+            const normAngle = (typeof normalizeAngle === 'function')
+                ? normalizeAngle
+                : (a) => Math.atan2(Math.sin(a), Math.cos(a));
             if (typeof entities !== 'undefined' && entities) {
                 for (let i = 0; i < entities.length; i++) {
                     const e = entities[i];
@@ -683,9 +770,7 @@
                     const dy = e.y - this.y;
                     if (dx * dx + dy * dy < 422500) {
                         const targetAng = Math.atan2(dy, dx);
-                        let angleDiff = Math.abs(this.angle - targetAng);
-                        while (angleDiff > Math.PI) angleDiff = Math.abs(angleDiff - Math.PI * 2);
-                        if (angleDiff < 0.9) return true;
+                        if (Math.abs(normAngle(moveAng - targetAng)) < 0.9) return true;
                     }
                 }
             }
@@ -788,40 +873,8 @@
         }
 
         dash() {
-            if (this.isDead || this.isDashing || this.disorientTimer > 0) return false;
-            if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') {
-                return false;
-            }
-            const infDash = Boolean(this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
-            if (!infDash && this.chargeMeter < 1.0) return false;
-
-            if (!infDash) {
-                const availableCharges = Math.floor(this.chargeMeter);
-                this.chargeMeter = (availableCharges <= 1) ? 0.0 : (availableCharges - 1.0);
-            }
-
-            const dashDur = (typeof advDashDuration !== 'undefined') ? advDashDuration : 0.35;
-            this.isDashing = true;
-            this.dashTimer = dashDur;
-            this.dashSettleTimer = 0;
-            this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined') ? lmbDashBufferDuration : 0.50;
-
-            const baseImp = (typeof advDashImpulse !== 'undefined') ? advDashImpulse : 440;
-            const gSpeed = (typeof globalBaseSpeed !== 'undefined') ? globalBaseSpeed : 1.0;
-            const dazedMulti = (this.disorientTimer > 0) ? ((typeof dazedMovementPenaltyMulti !== 'undefined') ? dazedMovementPenaltyMulti : 0.50) : 1.0;
-            const dashImpulse = baseImp * 0.90 * this.speedMulti * gSpeed * dazedMulti;
-            this.vx += Math.cos(this.angle) * dashImpulse;
-            this.vy += Math.sin(this.angle) * dashImpulse;
-
-            if (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled && typeof siltTriggerDashStart !== 'undefined' && siltTriggerDashStart && typeof spawnSiltBurst === 'function') {
-                const wakePos = this.inkSiphonSocket || this;
-                spawnSiltBurst(wakePos.x, wakePos.y, (typeof siltAmount !== 'undefined' ? siltAmount : 8), this.angle + Math.PI, Math.PI * 0.85, 1.15, true, this.vx, this.vy);
-            }
-
-            if (this.isPlayer && typeof sfx !== 'undefined' && sfx && typeof sfx.playDash === 'function') {
-                sfx.playDash();
-            }
-            return true;
+            // Squid no longer uses burst dashes; LMB hold triggers mantle-first energy boost.
+            return false;
         }
 
         retract() {}
@@ -832,6 +885,20 @@
             this._releaseFaunaGrab();
             this.retainedDeathXp = Math.round(this.getTotalXpGained() * 0.60);
             this.isDashing = false;
+            this.isBoosting = false;
+            this.isReorienting = false;
+            this._mantleBoostActive = false;
+            this._flippedForDash = false;
+            this.reorientTimer = 0;
+            this.inkState = 'IDLE';
+            this.inkPrimeTimer = 0;
+            this.inkPrimeBlend = 0;
+            this.inkEmitAccum = 0;
+            this.isShootingInk = false;
+            this.wantsInk = false;
+            this.inkBarFade = 0;
+            this._inkFlowDir = 0;
+            this._inkFlowPhase = 0;
             this.isRetracting = false;
             this.dashTimer = 0;
             this.disorientTimer = 0;
@@ -863,6 +930,21 @@
                 if (this.arms[a] && this.arms[a].segments && this.arms[a].segments.length > 0) return true;
             }
             return false;
+        }
+
+        _getMaxIntactArmLength() {
+            if (!this.arms) return 0;
+            let maxLen = 0;
+            for (let a = 0; a < this.arms.length; a++) {
+                const arm = this.arms[a];
+                if (!arm || !arm.segments || arm.segments.length === 0) continue;
+                let armLen = 0;
+                for (let s = 0; s < arm.segments.length; s++) {
+                    armLen += arm.segments[s].segLen || 0;
+                }
+                if (armLen > maxLen) maxLen = armLen;
+            }
+            return maxLen;
         }
 
         _releaseFaunaGrab() {
@@ -929,8 +1011,8 @@
             }
 
             gs.phase = 'CONSUMING';
-            gs.consumeDuration = 0.255;
-            gs.consumeTimer = 0.255;
+            gs.consumeDuration = SQUID_CONSUME_DURATION;
+            gs.consumeTimer = SQUID_CONSUME_DURATION;
             gs.target = null;
             gs.targetX = baseX;
             gs.targetY = baseY;
@@ -962,6 +1044,8 @@
             if (!gs) return;
             if (!this.canGrabFauna || this.isDead) {
                 if (gs.active) this._releaseFaunaGrab();
+                this.primedTarget = null;
+                this.armPrimeBlend = 0;
                 return;
             }
 
@@ -970,13 +1054,15 @@
             const baseY = base.y;
 
             if (gs.active) {
+                this.primedTarget = null;
+                this.armPrimeBlend = 0;
                 if (gs.phase === 'PULLING') {
                     const target = gs.target;
                     if (!target || target.isDead || !this._hasIntactArm()) {
                         this._releaseFaunaGrab();
                         return;
                     }
-                    gs.elapsed += dt;
+                    gs.elapsed += dt * SQUID_EAT_ANIM_SPEED_SCALE;
 
                     const hasSpine = Boolean(target.spine && target.spine.length > 0);
                     let tx = hasSpine ? target.spine[0].x : target.x;
@@ -985,7 +1071,7 @@
                     const dx = baseX - tx;
                     const dy = baseY - ty;
                     const dist = Math.hypot(dx, dy);
-                    const pullSpd = (360 + gs.elapsed * 240) * this.scale;
+                    const pullSpd = (360 + gs.elapsed * 240) * this.scale * SQUID_EAT_ANIM_SPEED_SCALE;
                     const step = Math.min(dist, pullSpd * dt);
                     const nx = dist > 0.0001 ? dx / dist : 0;
                     const ny = dist > 0.0001 ? dy / dist : 0;
@@ -1003,7 +1089,7 @@
                             target.angle = pullAng;
                             head.angle = pullAng;
                         }
-                        target.tailPhase = (target.tailPhase || 0) + dt * 18.0;
+                        target.tailPhase = (target.tailPhase || 0) + dt * 18.0 * SQUID_EAT_ANIM_SPEED_SCALE;
                         const spacing = target.segSpacing || 8;
                         for (let s = 1; s < target.spine.length; s++) {
                             const prev = target.spine[s - 1];
@@ -1019,8 +1105,8 @@
                     } else {
                         target.vx = 0;
                         target.vy = 0;
-                        target.legPhase = (target.legPhase || 0) + dt * 18.0;
-                        target.pincerCycle = (target.pincerCycle || 0) + dt * 14.0;
+                        target.legPhase = (target.legPhase || 0) + dt * 18.0 * SQUID_EAT_ANIM_SPEED_SCALE;
+                        target.pincerCycle = (target.pincerCycle || 0) + dt * 14.0 * SQUID_EAT_ANIM_SPEED_SCALE;
                     }
 
                     gs.targetX = tx;
@@ -1048,12 +1134,30 @@
                 }
             }
 
-            if (!this._hasIntactArm()) return;
-            if (typeof faunaEnabled !== 'undefined' && !faunaEnabled) return;
+            if (!this._hasIntactArm() || this.isBoosting || this.isReorienting) {
+                this.primedTarget = null;
+                const blendOut = 1.0 - Math.exp(-8.0 * dt);
+                this.armPrimeBlend = (this._hasIntactArm() && this.armPrimeBlend > 0.001)
+                    ? Math.max(0, this.armPrimeBlend * (1.0 - blendOut))
+                    : 0;
+                if (this.armPrimeBlend < 0.001) this.armPrimeBlend = 0;
+                return;
+            }
+            if (typeof faunaEnabled !== 'undefined' && !faunaEnabled) {
+                this.primedTarget = null;
+                this.armPrimeBlend = Math.max(0, (this.armPrimeBlend || 0) * (1.0 - Math.min(1.0, 8.0 * dt)));
+                if (this.armPrimeBlend < 0.001) this.armPrimeBlend = 0;
+                return;
+            }
 
             const grabReach = 68 * this.scale;
             const grabReachSq = grabReach * grabReach;
+            const armLen = this._getMaxIntactArmLength();
+            const primeReach = grabReach + armLen;
+            const primeReachSq = primeReach * primeReach;
             const closeRingSq = (this.radius * 2.15) * (this.radius * 2.15);
+            const arenaMaxX = (typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400);
+            const arenaMaxY = (typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400);
             const normAngle = (typeof normalizeAngle === 'function')
                 ? normalizeAngle
                 : (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -1064,24 +1168,37 @@
             let bestX = 0;
             let bestY = 0;
 
+            let hasPrime = false;
+            let bestPrimeD2 = primeReachSq;
+            let bestPrimeX = 0;
+            let bestPrimeY = 0;
+
             if ((typeof faunaFishEnabled === 'undefined' || faunaFishEnabled) && typeof envFish !== 'undefined' && envFish && envFish.length > 0) {
                 for (let i = 0; i < envFish.length; i++) {
                     const f = envFish[i];
                     if (!f || f.isDead || (f._grabbedBySquid && !f._grabbedBySquid.isDead)) continue;
                     const fx = (f.spine && f.spine[0]) ? f.spine[0].x : f.x;
                     const fy = (f.spine && f.spine[0]) ? f.spine[0].y : f.y;
+                    if (fx < 0 || fx > arenaMaxX || fy < 0 || fy > arenaMaxY) continue;
                     const dx = fx - baseX;
-                    if (dx > grabReach || dx < -grabReach) continue;
+                    if (dx > primeReach || dx < -primeReach) continue;
                     const dy = fy - baseY;
-                    if (dy > grabReach || dy < -grabReach) continue;
+                    if (dy > primeReach || dy < -primeReach) continue;
                     const d2 = dx * dx + dy * dy;
-                    if (d2 >= bestD2) continue;
+                    if (d2 > primeReachSq) continue;
                     if (d2 > closeRingSq && Math.abs(normAngle(Math.atan2(fy - this.y, fx - this.x) - this.angle)) > 1.95) continue;
-                    bestD2 = d2;
-                    bestTarget = f;
-                    bestKind = 'fish';
-                    bestX = fx;
-                    bestY = fy;
+                    if (d2 <= bestD2) {
+                        bestD2 = d2;
+                        bestTarget = f;
+                        bestKind = 'fish';
+                        bestX = fx;
+                        bestY = fy;
+                    } else if (d2 <= bestPrimeD2) {
+                        hasPrime = true;
+                        bestPrimeD2 = d2;
+                        bestPrimeX = fx;
+                        bestPrimeY = fy;
+                    }
                 }
             }
 
@@ -1089,22 +1206,32 @@
                 for (let i = 0; i < envCrabs.length; i++) {
                     const c = envCrabs[i];
                     if (!c || c.isDead || (c._grabbedBySquid && !c._grabbedBySquid.isDead)) continue;
+                    if (c.x < 0 || c.x > arenaMaxX || c.y < 0 || c.y > arenaMaxY) continue;
                     const dx = c.x - baseX;
-                    if (dx > grabReach || dx < -grabReach) continue;
+                    if (dx > primeReach || dx < -primeReach) continue;
                     const dy = c.y - baseY;
-                    if (dy > grabReach || dy < -grabReach) continue;
+                    if (dy > primeReach || dy < -primeReach) continue;
                     const d2 = dx * dx + dy * dy;
-                    if (d2 >= bestD2) continue;
+                    if (d2 > primeReachSq) continue;
                     if (d2 > closeRingSq && Math.abs(normAngle(Math.atan2(c.y - this.y, c.x - this.x) - this.angle)) > 1.95) continue;
-                    bestD2 = d2;
-                    bestTarget = c;
-                    bestKind = 'crab';
-                    bestX = c.x;
-                    bestY = c.y;
+                    if (d2 <= bestD2) {
+                        bestD2 = d2;
+                        bestTarget = c;
+                        bestKind = 'crab';
+                        bestX = c.x;
+                        bestY = c.y;
+                    } else if (d2 <= bestPrimeD2) {
+                        hasPrime = true;
+                        bestPrimeD2 = d2;
+                        bestPrimeX = c.x;
+                        bestPrimeY = c.y;
+                    }
                 }
             }
 
             if (bestTarget) {
+                this.primedTarget = null;
+                this.armPrimeBlend = 0;
                 gs.active = true;
                 gs.phase = 'PULLING';
                 gs.target = bestTarget;
@@ -1115,6 +1242,19 @@
                 bestTarget._grabbedBySquid = this;
                 if (bestKind === 'fish') bestTarget.frightIntensity = 1.0;
                 else bestTarget.panicTimer = 1.5;
+            } else if (hasPrime) {
+                if (!this._primedTargetScratch) this._primedTargetScratch = { x: bestPrimeX, y: bestPrimeY };
+                this._primedTargetScratch.x = bestPrimeX;
+                this._primedTargetScratch.y = bestPrimeY;
+                this.primedTarget = this._primedTargetScratch;
+                const blendIn = 1.0 - Math.exp(-10.0 * dt);
+                this.armPrimeBlend = Math.min(1.0, (this.armPrimeBlend || 0) + (1.0 - (this.armPrimeBlend || 0)) * blendIn);
+                this._primePhase = ((this._primePhase || 0) + dt * 9.0) % (Math.PI * 2.0);
+            } else {
+                this.primedTarget = null;
+                const blendOut = 1.0 - Math.exp(-8.0 * dt);
+                this.armPrimeBlend = Math.max(0, (this.armPrimeBlend || 0) * (1.0 - blendOut));
+                if (this.armPrimeBlend < 0.001) this.armPrimeBlend = 0;
             }
         }
 
@@ -1137,18 +1277,31 @@
             const whaleMaxCruiseSpd = whaleCruise * this.speedMulti * gSpeed * whaleAccel;
             const whaleSteadySpeed = Math.min(whaleMaxCruiseSpd, whaleSteadyThrustSpd);
 
-            // Target average speed = 0.70x same-level whale over a set duration
+            // Normal locomotion: very subtle wakes averaging 0.70x same-level whale speed
             const targetAvgSpeed = 0.70 * whaleSteadySpeed;
-            // Wake cycle = ~1.5s at Lv1 (0.667 Hz), faster at higher levels
-            const pulseFreq = (1.0 / 1.5) * (1.0 + bonus * 0.012);
+            // Boosting locomotion: uncapped twice-as-frequent jet-propulsion wakes (~0.75s cycle at Lv1),
+            // low boost drag so strong momentum thrusts carry smoothly into the next
+            const boostAvgSpeed = 2.04 * targetAvgSpeed;
+            const pulseFreq = (2.0 / 1.5) * (1.0 + bonus * 0.012);
+            const normalAnimFreq = 0.85 * (1.0 + bonus * 0.010);
             const dragRate = 1.65 * (gFriction / 0.05);
-            const slowCruiseSpeed = 0.46 * targetAvgSpeed;
-            const pulseDeltaV = Math.max(0, targetAvgSpeed - slowCruiseSpeed) * dragRate / pulseFreq;
+            const boostDragRate = 1.05 * (gFriction / 0.05);
+            const slowCruiseSpeed = 0.25 * boostAvgSpeed;
+            const pulseDeltaV = (Math.max(0, boostAvgSpeed - slowCruiseSpeed) * boostDragRate / pulseFreq) * 1.50;
+            const normalSlowCruiseSpeed = 0.80 * targetAvgSpeed;
+            const normalPulseDeltaV = Math.max(0, targetAvgSpeed - normalSlowCruiseSpeed) * dragRate / normalAnimFreq;
 
             _squidLocoScratch.pulseFreq = pulseFreq;
+            _squidLocoScratch.normalAnimFreq = normalAnimFreq;
             _squidLocoScratch.dragRate = dragRate;
+            _squidLocoScratch.boostDragRate = boostDragRate;
+            _squidLocoScratch.targetAvgSpeed = targetAvgSpeed;
+            _squidLocoScratch.boostAvgSpeed = boostAvgSpeed;
+            _squidLocoScratch.boostMaxSpeed = Infinity;
             _squidLocoScratch.slowCruiseSpeed = slowCruiseSpeed;
             _squidLocoScratch.pulseDeltaV = pulseDeltaV;
+            _squidLocoScratch.normalSlowCruiseSpeed = normalSlowCruiseSpeed;
+            _squidLocoScratch.normalPulseDeltaV = normalPulseDeltaV;
             _squidLocoScratch.gSpeed = gSpeed;
             return _squidLocoScratch;
         }
@@ -1329,30 +1482,93 @@
         }
 
         // =====================================================================
-        // PREPARED INK SHOOTING & HIDING INTERFACE (Hooks only — unimplemented)
+        // INK JET STREAM & PREPARED HIDING INTERFACE
         // =====================================================================
 
         /**
-         * Updates the world-space siphon/funnel socket at the ventral collar of the mantle
-         * so a future ink-shooting system knows where ink jets originate.
+         * Updates the world-space siphon/oral nozzle socket at the anterior opening
+         * between parted arms so the ink jet shoots forward along the aim heading.
          */
         prepareInkSiphonTransform() {
-            const backAngle = this.angle + Math.PI;
-            const collarDist = 9.0 * this.scale;
-            this.inkSiphonSocket.x = this.x + Math.cos(backAngle) * collarDist;
-            this.inkSiphonSocket.y = this.y + Math.sin(backAngle) * collarDist;
-            this.inkSiphonSocket.angle = backAngle;
+            const nozzleDist = this.radius * 0.78;
+            this.inkSiphonSocket.x = this.x + Math.cos(this.angle) * nozzleDist;
+            this.inkSiphonSocket.y = this.y + Math.sin(this.angle) * nozzleDist;
+            this.inkSiphonSocket.angle = this.angle;
             return this.inkSiphonSocket;
         }
 
-        /** Future hook: returns whether the squid is ready to shoot ink (not active yet). */
+        /**
+         * Returns true only when alive, ink reserve meets minimum threshold,
+         * not boosting/dashing, not oriented backwards from dash orientation,
+         * and not actively eating/grabbing fauna.
+         */
         canShootInk() {
-            return false;
+            if (this.isDead || this.inkSacIntact === false) return false;
+            if ((this.ink || 0) < SQUID_INK_MIN_TO_FIRE) return false;
+            if (this.isBoosting || this.isReorienting || this._mantleBoostActive || this.isDashing) return false;
+            if (this._grabState && this._grabState.active) return false;
+
+            const normAngle = (typeof normalizeAngle === 'function')
+                ? normalizeAngle
+                : (a) => Math.atan2(Math.sin(a), Math.cos(a));
+            const forwardAng = (typeof this.targetAngle === 'number') ? this.targetAngle : this.angle;
+            const angDiff = Math.abs(normAngle(this.angle - forwardAng));
+            if (this._flippedForDash) {
+                if (angDiff > 0.35) return false;
+            } else if (angDiff > 2.1) {
+                return false;
+            }
+            return true;
         }
 
-        /** Future hook: spawns/fires an ink cloud or jet (unimplemented by design). */
-        shootInk(_opts) {
-            return null;
+        /**
+         * Spawns a pressurized ink cloud puff from the anterior siphon/oral socket.
+         */
+        shootInk(opts) {
+            if (this.isDead || this.inkSacIntact === false) return null;
+            if (typeof inkParticles === 'undefined' || !Array.isArray(inkParticles)) return null;
+
+            const sock = this.prepareInkSiphonTransform();
+            const baseAng = (opts && typeof opts.angle === 'number') ? opts.angle : sock.angle;
+            const coneSpread = (opts && typeof opts.spread === 'number') ? opts.spread : 0.46;
+            const sc = this.scale || 1.0;
+
+            // Alternate slight left/right stagger so emitted cartoon clouds stay distinct & independent
+            this._inkCloudStep = ((this._inkCloudStep || 0) + 1) | 0;
+            const sideBias = (this._inkCloudStep % 2 === 0 ? 1 : -1) * (0.06 + Math.random() * 0.16);
+            const ang = baseAng + sideBias + (Math.random() - 0.5) * (coneSpread * 0.55);
+            const jetSpeed = ((opts && typeof opts.speed === 'number') ? opts.speed : (418 + Math.random() * 158)) * sc;
+            const latX = -Math.sin(baseAng);
+            const latY = Math.cos(baseAng);
+            const sx = sock.x + latX * sideBias * 26 * sc;
+            const sy = sock.y + latY * sideBias * 26 * sc;
+            const vx = Math.cos(ang) * jetSpeed + (this.vx || 0) * 0.22;
+            const vy = Math.sin(ang) * jetSpeed + (this.vy || 0) * 0.22;
+            const baseRadius = (8.5 + Math.random() * 2.5) * sc;
+            const maxLife = 1.75 + Math.random() * 0.95; // 0.3s - 0.7s longer linger range (1.75s - 2.70s)
+            const variant = this._inkCloudStep % 3;
+
+            let puff = null;
+            if (typeof spawnInkCloudParticle === 'function') {
+                puff = spawnInkCloudParticle(sx, sy, vx, vy, baseRadius, maxLife, 'cloud', variant);
+                // Companion cartoon nozzle speed streak matching the ink jet lines
+                const stAng = baseAng + (Math.random() - 0.5) * 0.34;
+                const stSpd = (588 + Math.random() * 158) * sc;
+                spawnInkCloudParticle(
+                    sock.x + Math.cos(stAng) * 4 * sc,
+                    sock.y + Math.sin(stAng) * 4 * sc,
+                    Math.cos(stAng) * stSpd,
+                    Math.sin(stAng) * stSpd,
+                    (11 + Math.random() * 4) * sc,
+                    0.24 + Math.random() * 0.10,
+                    'streak',
+                    0
+                );
+            } else if (typeof InkCloudParticle === 'function') {
+                puff = new InkCloudParticle(sx, sy, vx, vy, baseRadius, maxLife, 'cloud', variant);
+                inkParticles.push(puff);
+            }
+            return puff;
         }
 
         /** Future hook: enters hiding/camouflage inside an ink cloud or cover (unimplemented). */
@@ -1367,9 +1583,139 @@
             this.camoAlpha = 1.0;
         }
 
-        /** Future hook: per-tick update for ink cooldown & hiding timer (transform only for now). */
-        updateInkAndHideState(_dt) {
+        /**
+         * Updates the 3-state Ink Jet Stream state machine (IDLE / PRIMING / SPRAYING),
+         * passive ink refill, rapid jet emission, and ink bar fade/animation state.
+         */
+        updateInkAndHideState(dt, holdingRmb) {
+            const stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
             this.prepareInkSiphonTransform();
+            if (this.isDead) {
+                this.inkState = 'IDLE';
+                this.inkPrimeTimer = 0;
+                this.inkPrimeBlend = 0;
+                this.inkEmitAccum = 0;
+                this.isShootingInk = false;
+                this.inkBarFade = 0;
+            this._inkFlowDir = 0;
+            this._inkFlowPhase = 0;
+                return;
+            }
+
+            if (typeof this.maxInk !== 'number' || this.maxInk <= 0) this.maxInk = 1.0;
+            if (typeof this.ink !== 'number') this.ink = this.maxInk;
+            if (typeof this.inkRefillRate !== 'number') this.inkRefillRate = SQUID_INK_REFILL_RATE;
+            if (typeof this.inkDrainRate !== 'number') this.inkDrainRate = SQUID_INK_DRAIN_RATE;
+            if (this.inkBarFade === undefined) this.inkBarFade = 1.0;
+            if (this._inkIdleTimer === undefined) this._inkIdleTimer = 0;
+            if (this._inkRechargePhase === undefined) this._inkRechargePhase = 0;
+            if (this._inkFlowDir === undefined) this._inkFlowDir = 0;
+            if (this._inkFlowPhase === undefined) this._inkFlowPhase = 0;
+            if (this._inkDisplayRatio === undefined) this._inkDisplayRatio = this.ink / this.maxInk;
+
+            const wantsInk = (holdingRmb !== undefined)
+                ? Boolean(holdingRmb || this.wantsInk)
+                : Boolean((this.isPlayer && typeof isInputRetracting !== 'undefined' && isInputRetracting) || this.wantsInk);
+            const isGrabbing = Boolean(this._grabState && this._grabState.active);
+            const isBoostBusy = Boolean(this.isBoosting || this.isReorienting || this._mantleBoostActive || this.isDashing || this._flippedForDash);
+
+            if (isBoostBusy || isGrabbing) {
+                this.inkState = 'IDLE';
+                this.inkPrimeTimer = 0;
+                this.inkEmitAccum = 0;
+                this.isShootingInk = false;
+            }
+
+            if (this.inkState === 'PRIMING') {
+                if (!wantsInk || !this.canShootInk()) {
+                    this.inkState = 'IDLE';
+                    this.inkPrimeTimer = 0;
+                    this.inkEmitAccum = 0;
+                    this.isShootingInk = false;
+                } else {
+                    this.inkPrimeTimer += stepDt;
+                    const pNorm = Math.max(0, Math.min(1.0, this.inkPrimeTimer / 0.34));
+                    this.inkPrimeBlend = pNorm * pNorm * (3.0 - 2.0 * pNorm);
+                    this.isShootingInk = false;
+                    if (this.inkPrimeTimer >= SQUID_INK_PRIME_DURATION) {
+                        this.inkState = 'SPRAYING';
+                        this.inkPrimeTimer = SQUID_INK_PRIME_DURATION;
+                        this.inkPrimeBlend = 1.0;
+                        this.inkEmitAccum = SQUID_INK_EMIT_INTERVAL;
+                        this.isShootingInk = true;
+                    }
+                }
+            }
+
+            if (this.inkState === 'SPRAYING') {
+                if (!wantsInk || this.ink <= 0 || isBoostBusy || isGrabbing || this.inkSacIntact === false) {
+                    this.inkState = 'IDLE';
+                    this.inkPrimeTimer = 0;
+                    this.inkEmitAccum = 0;
+                    this.isShootingInk = false;
+                } else {
+                    this.inkPrimeBlend = 1.0;
+                    this.isShootingInk = true;
+                    this.ink = Math.max(0, this.ink - this.inkDrainRate * stepDt);
+                    this.inkEmitAccum += stepDt;
+                    let emitLoops = 0;
+                    while (this.inkEmitAccum >= SQUID_INK_EMIT_INTERVAL && emitLoops < 3) {
+                        this.inkEmitAccum -= SQUID_INK_EMIT_INTERVAL;
+                        this.shootInk();
+                        emitLoops++;
+                    }
+                    if (this.ink <= 0) {
+                        this.ink = 0;
+                        this.inkState = 'IDLE';
+                        this.inkPrimeTimer = 0;
+                        this.inkEmitAccum = 0;
+                        this.isShootingInk = false;
+                    }
+                }
+            } else if (this.inkState === 'IDLE') {
+                if (this.ink < this.maxInk) {
+                    this.ink = Math.min(this.maxInk, this.ink + this.inkRefillRate * stepDt);
+                }
+                if (wantsInk && this.canShootInk()) {
+                    this.inkState = 'PRIMING';
+                    this._inkPrimeSeq = ((this._inkPrimeSeq || 0) + 1) | 0;
+                    this.inkPrimeTimer = 0;
+                    this.inkEmitAccum = 0;
+                    this.isShootingInk = false;
+                } else {
+                    const relaxOut = 1.0 - Math.exp(-10.0 * stepDt);
+                    this.inkPrimeBlend = Math.max(0, (this.inkPrimeBlend || 0) * (1.0 - relaxOut));
+                    if (this.inkPrimeBlend < 0.001) this.inkPrimeBlend = 0;
+                }
+            }
+
+            this.inkSacCharge = Math.round((this.ink / this.maxInk) * 100);
+            const targetInkRatio = Math.max(0, Math.min(1.0, this.ink / this.maxInk));
+            this._inkDisplayRatio += (targetInkRatio - this._inkDisplayRatio) * Math.min(1.0, stepDt * 18.0);
+            if (this.inkState === 'SPRAYING') {
+                this._inkFlowDir = -1;
+                this._inkFlowPhase = (((this._inkFlowPhase || 0) - stepDt * 3.2) % 1.0 + 1.0) % 1.0;
+                this._inkRechargePhase = (this._inkRechargePhase + stepDt * 0.45) % 1.0;
+            } else if (this.inkState === 'IDLE' && targetInkRatio < 0.999) {
+                this._inkFlowDir = 1;
+                this._inkFlowPhase = ((this._inkFlowPhase || 0) + stepDt * 2.2) % 1.0;
+                this._inkRechargePhase = (this._inkRechargePhase + stepDt * 1.45) % 1.0;
+            } else {
+                this._inkFlowDir = 0;
+                this._inkRechargePhase = (this._inkRechargePhase + stepDt * 0.45) % 1.0;
+            }
+
+            const isInkFull = (this.ink >= this.maxInk - 0.005);
+            if (this.inkState !== 'IDLE' || wantsInk || !isInkFull) {
+                this._inkIdleTimer = 0;
+                this.inkBarFade = Math.min(1.0, this.inkBarFade + stepDt / 0.45);
+            } else {
+                this._inkIdleTimer += stepDt;
+                if (this._inkIdleTimer > 1.2) {
+                    const fadeDt = Math.min(stepDt, this._inkIdleTimer - 1.2);
+                    this.inkBarFade = Math.max(0, this.inkBarFade - fadeDt / 1.0);
+                }
+            }
         }
 
         updateBoundingBox() {
@@ -1474,8 +1820,9 @@
             const len = segs.length;
             if (len === 0) return;
 
-            const damp = Math.pow(0.90, d60);
-            const isLocomoting = Boolean(this.isPlayer || this.locomotionEnabled || this.isDashing);
+            const damp = Math.pow((this.isBoosting && !this.isReorienting) ? 0.84 : 0.90, d60);
+            const isLocomoting = Boolean(this.isPlayer || this.locomotionEnabled || this.isBoosting || this.isReorienting);
+            const isBoostJetting = Boolean(this.isBoosting && !this.isReorienting);
             const sideSign = limb.mountAngle < -0.05 ? -1 : (limb.mountAngle > 0.05 ? 1 : 0);
             const normAngle = (typeof normalizeAngle === 'function')
                 ? normalizeAngle
@@ -1523,71 +1870,90 @@
                 const u = (this.swimPulsePhase + phaseOff) % 1.0;
                 const turn = this._turnEffort || 0; // -1 left, +1 right
 
-                if (this.isDashing) {
-                    const dashDur = (typeof advDashDuration !== 'undefined' && advDashDuration > 0) ? advDashDuration : 0.35;
-                    const dashAge = Math.max(0, dashDur - (this.dashTimer || 0));
-                    if (dashAge < 0.085) {
-                        // Explosive initial jet flap backward
-                        const pSnap = dashAge / 0.085;
-                        dynamicMountOff += sideSign * (limb.isTentacle ? 1.65 : 1.42) * pSnap;
-                        dynamicCurlOff += sideSign * 0.14 * pSnap;
-                    } else {
-                        // Tight streamlined torpedo cone during high-speed dash
-                        dynamicMountOff += -sideSign * Math.abs(limb.mountAngle) * 0.56;
-                        dynamicCurlOff += -limb.curlBias * 0.65;
-                    }
-                    waveAmp = 0.08;
-                    wavePhase = dashAge * 26.0 + slot * 1.3;
-                    pullMulti = 2.8;
-                } else {
-                    // 1. Smooth Pulsed Propulsion Flapping (~1.5s cycle at Lv1, faster at higher level)
+                if (this.isReorienting) {
+                    // 0.5s flip/reorientation paddling animation to swing mantle end toward cursor
+                    const dur = Math.max(0.001, this.reorientDuration || 0.5);
+                    const p = Math.max(0, Math.min(1.0, 1.0 - ((this.reorientTimer || 0) / dur)));
+                    const dir = this._reorientDir || 1;
+                    const arc = Math.sin(p * Math.PI);
                     if (sideSign !== 0) {
-                        const openAmp = limb.isTentacle ? 0.54 : 0.44;
-                        const sweepAmp = limb.isTentacle ? 1.42 : 1.22;
-                        if (u < 0.20) {
-                            // Recovery: flare outward smoothly to scoop water
-                            const p = u / 0.20;
-                            const ease = Math.sin(p * Math.PI * 0.5);
-                            dynamicMountOff += sideSign * openAmp * ease;
-                            dynamicCurlOff += -sideSign * 0.08 * ease;
-                            pullMulti = 1.85;
-                        } else if (u < 0.54) {
-                            // Power stroke: smooth sweeping thrust backward to propel squid
-                            const p = (u - 0.20) / 0.34;
-                            const snap = 0.5 * (1.0 - Math.cos(p * Math.PI));
-                            dynamicMountOff += sideSign * (openAmp + (sweepAmp - openAmp) * snap);
-                            dynamicCurlOff += sideSign * 0.13 * Math.sin(p * Math.PI);
-                            waveAmp = limb.isTentacle ? 0.20 : 0.14;
-                            wavePhase = p * Math.PI * 1.4 + slot * 0.5;
-                            pullMulti = 2.45;
+                        const sameSide = sideSign * dir;
+                        if (sameSide < 0) {
+                            // Outside appendages paddle vigorously to flip body 180°
+                            const rowOsc = Math.sin(p * Math.PI * 2.5);
+                            dynamicMountOff += sideSign * (0.55 * arc + 0.65 * rowOsc);
+                            dynamicCurlOff += -sideSign * 0.26 * arc;
+                            waveAmp = 0.26 * arc;
+                            wavePhase = p * Math.PI * 5.0 + slot * 0.8;
+                            pullMulti = 2.8;
                         } else {
-                            // Glide & streamline recovery back to ready pose
-                            const p = (u - 0.54) / 0.46;
-                            const relax = 1.0 - 0.5 * (1.0 - Math.cos(p * Math.PI));
-                            dynamicMountOff += sideSign * sweepAmp * relax - sideSign * 0.12 * Math.sin(p * Math.PI);
-                            waveAmp = 0.06;
-                            wavePhase = u * Math.PI * 2.0 + slot * 0.7;
-                            pullMulti = 1.55;
+                            // Inside appendages flare out as pivot rudder then streamline
+                            dynamicMountOff += sideSign * 0.85 * arc;
+                            dynamicCurlOff += sideSign * 0.22 * arc;
+                            waveAmp = 0.12 * arc;
+                            wavePhase = p * Math.PI * 3.0;
+                            pullMulti = 2.6;
                         }
                     } else {
-                        // Center arm (arm_2): sinuous undulating propulsion ripple
-                        dynamicMountOff += Math.sin(u * Math.PI * 2.0) * 0.16;
-                        waveAmp = (u >= 0.20 && u < 0.56) ? 0.20 : 0.08;
-                        wavePhase = u * Math.PI * 4.0;
-                        pullMulti = (u >= 0.20 && u < 0.56) ? 2.15 : 1.60;
+                        dynamicMountOff += dir * 0.65 * arc;
+                        dynamicCurlOff += dir * 0.18 * arc;
+                        waveAmp = 0.18 * arc;
+                        wavePhase = p * Math.PI * 4.0;
+                        pullMulti = 2.5;
+                    }
+                } else if (this.isBoosting) {
+                    // Jet Propulsion Thrust System (active only while boosting):
+                    // 1) Intake flare outward -> 2) Brisk inward jet-snap thrust -> 3) Streamlined high-speed glide
+                    if (sideSign !== 0) {
+                        const openAmp = limb.isTentacle ? 0.62 : 0.50;
+                        const startOff = sideSign * openAmp;
+                        const thrustOff = -limb.mountAngle * 0.85;
+                        if (u < 0.20) {
+                            // Intake / cocking: flare outward to scoop water as mantle expands
+                            const p = u / 0.20;
+                            const ease = Math.sin(p * Math.PI * 0.5);
+                            dynamicMountOff += startOff * ease;
+                            dynamicCurlOff += sideSign * 0.12 * ease;
+                            waveAmp = 0.07;
+                            wavePhase = p * Math.PI + slot * 0.4;
+                            pullMulti = 2.2;
+                        } else if (u < 0.54) {
+                            // Jet thrust: snap appendages inward into the trailing jet plume with base-to-tip whip wave
+                            const p = (u - 0.20) / 0.34;
+                            const snap = 0.5 * (1.0 - Math.cos(p * Math.PI));
+                            dynamicMountOff += startOff + (thrustOff - startOff) * snap;
+                            dynamicCurlOff += sideSign * 0.12 * (1.0 - snap) - limb.curlBias * (1.35 * snap);
+                            waveAmp = limb.isTentacle ? 0.24 : 0.16;
+                            wavePhase = p * Math.PI * 2.2 + slot * 0.35;
+                            pullMulti = 3.4;
+                        } else {
+                            // Streamlined glide: hold tucked behind squid on carried momentum, then relax cleanly for next intake
+                            const p = (u - 0.54) / 0.46;
+                            const relax = (p < 0.45) ? 1.0 : (0.5 * (1.0 + Math.cos(((p - 0.45) / 0.55) * Math.PI)));
+                            dynamicMountOff += thrustOff * relax;
+                            dynamicCurlOff += -limb.curlBias * (1.35 * relax);
+                            waveAmp = limb.isTentacle ? 0.09 : 0.06;
+                            wavePhase = u * Math.PI * 2.5 + slot * 0.6;
+                            pullMulti = 2.1;
+                        }
+                    } else {
+                        // Center arm (arm_2): high-energy jet-stream whip during thrust, sleek trail during glide
+                        const inThrust = (u >= 0.20 && u < 0.54);
+                        dynamicMountOff += Math.sin(u * Math.PI * 2.0) * (inThrust ? 0.18 : 0.06);
+                        waveAmp = inThrust ? 0.28 : 0.08;
+                        wavePhase = u * Math.PI * 4.5;
+                        pullMulti = inThrust ? 3.0 : 1.9;
                     }
 
-                    // 2. Dynamic Independent Turning Steering
+                    // Dynamic Independent Turning Steering while boosting
                     if (Math.abs(turn) > 0.02) {
                         if (sideSign !== 0) {
                             const sameSide = sideSign * turn; // >0: inside pivot rudder, <0: outside rowing paddle
                             if (sameSide > 0) {
-                                // Inside appendages flare out as pivot rudder/brake
                                 dynamicMountOff += sideSign * 0.68 * sameSide;
                                 dynamicCurlOff += sideSign * 0.18 * sameSide;
                                 pullMulti = Math.max(pullMulti, 2.3);
                             } else {
-                                // Outside appendages paddle vigorously to pull head around turn
                                 const outMag = -sameSide;
                                 const rowOsc = Math.sin(this.swimPulsePhase * Math.PI * 4.0 + slot * 1.15);
                                 dynamicMountOff += sideSign * (0.30 + 0.48 * rowOsc) * outMag;
@@ -1596,13 +1962,97 @@
                                 pullMulti = Math.max(pullMulti, 2.5);
                             }
                         } else {
-                            // Center arm leads into the turn
                             dynamicMountOff += turn * 0.46;
                             dynamicCurlOff += turn * 0.10;
                             pullMulti = Math.max(pullMulti, 2.2);
                         }
                     }
+                } else {
+                    // Normal Smooth Locomotion Animation (calm rhythmic undulation & trailing sway)
+                    const normPhaseOff = limb.isTentacle ? (0.06 + slot * 0.05) : (slot * 0.04);
+                    const nPhase = ((this._normalSwimPhase || 0) + normPhaseOff) * Math.PI * 2.0;
+                    if (sideSign !== 0) {
+                        dynamicMountOff += sideSign * (0.06 + 0.28 * Math.sin(nPhase));
+                        dynamicCurlOff += sideSign * 0.12 * Math.cos(nPhase);
+                    } else {
+                        dynamicMountOff += Math.sin(nPhase) * 0.14;
+                    }
+                    waveAmp = limb.isTentacle ? 0.28 : 0.20;
+                    wavePhase = nPhase + slot * 0.55;
+                    pullMulti = 1.95;
+
+                    // Dynamic Independent Turning Steering during normal cruise
+                    if (Math.abs(turn) > 0.02) {
+                        if (sideSign !== 0) {
+                            const sameSide = sideSign * turn;
+                            if (sameSide > 0) {
+                                dynamicMountOff += sideSign * 0.56 * sameSide;
+                                dynamicCurlOff += sideSign * 0.14 * sameSide;
+                                pullMulti = Math.max(pullMulti, 2.2);
+                            } else {
+                                const outMag = -sameSide;
+                                const rowOsc = Math.sin(nPhase * 2.0 + slot * 1.15);
+                                dynamicMountOff += sideSign * (0.24 + 0.36 * rowOsc) * outMag;
+                                dynamicCurlOff += -sideSign * 0.10 * outMag;
+                                waveAmp += 0.12 * outMag;
+                                pullMulti = Math.max(pullMulti, 2.35);
+                            }
+                        } else {
+                            dynamicMountOff += turn * 0.42;
+                            dynamicCurlOff += turn * 0.09;
+                            pullMulti = Math.max(pullMulti, 2.1);
+                        }
+                    }
                 }
+            }
+
+            // Pre-grab PRIMED arm blend: flare arms toward nearby fauna, coil distal tips back with subtle tension sway
+            const primeBlend = (!limb.isTentacle && !grabOverride && this.armPrimeBlend > 0.001) ? this.armPrimeBlend : 0;
+            if (primeBlend > 0) {
+                const slot = limb.slotIndex || 0;
+                const outerFactor = Math.abs(slot - 2) * 0.5;
+                const pt = this.primedTarget || this._primedTargetScratch;
+                const aimWorldAng = pt ? Math.atan2(pt.y - this.y, pt.x - this.x) : this.angle;
+                const relAim = Math.max(-1.05, Math.min(1.05, normAngle(aimWorldAng - this.angle)));
+                const primeMountOff = relAim * 0.55 + sideSign * (0.30 + 0.18 * outerFactor);
+                const primeCurlOff = -limb.curlBias * 0.35 + sideSign * 0.14;
+                const primeWaveAmp = 0.075;
+                const primeWavePhase = (this._primePhase || 0) + slot * 1.1;
+
+                dynamicMountOff += (primeMountOff - dynamicMountOff) * primeBlend;
+                dynamicCurlOff += (primeCurlOff - dynamicCurlOff) * primeBlend;
+                waveAmp += (primeWaveAmp - waveAmp) * primeBlend;
+                wavePhase += normAngle(primeWavePhase - wavePhase) * primeBlend;
+                pullMulti += (2.75 - pullMulti) * primeBlend;
+            }
+
+            // Ink Jet Stream parting pose: flare arms & tentacles wide outward to open a central channel for the stream
+            const inkPartBlend = (!grabOverride && !this.isBoosting && !this.isReorienting && (this.inkPrimeBlend || 0) > 0.001)
+                ? this.inkPrimeBlend
+                : 0;
+            if (inkPartBlend > 0) {
+                const slot = limb.slotIndex || 0;
+                const isSpraying = (this.inkState === 'SPRAYING');
+                let partMountOff, partCurlOff;
+                if (limb.isTentacle) {
+                    partMountOff = sideSign * 0.42;
+                    partCurlOff = sideSign * 0.14 - limb.curlBias * 0.35;
+                } else if (sideSign !== 0) {
+                    const innerExtra = (slot === 1 || slot === 3) ? 0.68 : 0.52;
+                    partMountOff = sideSign * innerExtra;
+                    partCurlOff = sideSign * 0.22 - limb.curlBias * 0.45;
+                } else {
+                    // Center arm_2 parts aside so center siphon jet lane stays completely clear
+                    partMountOff = 0.95;
+                    partCurlOff = 0.24;
+                }
+                const partWaveAmp = isSpraying ? 0.085 : 0.035;
+                const partWavePhase = ((this._inkRechargePhase || 0) * Math.PI * 16.0) + slot * 0.9;
+                dynamicMountOff += (partMountOff - dynamicMountOff) * inkPartBlend;
+                dynamicCurlOff += (partCurlOff - dynamicCurlOff) * inkPartBlend;
+                waveAmp += (partWaveAmp - waveAmp) * inkPartBlend;
+                wavePhase += normAngle(partWavePhase - wavePhase) * inkPartBlend;
+                pullMulti += (3.25 - pullMulti) * inkPartBlend;
             }
 
             const mountWorldAng = grabOverride ? grabRootAng : (this.angle + limb.mountAngle + dynamicMountOff);
@@ -1617,9 +2067,10 @@
                 const seg = segs[s];
                 seg.vx *= damp;
                 seg.vy *= damp;
-                if (isLocomoting || grabOverride) {
-                    seg.x += this.vx * dt * 0.72;
-                    seg.y += this.vy * dt * 0.72;
+                if (isLocomoting || grabOverride || primeBlend > 0) {
+                    const velFollow = isBoostJetting ? 0.94 : 0.72;
+                    seg.x += this.vx * dt * velFollow;
+                    seg.y += this.vy * dt * velFollow;
                 }
 
                 // Blend natural forward posture from squid's head frame with local chain angle
@@ -1627,10 +2078,13 @@
                 const baseCurl = limb.isTentacle
                     ? (s < 5 ? limb.curlBias : -limb.curlBias * 1.25)
                     : limb.curlBias;
-                const curl = baseCurl + dynamicCurlOff;
+                const primeTipCoil = (primeBlend > 0)
+                    ? ((s >= 2) ? (-sideSign * 0.24 + (sideSign === 0 ? 0.18 : 0)) * primeBlend : (sideSign * 0.10 * primeBlend))
+                    : 0;
+                const curl = baseCurl + dynamicCurlOff + primeTipCoil;
                 const waveAng = waveAmp > 0 ? (Math.sin(wavePhase - s * 0.68) * waveAmp * ((s + 1) / len)) : 0;
                 const frameAng = mountWorldAng + (s + 1) * curl + waveAng;
-                const guideBlend = grabOverride ? 0.78 : (isLocomoting ? 0.68 : 0.35);
+                const guideBlend = grabOverride ? 0.78 : (isBoostJetting ? 0.92 : (inkPartBlend > 0 ? (0.68 + 0.20 * inkPartBlend) : (primeBlend > 0 ? (0.68 + 0.14 * primeBlend) : (isLocomoting ? 0.68 : 0.35))));
                 const guidedAng = prevAng + normAngle(frameAng - prevAng) * guideBlend + curl * 0.65;
                 const pullStrength = (limb.isTentacle ? 4.4 : 6.2) * pullMulti;
                 let idealX = prevX + Math.cos(guidedAng) * seg.segLen;
@@ -1647,6 +2101,17 @@
 
                 seg.x += seg.vx * dt;
                 seg.y += seg.vy * dt;
+
+                if (isBoostJetting || inkPartBlend > 0.05) {
+                    // Responsive base-to-tip kinematic assist so jet propulsion & ink parting respond snappily while keeping tip lag
+                    const tipTaper = 1.0 - (s / len) * 0.25;
+                    const assistStrength = isBoostJetting
+                        ? (limb.isTentacle ? 0.38 : 0.46)
+                        : (0.42 * inkPartBlend);
+                    const jetAssist = assistStrength * tipTaper * Math.min(1.5, d60);
+                    seg.x += (idealX - seg.x) * Math.min(0.75, jetAssist);
+                    seg.y += (idealY - seg.y) * Math.min(0.75, jetAssist);
+                }
 
                 // Obstacle deflection for limb segments (never limb-to-limb!)
                 if (activeObstacles && activeObstacles.length > 0) {
@@ -1726,91 +2191,247 @@
             if (this.lmbDashBufferTimer > 0) this.lmbDashBufferTimer = Math.max(0, this.lmbDashBufferTimer - stepDt);
             if (this.rmbDashBufferTimer > 0) this.rmbDashBufferTimer = Math.max(0, this.rmbDashBufferTimer - stepDt);
             if (this.dashSettleTimer > 0) this.dashSettleTimer = Math.max(0, this.dashSettleTimer - stepDt);
+            if (this.tankFade === undefined) this.tankFade = 1.0;
+            if (this.boostIdleTimer === undefined) this.boostIdleTimer = 0;
+            if (this.boostLockoutTimer === undefined) this.boostLockoutTimer = 0;
+            if (typeof this.boostResumeRatio !== 'number') this.boostResumeRatio = 0.35;
+            if (this.isBoostLocked === undefined) this.isBoostLocked = false;
+            if (typeof this.maxFuel !== 'number' || typeof this.fuel !== 'number') {
+                this._syncFuelCapacity();
+            }
 
-            // Dash charge regeneration (1 dash square)
+            const isCountdownFrozen = (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL');
             const infDash = Boolean(this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
-            if (infDash) {
-                this.chargeMeter = this.maxCharges;
-            } else if (this.chargeMeter < this.maxCharges) {
-                const baseRegen = (typeof advStaminaRegen !== 'undefined') ? advStaminaRegen : 0.45;
-                const dazedRegenMulti = (this.disorientTimer > 0)
-                    ? ((typeof dazedDashRegenPenaltyMulti !== 'undefined') ? dazedDashRegenPenaltyMulti : 0.50)
-                    : 1.0;
-                this.chargeMeter = Math.min(this.maxCharges, this.chargeMeter + stepDt * baseRegen * this.chargeRegenMulti * dazedRegenMulti);
+            const dazedRegenMulti = (this.disorientTimer > 0)
+                ? ((typeof dazedDashRegenPenaltyMulti !== 'undefined') ? dazedDashRegenPenaltyMulti : 0.50)
+                : 1.0;
+            const resumeFuelThreshold = this.maxFuel * this.boostResumeRatio;
+
+            if (infDash || this.fuel >= resumeFuelThreshold - 1e-6) {
+                this.isBoostLocked = false;
+                this.boostLockoutTimer = 0;
+            } else if (!this._mantleBoostActive) {
+                this.isBoostLocked = true;
             }
 
-            // Player mouse steering & LMB dash trigger
-            if (this.isPlayer) {
-                if (typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
-                    const worldMouseX = mouse.x + camera.x;
-                    const worldMouseY = mouse.y + camera.y;
-                    this.targetAngle = Math.atan2(worldMouseY - this.y, worldMouseX - this.x);
-                }
-                if (typeof isInputDashing !== 'undefined' && isInputDashing && this.rmbDashBufferTimer <= 0) {
-                    this.dash();
-                }
+            let cursorAngle = this.targetAngle;
+            if (this.isPlayer && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+                const worldMouseX = mouse.x + camera.x;
+                const worldMouseY = mouse.y + camera.y;
+                cursorAngle = Math.atan2(worldMouseY - this.y, worldMouseX - this.x);
             }
 
-            if (this.isDashing) {
-                this.dashTimer -= stepDt;
-                if (this.dashTimer <= 0) {
-                    this.isDashing = false;
-                    this.dashTimer = 0;
-                    this.dashSettleTimer = (typeof advDashSettleDuration !== 'undefined') ? advDashSettleDuration : 0.28;
-                    if (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled && typeof siltTriggerDashEnd !== 'undefined' && siltTriggerDashEnd && typeof spawnSiltBurst === 'function') {
-                        spawnSiltBurst(this.x, this.y, Math.round((typeof siltAmount !== 'undefined' ? siltAmount : 8) * 0.8), null, Math.PI * 2, 0.9, true, this.vx, this.vy);
+            // Player LMB hold boost & 0.5s mantle-first reorientation
+            const holdingLmb = Boolean(this.isPlayer && typeof isInputDashing !== 'undefined' && isInputDashing);
+            const holdingRmb = Boolean(!isCountdownFrozen && ((this.isPlayer && typeof isInputRetracting !== 'undefined' && isInputRetracting) || this.wantsInk));
+            const wantsBoost = Boolean(
+                this.isPlayer &&
+                !isCountdownFrozen &&
+                holdingLmb &&
+                this.rmbDashBufferTimer <= 0 &&
+                !this.isDead &&
+                this.disorientTimer <= 0 &&
+                !this.isBoostLocked &&
+                (infDash || this.fuel > 0)
+            );
+
+            if (wantsBoost) {
+                this.isBoosting = true;
+                this.isDashing = false;
+                this._flippedForDash = true;
+                if (this.inkState !== 'IDLE') {
+                    this.inkState = 'IDLE';
+                    this.inkPrimeTimer = 0;
+                    this.inkEmitAccum = 0;
+                    this.isShootingInk = false;
+                }
+                if (!this._mantleBoostActive) {
+                    this._mantleBoostActive = true;
+                    this.isReorienting = true;
+                    this.reorientDuration = 0.5;
+                    this.reorientTimer = 0.5;
+                    this._reorientStartAngle = this.angle;
+                    const goalHeadAngle = normAngle(cursorAngle + Math.PI);
+                    const rawDelta = normAngle(goalHeadAngle - this.angle);
+                    if (Math.abs(rawDelta) > Math.PI - 0.25) {
+                        this._reorientDir = (Math.abs(this._turnEffort || 0) > 0.05) ? (this._turnEffort > 0 ? 1 : -1) : 1;
+                    } else {
+                        this._reorientDir = (rawDelta >= 0) ? 1 : -1;
+                    }
+                }
+                this.targetAngle = normAngle(cursorAngle + Math.PI);
+
+                let boostDt = stepDt;
+                if (this.isReorienting) {
+                    const prevReorient = Math.max(0, this.reorientTimer || 0);
+                    this.reorientTimer = Math.max(0, prevReorient - stepDt);
+                    if (this.reorientTimer <= 1e-9) {
+                        this.isReorienting = false;
+                        this.reorientTimer = 0;
+                        this.swimPulsePhase = 0.05; // Enter wake boost paddling cleanly with recovery flare
+                        boostDt = Math.max(0, stepDt - prevReorient);
+                        if (boostDt < 1e-9) boostDt = 0;
+                    } else {
+                        boostDt = 0;
+                    }
+                }
+
+                if (!infDash) {
+                    // Only deplete fuel once the 0.5s turning animation finishes and actual boosting starts
+                    if (!this.isReorienting && boostDt > 0) {
+                        const drainRate = (typeof this.boostDrainRate === 'number') ? this.boostDrainRate : ((typeof roboBoostDrainRate !== 'undefined') ? roboBoostDrainRate : 35);
+                        this.fuel = Math.max(0, this.fuel - drainRate * boostDt);
+                        this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                        if (this.fuel <= 0) {
+                            this.fuel = 0;
+                            this.isBoostLocked = true;
+                            const baseRech = (typeof this.boostRechargeRate === 'number') ? this.boostRechargeRate : ((typeof roboBoostRechargeRate !== 'undefined') ? roboBoostRechargeRate : 19.6);
+                            const regen = Math.max(0.1, baseRech * this.chargeRegenMulti * dazedRegenMulti);
+                            this.boostLockoutTimer = resumeFuelThreshold / regen;
+                            this.isBoosting = false;
+                            this.isReorienting = false;
+                            this._mantleBoostActive = false;
+                            this.reorientTimer = 0;
+                        }
+                    }
+                } else {
+                    this.fuel = this.maxFuel;
+                    this.chargeMeter = this.maxCharges;
+                }
+            } else {
+                this.isBoosting = false;
+                this.isDashing = false;
+                this.isReorienting = false;
+                this._mantleBoostActive = false;
+                this.reorientTimer = 0;
+                if (this.isPlayer) {
+                    this.targetAngle = cursorAngle;
+                }
+                if (infDash) {
+                    this.fuel = this.maxFuel;
+                    this.chargeMeter = this.maxCharges;
+                    this.isBoostLocked = false;
+                    this.boostLockoutTimer = 0;
+                } else {
+                    const baseRech = (typeof this.boostRechargeRate === 'number') ? this.boostRechargeRate : ((typeof roboBoostRechargeRate !== 'undefined') ? roboBoostRechargeRate : 19.6);
+                    const regen = baseRech * this.chargeRegenMulti * dazedRegenMulti;
+                    if (this.fuel < this.maxFuel) {
+                        this.fuel = Math.min(this.maxFuel, this.fuel + stepDt * regen);
+                        this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    }
+                    if (this.fuel >= resumeFuelThreshold - 1e-6) {
+                        this.isBoostLocked = false;
+                        this.boostLockoutTimer = 0;
+                    } else {
+                        this.isBoostLocked = true;
+                        this.boostLockoutTimer = (resumeFuelThreshold - this.fuel) / Math.max(0.1, regen);
                     }
                 }
             }
 
-            const isCountdownFrozen = (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL');
+            // Squid energy bar fade: stay visible while boosting/reorienting/locked/holding LMB/recharging; fade after 1.0s at 100% with no LMB
+            const isFuelFull = (this.fuel >= this.maxFuel - 0.05);
+            if (this.isBoosting || this.isReorienting || this.isBoostLocked || holdingLmb || !isFuelFull) {
+                this.boostIdleTimer = 0;
+                this.tankFade = Math.min(1.0, this.tankFade + stepDt / 0.75);
+            } else {
+                this.boostIdleTimer += stepDt;
+                if (this.boostIdleTimer > 1.0) {
+                    const activeFadeDt = Math.min(stepDt, this.boostIdleTimer - 1.0);
+                    this.tankFade = Math.max(0.0, this.tankFade - activeFadeDt / 1.0);
+                }
+            }
 
             if (this.isPlayer || this.locomotionEnabled) {
-                // Dynamic smooth turning toward targetAngle
-                const turnDiff = normAngle(this.targetAngle - this.angle);
+                // Steering / 0.5s flip rotation
                 const dazedTurnMulti = (this.disorientTimer > 0)
                     ? ((typeof dazedTurnPenaltyMulti !== 'undefined') ? dazedTurnPenaltyMulti : 0.50)
                     : 1.0;
-                const dashDur = (typeof advDashDuration !== 'undefined' && advDashDuration > 0) ? advDashDuration : 0.35;
-                const dashTurnLock = this.isDashing ? (this.dashTimer > dashDur * 0.72 ? 0.20 : 0.85) : 1.0;
-                const turnSpeed = ((typeof advTurnSpeedNormal !== 'undefined') ? advTurnSpeedNormal : 6.0) * 0.92 * dazedTurnMulti * dashTurnLock;
                 const prevAng = this.angle;
-                const turnAlpha = 1.0 - Math.exp(-turnSpeed * stepDt);
-                this.angle = normAngle(this.angle + turnDiff * turnAlpha);
-                this.angularVel = (stepDt > 0.0001) ? (normAngle(this.angle - prevAng) / stepDt) : 0;
 
-                const rawTurnEffort = Math.max(-1.0, Math.min(1.0, turnDiff / 0.85));
-                this._turnEffort += (rawTurnEffort - this._turnEffort) * Math.min(1.0, 10.0 * stepDt);
+                if (this.isReorienting) {
+                    const dur = Math.max(0.001, this.reorientDuration || 0.5);
+                    const progress = Math.max(0, Math.min(1.0, 1.0 - (this.reorientTimer / dur)));
+                    const ease = progress * progress * (3.0 - 2.0 * progress);
+                    const goalHeadAngle = normAngle(cursorAngle + Math.PI);
+                    let totalTurn = normAngle(goalHeadAngle - this._reorientStartAngle);
+                    if (Math.abs(totalTurn) > Math.PI - 0.25 && totalTurn * (this._reorientDir || 1) < 0) {
+                        totalTurn = (this._reorientDir || 1) * (Math.PI * 2 - Math.abs(totalTurn));
+                    }
+                    this.angle = normAngle(this._reorientStartAngle + totalTurn * ease);
+                    this.angularVel = (stepDt > 0.0001) ? (normAngle(this.angle - prevAng) / stepDt) : 0;
+                    const flipEffort = (this._reorientDir || 1) * Math.sin(progress * Math.PI);
+                    this._turnEffort += (flipEffort - this._turnEffort) * Math.min(1.0, 14.0 * stepDt);
+                } else {
+                    if (Math.abs(normAngle(this.angle - cursorAngle)) <= 0.35) {
+                        this._flippedForDash = false;
+                    }
+                    const turnDiff = normAngle(this.targetAngle - this.angle);
+                    const turnSpeed = ((typeof advTurnSpeedNormal !== 'undefined') ? advTurnSpeedNormal : 6.0) * 0.92 * dazedTurnMulti;
+                    const turnAlpha = 1.0 - Math.exp(-turnSpeed * stepDt);
+                    this.angle = normAngle(this.angle + turnDiff * turnAlpha);
+                    this.angularVel = (stepDt > 0.0001) ? (normAngle(this.angle - prevAng) / stepDt) : 0;
 
-                // Pulsed wake propulsion (~1.0s cycle at Lv1, faster & stronger at higher levels, ~0.8x whale distance)
+                    const rawTurnEffort = Math.max(-1.0, Math.min(1.0, turnDiff / 0.85));
+                    this._turnEffort += (rawTurnEffort - this._turnEffort) * Math.min(1.0, 10.0 * stepDt);
+                }
+
+                // Update Ink Jet Stream state before locomotion profile so PRIMING/SPRAYING halts swim thrust immediately
+                this.updateInkAndHideState(stepDt, holdingRmb);
+                const isInkChanneling = (this.inkState === 'PRIMING' || this.inkState === 'SPRAYING');
+
                 const prof = this._computeLocomotionProfile();
                 const dazedMoveMulti = (this.disorientTimer > 0)
                     ? ((typeof dazedMovementPenaltyMulti !== 'undefined') ? dazedMovementPenaltyMulti : 0.50)
                     : 1.0;
 
-                const oldPhase = this.swimPulsePhase;
-                const rawNew = oldPhase + prof.pulseFreq * stepDt;
+                // Advance animation phases: wake boost paddling ONLY while boosting; normal locomotion uses subtle wake cycle
                 let dF = 0;
-                if (rawNew < 1.0) {
-                    dF = _squidStrokeCumul(rawNew) - _squidStrokeCumul(oldPhase);
-                    this.swimPulsePhase = rawNew;
-                } else {
-                    const wraps = Math.floor(rawNew);
-                    const rem = rawNew - wraps;
-                    dF = (1.0 - _squidStrokeCumul(oldPhase)) + Math.max(0, wraps - 1) + _squidStrokeCumul(rem);
-                    this.swimPulsePhase = rem;
-                }
+                let dNormF = 0;
+                if (this.isBoosting && !this.isReorienting) {
+                    const oldPhase = this.swimPulsePhase;
+                    const rawNew = oldPhase + prof.pulseFreq * stepDt;
+                    if (rawNew < 1.0) {
+                        dF = _squidStrokeCumul(rawNew) - _squidStrokeCumul(oldPhase);
+                        this.swimPulsePhase = rawNew;
+                    } else {
+                        const wraps = Math.floor(rawNew);
+                        const rem = rawNew - wraps;
+                        dF = (1.0 - _squidStrokeCumul(oldPhase)) + Math.max(0, wraps - 1) + _squidStrokeCumul(rem);
+                        this.swimPulsePhase = rem;
+                    }
 
-                // Mantle breathing/jet contraction synced to smooth 1.5s stroke phase
-                if (this.swimPulsePhase < 0.20) {
-                    this._mantleBreath = 1.0 + 0.05 * Math.sin((this.swimPulsePhase / 0.20) * Math.PI);
+                    // Mantle breathing/jet contraction synced to jet propulsion stroke phase
+                    if (this.swimPulsePhase < 0.20) {
+                        this._mantleBreath = 1.0 + 0.065 * Math.sin((this.swimPulsePhase / 0.20) * Math.PI);
+                        this._strokeIntensity = 0;
+                    } else if (this.swimPulsePhase < 0.54) {
+                        const sp = (this.swimPulsePhase - 0.20) / 0.34;
+                        this._mantleBreath = 1.0 - 0.11 * Math.sin(sp * Math.PI);
+                        this._strokeIntensity = Math.sin(sp * Math.PI);
+                    } else {
+                        this._mantleBreath = 1.0;
+                        this._strokeIntensity = 0;
+                    }
+                } else if (isInkChanneling) {
+                    // During 0.4s ink priming & spraying: brace mantle without generating swim thrust
+                    this._mantleBreath = (this.inkState === 'PRIMING')
+                        ? (1.0 + 0.045 * (this.inkPrimeBlend || 0))
+                        : (1.0 - 0.03 * Math.sin((this._inkRechargePhase || 0) * Math.PI * 4.0));
                     this._strokeIntensity = 0;
-                } else if (this.swimPulsePhase < 0.54) {
-                    const sp = (this.swimPulsePhase - 0.20) / 0.34;
-                    this._mantleBreath = 1.0 - 0.075 * Math.sin(sp * Math.PI);
-                    this._strokeIntensity = Math.sin(sp * Math.PI);
                 } else {
-                    this._mantleBreath = 1.0;
+                    const oldNPhase = this._normalSwimPhase || 0;
+                    const rawNNew = oldNPhase + prof.normalAnimFreq * stepDt;
+                    if (rawNNew < 1.0) {
+                        dNormF = _squidNormalWakeCumul(rawNNew) - _squidNormalWakeCumul(oldNPhase);
+                        this._normalSwimPhase = rawNNew;
+                    } else {
+                        const wraps = Math.floor(rawNNew);
+                        const rem = rawNNew - wraps;
+                        dNormF = (1.0 - _squidNormalWakeCumul(oldNPhase)) + Math.max(0, wraps - 1) + _squidNormalWakeCumul(rem);
+                        this._normalSwimPhase = rem;
+                    }
+                    this._mantleBreath = 1.0 + 0.025 * Math.sin(this._normalSwimPhase * Math.PI * 2.0);
                     this._strokeIntensity = 0;
                 }
 
@@ -1818,54 +2439,88 @@
                     this.vx = 0;
                     this.vy = 0;
                     this.isDashing = false;
-                } else {
-                    const cosA = Math.cos(this.angle);
-                    const sinA = Math.sin(this.angle);
-                    // Slow baseline drift between appendage beats + dynamic pulse thrust during stroke
-                    const slowAccel = prof.slowCruiseSpeed * prof.dragRate * dazedMoveMulti;
-                    this.vx += cosA * slowAccel * stepDt;
-                    this.vy += sinA * slowAccel * stepDt;
+                    this.isBoosting = false;
+                    this.isReorienting = false;
+                    this._mantleBoostActive = false;
+                } else if (this.isReorienting) {
+                    // During 0.5s reorientation: pivot smoothly toward cursor, then ramp into mantle-first boost
+                    const dur = Math.max(0.001, this.reorientDuration || 0.5);
+                    const p = Math.max(0, Math.min(1.0, 1.0 - (this.reorientTimer / dur)));
+                    if (p < 0.5) {
+                        const pivotAccel = prof.targetAvgSpeed * 0.45 * prof.dragRate * dazedMoveMulti;
+                        this.vx += Math.cos(cursorAngle) * pivotAccel * stepDt;
+                        this.vy += Math.sin(cursorAngle) * pivotAccel * stepDt;
+                    } else {
+                        const ramp = (p - 0.5) / 0.5;
+                        const spdTarget = prof.targetAvgSpeed + (prof.boostAvgSpeed - prof.targetAvgSpeed) * ramp;
+                        const rampAccel = spdTarget * prof.dragRate * dazedMoveMulti;
+                        const moveAng = this.angle + Math.PI;
+                        this.vx += Math.cos(moveAng) * rampAccel * stepDt;
+                        this.vy += Math.sin(moveAng) * rampAccel * stepDt;
+                    }
+                } else if (this.isBoosting) {
+                    // Mantle-first jet-propulsion wake boost (carries momentum smoothly up to 2.5x base speed)
+                    const moveAng = this.angle + Math.PI;
+                    const cosM = Math.cos(moveAng);
+                    const sinM = Math.sin(moveAng);
+                    const slowAccel = prof.slowCruiseSpeed * prof.boostDragRate * dazedMoveMulti;
+                    this.vx += cosM * slowAccel * stepDt;
+                    this.vy += sinM * slowAccel * stepDt;
 
                     if (dF > 0) {
                         const pulseVel = prof.pulseDeltaV * dazedMoveMulti * dF;
-                        this.vx += cosA * pulseVel;
-                        this.vy += sinA * pulseVel;
+                        this.vx += cosM * pulseVel;
+                        this.vy += sinM * pulseVel;
                     }
+                } else if (isInkChanneling) {
+                    // Priming / spraying ink stops swim thrust generation so existing velocity damps naturally
+                } else {
+                    // Normal squid locomotion: very subtle rhythmic wakes, same 0.70x whale average speed
+                    const cosA = Math.cos(this.angle);
+                    const sinA = Math.sin(this.angle);
+                    const normalSlowAccel = prof.normalSlowCruiseSpeed * prof.dragRate * dazedMoveMulti;
+                    this.vx += cosA * normalSlowAccel * stepDt;
+                    this.vy += sinA * normalSlowAccel * stepDt;
 
-                    if (this.isDashing) {
-                        const dashThrust = ((typeof advDashThrust !== 'undefined') ? advDashThrust : 1040) * 0.72 * this.speedMulti * prof.gSpeed * dazedMoveMulti;
-                        this.vx += cosA * dashThrust * stepDt;
-                        this.vy += sinA * dashThrust * stepDt;
+                    if (dNormF > 0) {
+                        const normPulseVel = prof.normalPulseDeltaV * dazedMoveMulti * dNormF;
+                        this.vx += cosA * normPulseVel;
+                        this.vy += sinA * normPulseVel;
                     }
                 }
 
-                // Water drag calibrated for crisp pulse-and-glide wakes
-                const linDamp = Math.exp(-prof.dragRate * stepDt);
+                // Water drag calibrated for smooth glide carryover during boost & subtle normal wakes
+                const activeDragRate = (this.isBoosting && !this.isReorienting) ? prof.boostDragRate : prof.dragRate;
+                const linDamp = Math.exp(-activeDragRate * stepDt);
                 this.vx *= linDamp;
                 this.vy *= linDamp;
 
-                // Speed cap parity
-                const speedCap = ((typeof advSpeedCap !== 'undefined') ? advSpeedCap : 680) * this.speedMulti * prof.gSpeed * dazedMoveMulti;
-                const postSpd = Math.hypot(this.vx, this.vy);
-                if (postSpd > speedCap) {
-                    const invS = speedCap / postSpd;
-                    this.vx *= invS;
-                    this.vy *= invS;
+                // Speed cap parity (no speed limit while actively boosting)
+                if (!(this.isBoosting && !this.isReorienting)) {
+                    const baseSpeedCap = ((typeof advSpeedCap !== 'undefined') ? advSpeedCap : 680) * this.speedMulti * prof.gSpeed * dazedMoveMulti;
+                    const postSpd = Math.hypot(this.vx, this.vy);
+                    if (postSpd > baseSpeedCap) {
+                        const invS = baseSpeedCap / postSpd;
+                        this.vx *= invS;
+                        this.vy *= invS;
+                    }
                 }
 
-                // Jet wake & dash bubbles from siphon
-                if ((this._strokeIntensity > 0.35 || this.isDashing) && typeof bubbleParticles !== 'undefined' && Array.isArray(bubbleParticles) && typeof BubbleParticle === 'function') {
+                // Jet wake bubbles from siphon (only while boosting with wake paddling)
+                if (this.isBoosting && !this.isReorienting && this._strokeIntensity > 0.35 && typeof bubbleParticles !== 'undefined' && Array.isArray(bubbleParticles) && typeof BubbleParticle === 'function') {
                     this._wakeBubbleAccum = (this._wakeBubbleAccum || 0) + stepDt;
-                    const interval = this.isDashing ? 0.032 : 0.065;
+                    const interval = 0.045;
                     if (this._wakeBubbleAccum >= interval) {
                         this._wakeBubbleAccum -= interval;
-                        const wake = this.inkSiphonSocket || this;
-                        const backAng = this.angle + Math.PI;
-                        const spd = (this.isDashing ? 75 : 42) + Math.random() * 35;
+                        // Moving mantle-first (angle + PI), so jet wake shoots backward along angle from mantle collar
+                        const backAng = this.angle;
+                        const wakeX = this.x - Math.cos(backAng) * 9.0 * this.scale;
+                        const wakeY = this.y - Math.sin(backAng) * 9.0 * this.scale;
+                        const spd = 95 + Math.random() * 55;
                         const rise = (typeof clashBubbleRiseSpeed !== 'undefined') ? -clashBubbleRiseSpeed * 0.65 : -22;
                         const bp = (typeof getPooledBubbleParticle === 'function')
-                            ? getPooledBubbleParticle(wake.x + (Math.random() - 0.5) * 6, wake.y + (Math.random() - 0.5) * 6, Math.cos(backAng) * spd, rise + Math.sin(backAng) * spd * 0.5, 0, this.isDashing)
-                            : new BubbleParticle(wake.x + (Math.random() - 0.5) * 6, wake.y + (Math.random() - 0.5) * 6, Math.cos(backAng) * spd, rise + Math.sin(backAng) * spd * 0.5, 0, this.isDashing);
+                            ? getPooledBubbleParticle(wakeX + (Math.random() - 0.5) * 6, wakeY + (Math.random() - 0.5) * 6, Math.cos(backAng) * spd, rise + Math.sin(backAng) * spd * 0.5, 0, true)
+                            : new BubbleParticle(wakeX + (Math.random() - 0.5) * 6, wakeY + (Math.random() - 0.5) * 6, Math.cos(backAng) * spd, rise + Math.sin(backAng) * spd * 0.5, 0, true);
                         bubbleParticles.push(bp);
                     }
                 }
@@ -1949,8 +2604,11 @@
             this._syncEyePositions();
             this._updateEyeAndPupilState(stepDt);
             this._syncBodyNodes();
-            this.prepareInkSiphonTransform();
-            this.updateInkAndHideState(stepDt);
+            if (!(this.isPlayer || this.locomotionEnabled)) {
+                this.updateInkAndHideState(stepDt, false);
+            } else {
+                this.prepareInkSiphonTransform();
+            }
             this.updateBoundingBox();
 
             if (this.isPlayer && !this.isDead && typeof sfx !== 'undefined' && sfx) {
@@ -1960,7 +2618,9 @@
                     sfx.updateAmbientMotion(postDragSpeed / baseCruise);
                 }
                 if (typeof sfx.updateSwimming === 'function') {
-                    sfx.updateSwimming(postDragSpeed, this.isDashing, this.swimPulsePhase * Math.PI * 2);
+                    const isBoostSwim = Boolean(this.isBoosting && !this.isReorienting);
+                    const swimPhaseRad = isBoostSwim ? (this.swimPulsePhase * Math.PI * 2) : ((this._normalSwimPhase || 0) * Math.PI * 2);
+                    sfx.updateSwimming(postDragSpeed, isBoostSwim, swimPhaseRad);
                 }
                 if (typeof sfx.updateDazeSFX === 'function') {
                     const dazeStrength = (this.disorientTimer > 0) ? 1.0 : Math.max(0, Math.min(1.0, this.dazeEffectFadeTimer || 0));

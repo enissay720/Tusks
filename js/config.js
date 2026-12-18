@@ -526,6 +526,7 @@ let particles = [];
 let bloodDroplets = [];
 let bubbleParticles = [];
 let siltParticles = [];
+let inkParticles = [];
 let electricSparks = [];
 let antennaRays = [];
 let floatingTexts = [];

@@ -1,6 +1,19 @@
 // Environment Foliage, Fish & Crab Spatial Physics
 const _envCurrentScratch = { vx: 0, vy: 0 };
 
+// Fish Predator Evasion & Fatigue Tuning Knobs
+const FISH_PREDATOR_RADIUS = 360;
+const FISH_NOTICE_CHANCE_BASE = 0.65;
+const FISH_NOTICE_INTERVAL_MIN = 0.5;
+const FISH_NOTICE_INTERVAL_MAX = 0.9;
+const FISH_DART_CHANCE = 0.40;
+const FISH_DART_BURST_DURATION = 0.9;
+const FISH_STALL_TIME_MIN = 5.0;
+const FISH_STALL_RECHECK_INTERVAL = 0.65;
+const FISH_STALL_CHANCE = 0.55;
+const FISH_STALL_SPEED_MULT = 0.25;
+const FISH_RECOVER_DELAY = 2.5;
+
 function updateEnvironment(dt, narwhals) {
     if (!narwhals) narwhals = (typeof entities !== 'undefined') ? entities : [];
     envWaterShaderTime += dt * waterShaderSpeed;
@@ -17,13 +30,22 @@ function updateEnvironment(dt, narwhals) {
     const hasCurrentNoise = (typeof sampleOceanCurrent === 'function');
     const hasSimplex3D = (typeof simplexNoise3D === 'function');
 
-    // Pre-extract live narwhals once per frame for zero-allocation proximity checks
+    // Pre-extract live predators (narwhals and squids) once per frame for zero-allocation proximity checks
     _liveWhalesScratch.length = 0;
     for (let i = 0; i < narwhals.length; i++) {
         const w = narwhals[i];
         if (w && !w.isDead) {
             w._speedTemp = Math.hypot(w.vx, w.vy);
             _liveWhalesScratch.push(w);
+        }
+    }
+    if (typeof envSquids !== 'undefined' && envSquids && envSquids.length > 0) {
+        for (let s = 0; s < envSquids.length; s++) {
+            const sq = envSquids[s];
+            if (sq && !sq.isDead && !sq.isPlayer) {
+                sq._speedTemp = Math.hypot(sq.vx, sq.vy);
+                _liveWhalesScratch.push(sq);
+            }
         }
     }
     const liveWhales = _liveWhalesScratch;
@@ -226,8 +248,19 @@ function updateEnvironment(dt, narwhals) {
             const isOffscreen = hasCamBounds &&
                 (head.x < camViewL || head.x > camViewR || head.y < camViewT || head.y > camViewB);
 
-            // 1. Calculate proximity to closest live narwhal
-            let closestWhaleDist = Infinity;
+            if (!fish.evadeState) {
+                fish.evadeState = 'CALM';
+                fish.evadeTimer = 0;
+                fish.noticeCooldown = 0;
+                fish.stallCooldown = 0;
+                fish.escapeSpeedMult = 1.0;
+            }
+
+            // 1. Squared-distance proximity check to closest live predator (whale or squid)
+            const frightRadius = FISH_PREDATOR_RADIUS;
+            const frightRadiusSq = frightRadius * frightRadius;
+            let closestPredator = null;
+            let closestDistSq = frightRadiusSq;
             let fleeVecX = 0;
             let fleeVecY = 0;
             const fishWhales = useWhaleHash
@@ -235,35 +268,151 @@ function updateEnvironment(dt, narwhals) {
                 : liveWhales;
 
             for (let w = 0; w < fishWhales.length; w++) {
-                const whale = fishWhales[w];
-                const dx = head.x - whale.x;
-                const dy = head.y - whale.y;
-                if (Math.abs(dx) < 380 && Math.abs(dy) < 380) {
-                    const d = Math.hypot(dx, dy);
-                    if (d < closestWhaleDist) {
-                        closestWhaleDist = d;
-                        fleeVecX = dx;
-                        fleeVecY = dy;
+                const predator = fishWhales[w];
+                const dx = head.x - predator.x;
+                if (dx > frightRadius || dx < -frightRadius) continue;
+                const dy = head.y - predator.y;
+                if (dy > frightRadius || dy < -frightRadius) continue;
+                const dSq = dx * dx + dy * dy;
+                if (dSq < closestDistSq) {
+                    closestDistSq = dSq;
+                    closestPredator = predator;
+                    fleeVecX = dx;
+                    fleeVecY = dy;
+                }
+            }
+
+            // Fish Predator Detection, Escape Variance & Fatigue State Machine
+            let turnRate = 6.5;
+            if (closestPredator) {
+                fish.stallCooldown = 0;
+                const st = fish.evadeState;
+                if (st === 'CALM' || st === 'UNAWARE') {
+                    let shouldRoll = (st === 'CALM');
+                    if (st === 'UNAWARE') {
+                        fish.noticeCooldown -= dt;
+                        if (fish.noticeCooldown <= 0) shouldRoll = true;
+                    }
+                    if (shouldRoll) {
+                        const dist = Math.sqrt(closestDistSq);
+                        const distRatio = 1.0 - (dist / frightRadius);
+                        const invD = dist > 0.001 ? (1.0 / dist) : 0;
+                        const toFishX = fleeVecX * invD;
+                        const toFishY = fleeVecY * invD;
+                        const frontViewDot = -(Math.cos(fish.angle) * toFishX + Math.sin(fish.angle) * toFishY);
+                        let predDirX, predDirY;
+                        if (closestPredator._speedTemp > 20) {
+                            const invPS = 1.0 / closestPredator._speedTemp;
+                            predDirX = closestPredator.vx * invPS;
+                            predDirY = closestPredator.vy * invPS;
+                        } else {
+                            predDirX = Math.cos(closestPredator.angle || 0);
+                            predDirY = Math.sin(closestPredator.angle || 0);
+                        }
+                        const predAimDot = predDirX * toFishX + predDirY * toFishY;
+                        const noticeChance = Math.max(
+                            0.15,
+                            Math.min(0.95, FISH_NOTICE_CHANCE_BASE + (distRatio - 0.35) * 0.40 + frontViewDot * 0.15 + predAimDot * 0.15)
+                        );
+                        if (Math.random() < noticeChance) {
+                            fish.evadeTimer = 0;
+                            fish.noticeCooldown = 0;
+                            if (Math.random() < FISH_DART_CHANCE) {
+                                fish.evadeState = 'FLEE_DART';
+                                fish.escapeSpeedMult = 2.4 + Math.random() * 0.6;
+                                fish.burstTimer = FISH_DART_BURST_DURATION;
+                            } else {
+                                fish.evadeState = 'FLEE_BRISK';
+                                fish.escapeSpeedMult = 1.5 + Math.random() * 0.3;
+                                fish.burstTimer = 0;
+                            }
+                        } else {
+                            fish.evadeState = 'UNAWARE';
+                            fish.noticeCooldown = FISH_NOTICE_INTERVAL_MIN + Math.random() * (FISH_NOTICE_INTERVAL_MAX - FISH_NOTICE_INTERVAL_MIN);
+                        }
+                    }
+                } else if (st === 'FLEE_DART' || st === 'FLEE_BRISK') {
+                    fish.evadeTimer += dt;
+                    if (st === 'FLEE_DART') {
+                        fish.burstTimer = (fish.burstTimer || 0) - dt;
+                        if (fish.burstTimer <= 0) {
+                            fish.evadeState = 'FLEE_BRISK';
+                            fish.escapeSpeedMult = 1.5 + Math.random() * 0.3;
+                            fish.burstTimer = 0;
+                        }
+                    }
+                    if (fish.evadeTimer >= FISH_STALL_TIME_MIN) {
+                        fish.noticeCooldown -= dt;
+                        if (fish.noticeCooldown <= 0) {
+                            if (Math.random() < FISH_STALL_CHANCE) {
+                                fish.evadeState = 'STALLED';
+                                fish.escapeSpeedMult = FISH_STALL_SPEED_MULT;
+                                fish.noticeCooldown = 0;
+                            } else {
+                                fish.noticeCooldown = FISH_STALL_RECHECK_INTERVAL;
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (fish.evadeState === 'UNAWARE') {
+                    fish.evadeState = 'CALM';
+                    fish.evadeTimer = 0;
+                    fish.noticeCooldown = 0;
+                    fish.stallCooldown = 0;
+                    fish.escapeSpeedMult = 1.0;
+                } else if (fish.evadeState !== 'CALM') {
+                    fish.stallCooldown += dt;
+                    if (fish.stallCooldown >= FISH_RECOVER_DELAY) {
+                        fish.evadeState = 'CALM';
+                        fish.evadeTimer = 0;
+                        fish.noticeCooldown = 0;
+                        fish.stallCooldown = 0;
+                        fish.escapeSpeedMult = 1.0;
                     }
                 }
             }
 
-            // Whale Fright Reaction: swim faster the closer a whale is
-            const frightRadius = 360;
-            if (closestWhaleDist < frightRadius) {
-                const frightRatio = 1.0 - (closestWhaleDist / frightRadius);
-                fish.frightIntensity = Math.min(1.0, fish.frightIntensity + dt * 4.5);
+            const evadeState = fish.evadeState;
+            const isActivelyEvading = (evadeState === 'FLEE_DART' || evadeState === 'FLEE_BRISK' || evadeState === 'STALLED');
+            if (closestPredator && isActivelyEvading) {
                 const targetFleeAngle = Math.atan2(fleeVecY, fleeVecX);
-                fish.targetAngle = targetFleeAngle + (Math.random() - 0.5) * 0.4;
-                // Faster when closer: scales up to 4.5x base speed
-                const speedBoost = 1.0 + frightRatio * 3.5;
-                fish.currSpeed = fish.baseCruiseSpeed * speedBoost;
-                fish.wiggleRate = 10.0 + frightRatio * 14.0;
+                if (evadeState === 'FLEE_DART') {
+                    fish.frightIntensity = Math.min(1.0, fish.frightIntensity + dt * 8.0);
+                    fish.targetAngle = targetFleeAngle + Math.sin(time * 9.0 + i * 2.1) * 0.18;
+                    const dartSpd = fish.baseCruiseSpeed * fish.escapeSpeedMult;
+                    fish.currSpeed += (dartSpd - fish.currSpeed) * Math.min(1.0, 14.0 * dt);
+                    fish.wiggleRate = 19.0;
+                    turnRate = 13.0;
+                } else if (evadeState === 'FLEE_BRISK') {
+                    fish.frightIntensity = Math.min(1.0, fish.frightIntensity + dt * 4.5);
+                    fish.targetAngle = targetFleeAngle + Math.sin(time * 4.2 + i * 1.3) * 0.25;
+                    const briskSpd = fish.baseCruiseSpeed * fish.escapeSpeedMult;
+                    fish.currSpeed += (briskSpd - fish.currSpeed) * Math.min(1.0, 8.0 * dt);
+                    fish.wiggleRate = 11.5;
+                    turnRate = 8.5;
+                } else {
+                    // STALLED: exhausted fish decelerates sharply with sluggish turning
+                    fish.frightIntensity = Math.max(0.1, fish.frightIntensity - dt * 2.0);
+                    fish.targetAngle = targetFleeAngle + Math.sin(time * 1.5 + i) * 0.15;
+                    const stallSpd = fish.baseCruiseSpeed * FISH_STALL_SPEED_MULT;
+                    fish.currSpeed += (stallSpd - fish.currSpeed) * Math.min(1.0, 5.5 * dt);
+                    fish.wiggleRate = 2.0;
+                    turnRate = 1.8;
+                }
             } else {
-                // Calm schooling: slow down to gentle cruise
-                fish.frightIntensity = Math.max(0, fish.frightIntensity - dt * 1.5);
-                fish.currSpeed += (fish.baseCruiseSpeed - fish.currSpeed) * 2.0 * dt;
-                fish.wiggleRate = 5.0;
+                // CALM / UNAWARE or post-predator recovery: school, seek orbs, or drift slowly if still STALLED
+                if (evadeState === 'STALLED') {
+                    fish.frightIntensity = Math.max(0, fish.frightIntensity - dt * 1.5);
+                    const stallSpd = fish.baseCruiseSpeed * FISH_STALL_SPEED_MULT;
+                    fish.currSpeed += (stallSpd - fish.currSpeed) * Math.min(1.0, 4.0 * dt);
+                    fish.wiggleRate = 2.2;
+                    turnRate = 2.2;
+                } else {
+                    fish.frightIntensity = Math.max(0, fish.frightIntensity - dt * 1.5);
+                    fish.currSpeed += (fish.baseCruiseSpeed - fish.currSpeed) * 2.0 * dt;
+                    fish.wiggleRate = 5.0;
+                }
 
                 // Fish go after nearby XP orbs if there are no whales nearby
                 let closestOrb = null;
@@ -401,7 +550,7 @@ function updateEnvironment(dt, narwhals) {
 
             // Turn towards targetAngle with smooth angular rate
             let diff = normalizeAngle(fish.targetAngle - fish.angle);
-            fish.angle += diff * Math.min(1.0, 6.5 * dt);
+            fish.angle += diff * Math.min(1.0, turnRate * dt);
 
             // Move head forward
             head.x += Math.cos(fish.angle) * fish.currSpeed * dt;

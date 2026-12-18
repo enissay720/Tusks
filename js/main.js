@@ -12,6 +12,7 @@ function initGame() {
     }
     bubbleParticles = [];
     siltParticles = [];
+    inkParticles = [];
     mineralDeposits = [];
     navalMines = [];
     zombieRespawnQueue = [];

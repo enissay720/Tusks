@@ -62,9 +62,13 @@
         get siltContainer() { return this.particleStreamer ? this.particleStreamer.siltContainer : null; }
         set siltContainer(v) { if (this.particleStreamer) this.particleStreamer.siltContainer = v; }
 
+        get inkContainer() { return this.particleStreamer ? this.particleStreamer.inkContainer : null; }
+        set inkContainer(v) { if (this.particleStreamer) this.particleStreamer.inkContainer = v; }
+
         get bloodSprites() { return this.particleStreamer ? this.particleStreamer.bloodSprites : []; }
         get bubbleSprites() { return this.particleStreamer ? this.particleStreamer.bubbleSprites : []; }
         get siltSprites() { return this.particleStreamer ? this.particleStreamer.siltSprites : []; }
+        get inkSprites() { return this.particleStreamer ? this.particleStreamer.inkSprites : []; }
 
         // Backward-compatible accessors for Pre-baked Atlas Textures
         get bloodSmearTexture() { return this.particleStreamer ? this.particleStreamer.bloodSmearTexture : null; }
@@ -119,9 +123,12 @@
                 this.combatVfxManager.updateAntennaRays(camera, width, height);
             }
 
-            // 3. GPU-batched benthic sediment silt disturbances
+            // 3. GPU-batched benthic sediment silt disturbances & swirling Squid ink plumes
             if (this.particleStreamer) {
                 this.particleStreamer.updateSiltParticles(camera, width, height, viewL, viewR, viewT, viewB);
+                if (typeof this.particleStreamer.updateInkParticles === 'function') {
+                    this.particleStreamer.updateInkParticles(camera, width, height, viewL, viewR, viewT, viewB);
+                }
             }
 
             // 4. Native PixiJS Tusk Slipstream Ribbon & Motion Trailing Afterimages

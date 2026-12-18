@@ -381,10 +381,24 @@ Narwhal.prototype.updateAI = function(dt) {
         }
     }
 
-    // Default / Flanker AI: Modular Predictive Dodging & Zombie Avoidance / Retaliation
+    // Default / Flanker AI: Inked Disorientation, Pre-Ink Evasion, Predictive Dodging & Zombie Avoidance
     if ((this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER') && !this.isZombie) {
         const aiModule = (typeof AIDefault !== 'undefined') ? AIDefault : (typeof AIFlanker !== 'undefined' ? AIFlanker : null);
+        if (this.isInked) {
+            if (aiModule && typeof aiModule.updateInkedBehavior === 'function') {
+                aiModule.updateInkedBehavior(this, dt);
+            } else {
+                this.aiTarget = null;
+                this.aiState = 0;
+                this._inkShakePhase = (this._inkShakePhase || 0) + (dt || 0.016) * 7.6;
+                this.targetAngle = normalizeAngle((this._inkShakeBaseAngle || this.angle) + Math.sin(this._inkShakePhase) * 0.95);
+            }
+            return;
+        }
         if (aiModule) {
+            if (typeof aiModule.checkSquidInkAvoidance === 'function' && aiModule.checkSquidInkAvoidance(this, dt)) {
+                return; // Spotted squid priming ink: turning around / steering clear
+            }
             const dodge = aiModule.checkDefensiveDodge(this, dt, entities);
             if (dodge && dodge.dashed) {
                 return; // Dodged incoming charge with a timed evasive dash

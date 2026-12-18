@@ -25,18 +25,19 @@ function updateXpBarHUD() {
     const elFill = _hudXpElFill;
     if (!elCurrent || !elNext || !elFill) return;
 
+    const isSquidPlayer = Boolean(player.isSquid);
     const needed = (typeof player.getXpForNextLevel === 'function') ? player.getXpForNextLevel() : 10;
-    const curXp = player.xp || 0;
+    const curXp = isSquidPlayer ? 0 : (player.xp || 0);
     const targetLen = Math.floor(player.maxTargetSegments || 8);
     const hasMissingSegments = (player.nodes && (player.nodes.length < targetLen)) ? 1 : 0;
-    const pct = player.level >= 20 ? 100 : Math.min(100, Math.max(0, (curXp / needed) * 100));
+    const pct = isSquidPlayer ? 0 : (player.level >= 20 ? 100 : Math.min(100, Math.max(0, (curXp / needed) * 100)));
     const pctTenths = Math.round(pct * 10);
-    const key = `${player.level}|${pctTenths}|${hasMissingSegments}`;
+    const key = `${isSquidPlayer ? 1 : 0}|${player.level}|${pctTenths}|${hasMissingSegments}`;
     if (key === _lastXpHudKey) return;
     _lastXpHudKey = key;
 
     elCurrent.innerText = `Lv ${player.level}`;
-    elNext.innerText = player.level >= 20 ? 'MAX' : `Lv ${player.level + 1}`;
+    elNext.innerText = (isSquidPlayer || player.level >= 20) ? 'MAX' : `Lv ${player.level + 1}`;
     elFill.style.width = (pctTenths * 0.1) + '%';
     elFill.style.opacity = hasMissingSegments ? '0.65' : '1.0';
 }

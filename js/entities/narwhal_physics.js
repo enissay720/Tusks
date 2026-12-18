@@ -241,6 +241,12 @@ Narwhal.prototype.update = function(dt) {
         }
     }
 
+    // Update per-segment squid ink splotches (4s hold -> 1s slide-off/dissolve -> black blood FX)
+    this.updateSegmentInk(dt);
+    if (this._inkAvoidTimer > 0) {
+        this._inkAvoidTimer = Math.max(0, this._inkAvoidTimer - dt);
+    }
+
     // Dodgeball spin-charge & HUD force bar telemetry
     if (this.ballPickupTimer > 0) {
         this.ballPickupTimer = Math.max(0, this.ballPickupTimer - dt);
@@ -1228,5 +1234,185 @@ Narwhal.prototype.updateSpine = function(dt) {
             curr.y += normY * sway;
         }
     }
-}
+};
+
+const _INK_HOLD_DURATION = 4.0;
+const _INK_DISSOLVE_DURATION = 1.0;
+const _INK_BLOOD_COLORS = ['#09090b', '#0f0714', '#171717'];
+
+/**
+ * Applies a Squid ink splotch to a specific whale spine segment with per-segment visual variation.
+ * Segment 0 (head) activates the inked status effect and clears DefaultAI target focus.
+ */
+Narwhal.prototype.applySegmentInk = function(segIdx, inkParticle) {
+    if (this.isDead || this.isSquid || !this.nodes || segIdx < 0 || segIdx >= this.nodes.length) return false;
+    if (!this.inkedSegments) this.inkedSegments = [];
+
+    while (this.inkedSegments.length < this.nodes.length) {
+        this.inkedSegments.push({
+            active: false,
+            holdTimer: 0,
+            dissolveTimer: 0,
+            variant: 0,
+            seed: 0,
+            angleOffset: 0,
+            slideDir: 1,
+            bleedSpawned: false
+        });
+    }
+
+    const slot = this.inkedSegments[segIdx];
+    if (!slot.active || slot.dissolveTimer > 0) {
+        let variant = (segIdx * 5 + Math.floor(Math.random() * 6)) % 6;
+        const prevSlot = segIdx > 0 ? this.inkedSegments[segIdx - 1] : null;
+        if (prevSlot && prevSlot.active && prevSlot.variant === variant) {
+            variant = (variant + 1 + Math.floor(Math.random() * 5)) % 6;
+        }
+        slot.variant = variant;
+        slot.seed = Math.random();
+        slot.angleOffset = (Math.random() - 0.5) * 0.90;
+
+        // Determine lateral slide-off direction from impact side relative to segment spine
+        const node = this.nodes[segIdx];
+        const prev = segIdx > 0 ? this.nodes[segIdx - 1] : null;
+        let fx = Math.cos(this.angle || 0);
+        let fy = Math.sin(this.angle || 0);
+        if (prev && node) {
+            const dx = prev.x - node.x;
+            const dy = prev.y - node.y;
+            const dLen = Math.hypot(dx, dy);
+            if (dLen > 0.001) { fx = dx / dLen; fy = dy / dLen; }
+        }
+        const nx = -fy, ny = fx;
+        if (inkParticle && node) {
+            const sideDot = (inkParticle.x - node.x) * nx + (inkParticle.y - node.y) * ny;
+            slot.slideDir = (Math.abs(sideDot) > 0.5) ? (sideDot >= 0 ? 1 : -1) : (Math.random() < 0.5 ? -1 : 1);
+        } else {
+            slot.slideDir = Math.random() < 0.5 ? -1 : 1;
+        }
+    }
+
+    slot.active = true;
+    slot.holdTimer = _INK_HOLD_DURATION;
+    slot.dissolveTimer = 0;
+    slot.bleedSpawned = false;
+    this._hasActiveInk = true;
+
+    if (segIdx === 0) {
+        const newlyInkedHead = !this.isInked;
+        this.isInked = true;
+        this.inkedTimer = _INK_HOLD_DURATION + _INK_DISSOLVE_DURATION;
+
+        // DefaultAI immediately drops focus on squids and all other targets when head-inked
+        if (!this.isPlayer && !this.isZombie && this.archetype && (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER')) {
+            this.aiTarget = null;
+            this.aiState = 0;
+            this.isPrimingFlank = false;
+            this._cachedThreatsTick = -1;
+            if (this.dashWindupTimer > 0) this.dashWindupTimer = 0;
+            if (newlyInkedHead) {
+                this._inkShakeBaseAngle = this.angle;
+                this._inkShakeWanderTimer = 0.45;
+            }
+        }
+    }
+    return true;
+};
+
+/**
+ * Advances per-segment ink hold timers (4s), slide-off/dissolve animation (1s),
+ * and spawns black blood FX on each segment upon dissolve completion.
+ */
+Narwhal.prototype.updateSegmentInk = function(dt) {
+    if (!this.inkedSegments || this.inkedSegments.length === 0) {
+        this.isInked = false;
+        this.inkedTimer = 0;
+        this._hasActiveInk = false;
+        return;
+    }
+
+    const nodeLen = (this.nodes && this.nodes.length) ? this.nodes.length : 0;
+    let anyActive = false;
+
+    for (let i = 0; i < this.inkedSegments.length; i++) {
+        const slot = this.inkedSegments[i];
+        if (!slot) continue;
+        if (this.isDead || i >= nodeLen) {
+            slot.active = false;
+            slot.holdTimer = 0;
+            slot.dissolveTimer = 0;
+            continue;
+        }
+        if (!slot.active) continue;
+
+        if (slot.holdTimer > 0) {
+            slot.holdTimer -= dt;
+            if (slot.holdTimer <= 0) {
+                slot.dissolveTimer = Math.max(1e-5, -slot.holdTimer);
+                slot.holdTimer = 0;
+            }
+        } else {
+            slot.dissolveTimer += dt;
+        }
+
+        if (slot.holdTimer <= 0 && slot.dissolveTimer >= _INK_DISSOLVE_DURATION) {
+            slot.active = false;
+            slot.holdTimer = 0;
+            slot.dissolveTimer = 0;
+
+            if (!slot.bleedSpawned) {
+                slot.bleedSpawned = true;
+                if ((typeof bloodyEffectEnabled === 'undefined' || bloodyEffectEnabled) &&
+                    typeof bloodDroplets !== 'undefined' && bloodDroplets) {
+                    const node = this.nodes[i] || this;
+                    const prev = i > 0 ? this.nodes[i - 1] : null;
+                    let fx = Math.cos(this.angle || 0);
+                    let fy = Math.sin(this.angle || 0);
+                    if (prev && node) {
+                        const dx = prev.x - node.x;
+                        const dy = prev.y - node.y;
+                        const dLen = Math.hypot(dx, dy);
+                        if (dLen > 0.001) { fx = dx / dLen; fy = dy / dLen; }
+                    }
+                    const nx = -fy, ny = fx;
+                    const nr = node.radius || (this.baseWidth ? this.baseWidth * 0.5 : 14);
+                    const slideSign = slot.slideDir || 1;
+                    const baseBx = node.x - fx * (nr * 0.65) + nx * (slideSign * nr * 0.55);
+                    const baseBy = node.y - fy * (nr * 0.65) + ny * (slideSign * nr * 0.55);
+                    const dropCount = 6;
+                    for (let d = 0; d < dropCount; d++) {
+                        const washBack = 42 + Math.random() * 58;
+                        const washLat = (28 + Math.random() * 48) * slideSign;
+                        const dvx = -fx * washBack + nx * washLat + (Math.random() - 0.5) * 38 + (this.vx || 0) * 0.25;
+                        const dvy = -fy * washBack + ny * washLat + (Math.random() - 0.5) * 38 + (this.vy || 0) * 0.25;
+                        const jx = baseBx + (Math.random() - 0.5) * (nr * 0.5);
+                        const jy = baseBy + (Math.random() - 0.5) * (nr * 0.5);
+                        const col = _INK_BLOOD_COLORS[d % _INK_BLOOD_COLORS.length];
+                        const drop = (typeof getPooledBloodDroplet === 'function')
+                            ? getPooledBloodDroplet(jx, jy, dvx, dvy, col)
+                            : new BloodDroplet(jx, jy, dvx, dvy, col);
+                        drop.size = 2.2 + Math.random() * 2.4;
+                        bloodDroplets.push(drop);
+                    }
+                }
+            }
+            continue;
+        }
+
+        anyActive = true;
+    }
+
+    this._hasActiveInk = anyActive;
+    const headSlot = nodeLen > 0 ? this.inkedSegments[0] : null;
+    if (headSlot && headSlot.active && !this.isDead) {
+        this.isInked = true;
+        const dissolveRem = headSlot.holdTimer > 0
+            ? _INK_DISSOLVE_DURATION
+            : Math.max(0, _INK_DISSOLVE_DURATION - headSlot.dissolveTimer);
+        this.inkedTimer = Math.max(0, headSlot.holdTimer + dissolveRem);
+    } else {
+        this.isInked = false;
+        this.inkedTimer = 0;
+    }
+};
 

@@ -128,6 +128,21 @@ function updateWorldParticlesAndEntities(dt) {
     }
     siltParticles.length = sWrite;
 
+    // 8b. Ink Cloud Particles Compaction (with Pool Recycling)
+    if (typeof inkParticles !== 'undefined' && Array.isArray(inkParticles)) {
+        let inkWrite = 0;
+        for (let r = 0; r < inkParticles.length; r++) {
+            const ip = inkParticles[r];
+            ip.update(dt);
+            if (ip.life > 0) {
+                inkParticles[inkWrite++] = ip;
+            } else if (typeof recycleInkCloudParticle === 'function') {
+                recycleInkCloudParticle(ip);
+            }
+        }
+        inkParticles.length = inkWrite;
+    }
+
     if (typeof updateEnvironment === 'function') {
         updateEnvironment(dt, entities);
     }

@@ -138,6 +138,19 @@ class Narwhal {
         this.tuskFadingColor = null;       // oldest shifted-out color fading in tandem at Lv 3
         this.killsTowardsHpRegen = 0;      // 3 kills regens 1 HP mechanic
 
+        // Per-segment Squid Ink Splotch & Head Inked Status State
+        this.inkedSegments = [];
+        this.isInked = false;
+        this.inkedTimer = 0.0;
+        this._hasActiveInk = false;
+        this._inkShakePhase = 0.0;
+        this._inkShakeBaseAngle = this.angle;
+        this._inkShakeWanderTimer = 0.0;
+        this._inkAvoidRolledSquid = null;
+        this._inkAvoidRolledSeq = -1;
+        this._inkAvoidTimer = 0.0;
+        this._inkAvoidAngle = this.angle;
+
         // Tusk Slipstream Crescent Ribbon Tracking (Ring Buffer)
         this.slashHistory = [];
         this.prevTipX = 0;

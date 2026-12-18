@@ -32,6 +32,16 @@
         _rightPtsScratch.push({ x: 0, y: 0 });
     }
 
+    const _INK_TUBE_SAMPLES = 19;
+    const _inkSpineX = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkSpineY = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkSpineW = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkLeftX = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkLeftY = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkRightX = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkRightY = new Float32Array(_INK_TUBE_SAMPLES);
+    const _inkTubePoly = new Array(_INK_TUBE_SAMPLES * 4);
+
     function _ensureNodeTangents(nodes, ox, oy) {
         const len = nodes.length;
         for (let i = 0; i < len; i++) {
@@ -673,6 +683,20 @@
             // 6. FAUNA CONSUMPTION GLOW AT ORAL BASE (0.255s XP conversion)
             PixiSquidRenderer.drawConsumingPreyAtBase(g, squid, ox, oy, sc);
 
+            // 7. ANTERIOR INK SIPHON NOZZLE OPENING (dilates between parted arms during PRIMING / SPRAYING)
+            const inkOpen = (typeof squid.inkPrimeBlend === 'number') ? squid.inkPrimeBlend : 0;
+            if (inkOpen > 0.05) {
+                const nozzleDist = (squid.radius || 16 * sc) * 0.72;
+                const nx = (squid.x + Math.cos(squid.angle) * nozzleDist) - ox;
+                const ny = (squid.y + Math.sin(squid.angle) * nozzleDist) - oy;
+                const openR = Math.max(1.5, (2.2 + 3.2 * inkOpen) * sc);
+                const isSpraying = (squid.inkState === 'SPRAYING');
+                g.lineStyle(Math.max(0.8, 1.3 * sc), isSpraying ? 0x6366f1 : 0x4338ca, 0.75 * inkOpen);
+                g.beginFill(0x060512, 0.92 * inkOpen);
+                g.drawCircle(nx, ny, openR);
+                g.endFill();
+            }
+
             g.position.set(ox, oy);
             g.scale.set(total3DScale);
             const camoA = (typeof squid.camoAlpha === 'number') ? squid.camoAlpha : 1.0;
@@ -735,7 +759,7 @@
         static drawConsumingPreyAtBase(g, squid, ox, oy, sc) {
             const gs = squid && squid._grabState;
             if (!gs || !gs.active || gs.phase !== 'CONSUMING') return;
-            const dur = Math.max(0.001, gs.consumeDuration || 0.255);
+            const dur = Math.max(0.001, gs.consumeDuration || (0.255 / 0.7));
             const t = Math.max(0, Math.min(1.0, gs.consumeTimer / dur));
             const baseDist = (squid.radius || 16 * sc) * 0.72;
             const bx = (squid.x + Math.cos(squid.angle) * baseDist) - ox;
@@ -753,6 +777,279 @@
             g.beginFill(xpGlow, 0.55 * (1.0 - t * 0.5));
             g.drawCircle(bx, by, glowR);
             g.endFill();
+        }
+
+        /**
+         * Draw the rounded-elbow conduit line extending from the bottom-left base of the Squid's
+         * ink tank with traveling peristaltic fluid pulses during ink refill or spray.
+         * Zero per-frame allocations (reuses module-scope Float32Array scratch buffers).
+         */
+        static drawSquidInkHoseHUD(hg, ent, posX, startY, barW = 12.6, barH = 39.6, barAlphaOpt) {
+            if (!hg || !ent || ent.isDead) return false;
+            const fade = (typeof ent.inkBarFade === 'number') ? ent.inkBarFade : 1.0;
+            if (fade <= 0.001) return false;
+            const barAlpha = (typeof barAlphaOpt === 'number') ? barAlphaOpt : (Math.max(0, Math.min(1.0, fade)) * 0.90);
+            if (barAlpha <= 0.001) return false;
+
+            const sx = barW / 14.0;
+            const sy = barH / 44.0;
+            const tScale = Math.min(sx, sy);
+            const barBottomY = startY + barH;
+
+            // Anchors from lower-left angled tip -> rounded elbow -> bottom-left collar of ink tank
+            const p2x = posX - 0.2 * sx;
+            const p2y = barBottomY - 2.6 * sy;
+            const elbowX = posX - 13.8 * sx;
+            const elbowY = p2y;
+            const p0x = posX - 19.6 * sx;
+            const p0y = barBottomY + 2.8 * sy;
+
+            const entryX = p0x + (elbowX - p0x) * 0.68;
+            const entryY = p0y + (elbowY - p0y) * 0.68;
+            const exitX = elbowX + (p2x - elbowX) * 0.28;
+            const exitY = elbowY;
+
+            const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
+            const rawRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
+            const flowDir = (typeof ent._inkFlowDir === 'number')
+                ? ent._inkFlowDir
+                : ((ent.inkState === 'SPRAYING') ? -1 : ((ent.inkState === 'IDLE' && rawRatio < 0.999) ? 1 : 0));
+            const flowPhase = (typeof ent._inkFlowPhase === 'number')
+                ? ent._inkFlowPhase
+                : ((typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : 0.0);
+
+            const lastIdx = _INK_TUBE_SAMPLES - 1;
+            for (let i = 0; i < _INK_TUBE_SAMPLES; i++) {
+                const u = i / lastIdx;
+                let spx, spy;
+                if (u < 0.28) {
+                    const t = u / 0.28;
+                    spx = p0x + (entryX - p0x) * t;
+                    spy = p0y + (entryY - p0y) * t;
+                } else if (u <= 0.54) {
+                    const t = (u - 0.28) / 0.26;
+                    const inv = 1.0 - t;
+                    spx = inv * inv * entryX + 2.0 * inv * t * elbowX + t * t * exitX;
+                    spy = inv * inv * entryY + 2.0 * inv * t * elbowY + t * t * exitY;
+                } else {
+                    const t = (u - 0.54) / 0.46;
+                    spx = exitX + (p2x - exitX) * t;
+                    spy = exitY + (p2y - exitY) * t;
+                }
+                _inkSpineX[i] = spx;
+                _inkSpineY[i] = spy;
+
+                let hw = 1.15 * tScale;
+                if (flowDir !== 0) {
+                    let bulge = 0.0;
+                    for (let k = 0; k < 2; k++) {
+                        const p = (k * 0.5 + flowPhase) % 1.0;
+                        const center = -0.16 + p * 1.32;
+                        const d = (u - center) / 0.12;
+                        bulge += Math.exp(-d * d);
+                    }
+                    const endTaper = Math.min(1.0, u / 0.12, (1.0 - u) / 0.12);
+                    hw += bulge * 1.55 * endTaper * tScale;
+                }
+                _inkSpineW[i] = hw;
+            }
+
+            for (let i = 0; i < _INK_TUBE_SAMPLES; i++) {
+                const iPrev = i > 0 ? i - 1 : 0;
+                const iNext = i < lastIdx ? i + 1 : lastIdx;
+                const tx = _inkSpineX[iNext] - _inkSpineX[iPrev];
+                const ty = _inkSpineY[iNext] - _inkSpineY[iPrev];
+                const tLen = Math.hypot(tx, ty) || 1.0;
+                const nx = ty / tLen;
+                const ny = -tx / tLen;
+                const hw = _inkSpineW[i];
+                _inkLeftX[i] = _inkSpineX[i] + nx * hw;
+                _inkLeftY[i] = _inkSpineY[i] + ny * hw;
+                _inkRightX[i] = _inkSpineX[i] - nx * hw;
+                _inkRightY[i] = _inkSpineY[i] - ny * hw;
+                const fOff = i * 2;
+                const rOff = (_INK_TUBE_SAMPLES * 2 - 1 - i) * 2;
+                _inkTubePoly[fOff] = _inkLeftX[i];
+                _inkTubePoly[fOff + 1] = _inkLeftY[i];
+                _inkTubePoly[rOff] = _inkRightX[i];
+                _inkTubePoly[rOff + 1] = _inkRightY[i];
+            }
+
+            const hasPoly = (typeof hg.drawPolygon === 'function');
+            if (hasPoly) {
+                hg.lineStyle(0);
+                hg.beginFill(0x0f172a, barAlpha);
+                hg.drawPolygon(_inkTubePoly);
+                hg.endFill();
+
+                // Traveling purple fluid pulse highlight inside the line during refill or spray
+                if (flowDir !== 0) {
+                    const pulseCol = (flowDir < 0) ? 0xc084fc : 0x7e22ce;
+                    hg.lineStyle(Math.max(0.7, 1.35 * tScale), pulseCol, barAlpha * 0.85);
+                    for (let k = 0; k < 2; k++) {
+                        const p = (k * 0.5 + flowPhase) % 1.0;
+                        const cIdx = Math.round((-0.05 + p * 1.10) * lastIdx);
+                        const segStart = Math.max(0, cIdx - 2);
+                        const segEnd = Math.min(lastIdx, cIdx + 2);
+                        if (segEnd > segStart) {
+                            hg.moveTo(_inkSpineX[segStart], _inkSpineY[segStart]);
+                            for (let si = segStart + 1; si <= segEnd; si++) {
+                                hg.lineTo(_inkSpineX[si], _inkSpineY[si]);
+                            }
+                        }
+                    }
+                }
+
+                hg.lineStyle(Math.max(0.4, 0.9 * tScale), 0x000000, barAlpha);
+                hg.moveTo(_inkLeftX[0], _inkLeftY[0]);
+                for (let i = 1; i < _INK_TUBE_SAMPLES; i++) {
+                    hg.lineTo(_inkLeftX[i], _inkLeftY[i]);
+                }
+                hg.moveTo(_inkRightX[0], _inkRightY[0]);
+                for (let i = 1; i < _INK_TUBE_SAMPLES; i++) {
+                    hg.lineTo(_inkRightX[i], _inkRightY[i]);
+                }
+            } else {
+                hg.lineStyle(Math.max(1.5, 2.5 * tScale), 0x000000, barAlpha);
+                hg.moveTo(_inkSpineX[0], _inkSpineY[0]);
+                for (let i = 1; i < _INK_TUBE_SAMPLES; i++) {
+                    hg.lineTo(_inkSpineX[i], _inkSpineY[i]);
+                }
+                if (flowDir !== 0) {
+                    const p = flowPhase % 1.0;
+                    const cIdx = Math.max(1, Math.min(lastIdx - 1, Math.round(p * lastIdx)));
+                    hg.lineStyle(Math.max(0.8, 1.4 * tScale), (flowDir < 0) ? 0xc084fc : 0x7e22ce, barAlpha * 0.85);
+                    hg.moveTo(_inkSpineX[cIdx - 1], _inkSpineY[cIdx - 1]);
+                    hg.lineTo(_inkSpineX[cIdx + 1], _inkSpineY[cIdx + 1]);
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Repurposed Dodgeball battery-style HUD gauge adapted for the Squid's Ink Bar.
+         * Renders on the right side of a live squid with 85% opaque purply-black ink fill,
+         * 90% opaque structure/outlines, measurement ticks, caps, rising refill bar, and elbow hose.
+         */
+        static drawSquidInkBarHUD(hg, ent, posX, startY, barW = 12.6, barH = 39.6) {
+            if (!hg || !ent || ent.isDead) return false;
+            const fade = (typeof ent.inkBarFade === 'number') ? ent.inkBarFade : 1.0;
+            if (fade <= 0.001) return false;
+
+            const clampedFade = Math.max(0, Math.min(1.0, fade));
+            const barAlpha = clampedFade * 0.90;
+            const contentAlpha = clampedFade * 0.85;
+            const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
+            const rawRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
+            const ratio = (typeof ent._inkDisplayRatio === 'number')
+                ? Math.max(0, Math.min(1.0, ent._inkDisplayRatio))
+                : rawRatio;
+
+            const isRecharging = (ent.inkState === 'IDLE' && rawRatio < 0.999);
+            const isPriming = (ent.inkState === 'PRIMING');
+            const isSpraying = (ent.inkState === 'SPRAYING');
+            const phase = (typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : 0;
+            const pulse = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2.0);
+            const barBottomY = startY + barH;
+            const sx = barW / 16.0;
+            const sy = barH / 54.0;
+            const tScale = Math.min(sx, sy);
+
+            // 0. Rounded elbow line / hose extending from bottom-left base (90% opaque)
+            PixiSquidRenderer.drawSquidInkHoseHUD(hg, ent, posX, startY, barW, barH, barAlpha);
+
+            // 1. Dark glass chamber backdrop (base/structure) + subtle inner glass sheen
+            hg.lineStyle(0);
+            hg.beginFill(0x0f172a, barAlpha * 0.52);
+            hg.drawRect(posX, startY, barW, barH);
+            hg.endFill();
+
+            hg.beginFill(0xe0f2fe, barAlpha * 0.14);
+            hg.drawRect(posX + 1.4 * sx, startY + 2.0 * sy, barW - 2.8 * sx, barH - 4.0 * sy);
+            hg.endFill();
+
+            // 2. Deep purply-black swirling ink liquid fill from bottom up (85% opaque)
+            const fillH = barH * ratio;
+            const fillY = barBottomY - fillH;
+            const innerFillX = posX + 1.4 * sx;
+            const innerFillW = barW - 2.8 * sx;
+
+            if (fillH > 0.5 * sy) {
+                // Deep obsidian purply-black core base
+                hg.beginFill(0x070312, contentAlpha);
+                hg.drawRect(innerFillX, fillY, innerFillW, fillH);
+                hg.endFill();
+
+                // Rich dark plum-purple upper fluid band
+                const midBandH = Math.min(fillH, Math.max(2.0 * sy, fillH * 0.58));
+                hg.beginFill(0x1e0b36, contentAlpha * 0.88);
+                hg.drawRect(innerFillX, fillY, innerFillW, midBandH);
+                hg.endFill();
+
+                // Rising refill animation bar inside the tank while recharging (or priming surge)
+                if (isRecharging || isPriming) {
+                    const waveH = Math.min(fillH, Math.max(3.5 * sy, fillH * 0.28));
+                    const travel = fillH - waveH;
+                    const waveY = fillY + Math.max(0, travel * (1.0 - phase));
+                    const shimmerAlpha = isPriming
+                        ? (contentAlpha * (0.42 + 0.28 * pulse))
+                        : (contentAlpha * (0.36 + 0.26 * pulse));
+                    hg.beginFill(isPriming ? 0x7e22ce : 0x581c87, shimmerAlpha);
+                    hg.drawRect(innerFillX, waveY, innerFillW, waveH);
+                    hg.endFill();
+                } else if (isSpraying) {
+                    hg.beginFill(0x4c1d95, contentAlpha * 0.36);
+                    hg.drawRect(innerFillX, fillY, innerFillW, Math.min(fillH, 6.0 * sy));
+                    hg.endFill();
+                }
+
+                // Crisp luminous lavender-purple meniscus at liquid surface
+                const meniscusCol = (isPriming || isSpraying) ? 0xd8b4fe : (isRecharging ? 0xc084fc : 0xa855f7);
+                const meniscusAlpha = isRecharging ? (contentAlpha * (0.82 + 0.18 * pulse)) : contentAlpha;
+                hg.lineStyle(Math.max(0.6, 1.5 * tScale), meniscusCol, meniscusAlpha);
+                hg.moveTo(posX + 1.5 * sx, fillY + 0.6 * sy);
+                hg.lineTo(posX + barW - 1.5 * sx, fillY + 0.6 * sy);
+            }
+
+            // 3. Glass reflection highlights (left specular band + right rim edge)
+            hg.lineStyle(0);
+            hg.beginFill(0xffffff, barAlpha * 0.22);
+            hg.drawRect(posX + 2.2 * sx, startY + 3.2 * sy, 2.4 * sx, barH - 6.4 * sy);
+            hg.endFill();
+
+            hg.lineStyle(Math.max(0.35, 1.0 * tScale), 0xffffff, barAlpha * 0.34);
+            hg.moveTo(posX + barW - 2.2 * sx, startY + 3.2 * sy);
+            hg.lineTo(posX + barW - 2.2 * sx, barBottomY - 3.2 * sy);
+
+            // 4. Measurement tick marks along left wall
+            hg.lineStyle(Math.max(0.4, 1.3 * tScale), 0x0f172a, barAlpha);
+            hg.moveTo(posX + 1.0 * sx, startY + barH * 0.25);
+            hg.lineTo(posX + 5.0 * sx, startY + barH * 0.25);
+            hg.moveTo(posX + 1.0 * sx, startY + barH * 0.50);
+            hg.lineTo(posX + 5.0 * sx, startY + barH * 0.50);
+            hg.moveTo(posX + 1.0 * sx, startY + barH * 0.75);
+            hg.lineTo(posX + 5.0 * sx, startY + barH * 0.75);
+
+            // 5. Crisp dark chamber frame (90% opaque)
+            hg.lineStyle(Math.max(0.6, 2.0 * tScale), 0x000000, barAlpha);
+            hg.drawRect(posX, startY, barW, barH);
+
+            // 6. Top & bottom dark battery caps + top terminal nub (90% opaque)
+            const capFillCol = isPriming ? 0x1e1b4b : 0x111827;
+            hg.lineStyle(Math.max(0.4, 1.1 * tScale), 0x000000, barAlpha);
+            hg.beginFill(capFillCol, barAlpha);
+            hg.drawRect(posX - 1.1 * sx, barBottomY - 4.8 * sy, barW + 2.2 * sx, 5.2 * sy);
+            hg.drawRect(posX - 1.1 * sx, startY - 1.8 * sy, barW + 2.2 * sx, 4.6 * sy);
+            hg.drawRect(posX + barW * 0.5 - 3.6 * sx, startY - 4.8 * sy, 7.2 * sx, 3.2 * sy);
+            hg.endFill();
+
+            // 7. Metallic cap lip highlights
+            hg.lineStyle(Math.max(0.35, 1.0 * tScale), isRecharging ? 0xa5b4fc : 0x94a3b8, barAlpha * (isRecharging ? 0.65 : 0.45));
+            hg.moveTo(posX + 0.5 * sx, startY - 0.5 * sy);
+            hg.lineTo(posX + barW - 0.5 * sx, startY - 0.5 * sy);
+            hg.moveTo(posX + 0.5 * sx, barBottomY - 3.6 * sy);
+            hg.lineTo(posX + barW - 0.5 * sx, barBottomY - 3.6 * sy);
+            return true;
         }
 
         _drawSquid(g, squid) {

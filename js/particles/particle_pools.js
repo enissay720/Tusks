@@ -25,6 +25,9 @@ const _siltPool = [];
 const _bloodPool = [];
 const _electricZapPool = [];
 const _sliceSwoopPool = [];
+const _inkCloudPool = [];
+const INK_CLOUD_MAX_PARTICLES = 180;
+const _inkCurrentScratch = { vx: 0, vy: 0 };
 
 function recycleSpark(spark) {
     if (spark instanceof Spark && _sparkPool.length < 300) _sparkPool.push(spark);
@@ -54,6 +57,32 @@ function getPooledBubbleParticle(x, y, vx, vy, impactVelocity = 0, isDash = fals
 
 function recycleSiltParticle(s) {
     if (_siltPool.length < 200) _siltPool.push(s);
+}
+
+function recycleInkCloudParticle(p) {
+    if (p && _inkCloudPool.length < INK_CLOUD_MAX_PARTICLES) _inkCloudPool.push(p);
+}
+
+function getPooledInkCloudParticle(x, y, vx, vy, baseRadius = 9.0, maxLife = 1.7, kind = 'cloud', variant = 0) {
+    if (_inkCloudPool.length > 0) {
+        const p = _inkCloudPool.pop();
+        p.init(x, y, vx, vy, baseRadius, maxLife, kind, variant);
+        return p;
+    }
+    return new InkCloudParticle(x, y, vx, vy, baseRadius, maxLife, kind, variant);
+}
+
+function spawnInkCloudParticle(x, y, vx, vy, baseRadius = 9.0, maxLife = 1.7, kind = 'cloud', variant = 0) {
+    if (typeof inkParticles === 'undefined' || !Array.isArray(inkParticles)) return null;
+    let p = null;
+    if (inkParticles.length >= INK_CLOUD_MAX_PARTICLES) {
+        p = inkParticles.shift();
+        if (p && typeof p.init === 'function') p.init(x, y, vx, vy, baseRadius, maxLife, kind, variant);
+    } else {
+        p = getPooledInkCloudParticle(x, y, vx, vy, baseRadius, maxLife, kind, variant);
+    }
+    if (p) inkParticles.push(p);
+    return p;
 }
 
 function getPooledSiltParticle(x, y, vx, vy, options = {}) {
@@ -390,6 +419,119 @@ function spawnSiltBurst(x, y, count = siltAmount, baseAngle = null, spreadCone =
         const py = y + Math.sin(offsetAng) * offsetDist;
 
         siltParticles.push(getPooledSiltParticle(px, py, vx, vy));
+    }
+}
+
+class InkCloudParticle {
+    constructor(x, y, vx, vy, baseRadius = 9.0, maxLife = 1.7, kind = 'cloud', variant = 0) {
+        this.init(x, y, vx, vy, baseRadius, maxLife, kind, variant);
+    }
+
+    init(x, y, vx, vy, baseRadius = 9.0, maxLife = 1.7, kind = 'cloud', variant = 0) {
+        this.x = x || 0;
+        this.y = y || 0;
+        this.vx = vx || 0;
+        this.vy = vy || 0;
+        this.kind = (kind === 'streak') ? 'streak' : 'cloud';
+        this.variant = (variant | 0) % 3;
+        this.startRadius = (typeof baseRadius === 'number' && baseRadius > 0) ? baseRadius : 9.0;
+        this.radius = this.startRadius;
+        if (this.kind === 'streak') {
+            this.expandMult = 1.45;
+            this.maxLife = (typeof maxLife === 'number' && maxLife > 0.05) ? maxLife : 0.28;
+            this.baseAlpha = 0.90;
+            this.alpha = this.baseAlpha;
+            this.rotation = Math.atan2(this.vy, this.vx);
+            this.rotSpeed = (Math.random() - 0.5) * 0.4;
+        } else {
+            this.expandMult = 3.2 + Math.random() * 1.4; // Classic puff growth 3.2x - 4.6x
+            this.maxLife = (typeof maxLife === 'number' && maxLife > 0.1) ? maxLife : (1.75 + Math.random() * 0.95);
+            this.fadeDur = Math.min(this.maxLife * 0.75, 0.50 + Math.random() * 0.50); // Varying 0.5s - 1.0s fade out
+            this.baseAlpha = 0.92 + Math.random() * 0.06;
+            this.alpha = this.baseAlpha * 0.65;
+            this.rotation = Math.random() * Math.PI * 2;
+            this.rotSpeed = (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random() * 1.4);
+        }
+        this.maxRadius = this.startRadius * this.expandMult;
+        this.life = this.maxLife;
+        this.wobblePhase = Math.random() * Math.PI * 2;
+        this.wobbleFreq = 3.0 + Math.random() * 2.2;
+        this.curlSign = Math.random() < 0.5 ? -1 : 1;
+        this.seed = Math.random() * 100.0;
+        return this;
+    }
+
+    update(dt) {
+        const stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+        this.x += this.vx * stepDt;
+        this.y += this.vy * stepDt;
+
+        if (this.kind === 'streak') {
+            this.rotation = Math.atan2(this.vy, this.vx);
+            const sDrag = Math.exp(-4.2 * stepDt);
+            this.vx *= sDrag;
+            this.vy *= sDrag;
+            this.life -= stepDt;
+            const p = Math.max(0, Math.min(1.0, 1.0 - (this.life / Math.max(0.001, this.maxLife))));
+            this.radius = this.startRadius * (1.0 + (this.expandMult - 1.0) * p);
+            this.alpha = Math.max(0, this.baseAlpha * (1.0 - p * p));
+            return;
+        }
+
+        // Gentle puff tumble and slight underwater drift
+        this.wobblePhase += this.wobbleFreq * stepDt;
+        this.rotation += this.rotSpeed * stepDt;
+        this.vx += Math.cos(this.wobblePhase + this.seed) * 14.0 * stepDt;
+        this.vy += Math.sin(this.wobblePhase * 0.85 - this.seed) * 14.0 * stepDt;
+
+        if (typeof sampleOceanCurrent === 'function') {
+            const t = (typeof envWaterShaderTime !== 'undefined') ? envWaterShaderTime : 0;
+            sampleOceanCurrent(this.x, this.y, t, _inkCurrentScratch);
+            this.vx += _inkCurrentScratch.vx * 10.0 * stepDt;
+            this.vy += _inkCurrentScratch.vy * 10.0 * stepDt;
+        }
+
+        // Strong water drag decelerates puff burst cleanly so distinct clouds linger and grow
+        const drag = Math.exp(-2.85 * stepDt);
+        this.vx *= drag;
+        this.vy *= drag;
+
+        // Tangential deflection against solid underwater obstacles
+        if (typeof obstacles !== 'undefined' && obstacles && obstacles.length > 0) {
+            const candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(this.x, this.y, this.radius + 48) : obstacles;
+            for (let i = 0; i < candObs.length; i++) {
+                const obs = candObs[i];
+                if (!obs || typeof obs.resolveCircleCollision !== 'function') continue;
+                const hit = obs.resolveCircleCollision(this.x, this.y, this.radius * 0.55);
+                if (hit) {
+                    this.x += hit.nx * hit.overlap;
+                    this.y += hit.ny * hit.overlap;
+                    const dot = this.vx * hit.nx + this.vy * hit.ny;
+                    if (dot < 0) {
+                        this.vx = (this.vx - 1.35 * dot * hit.nx) * 0.65;
+                        this.vy = (this.vy - 1.35 * dot * hit.ny) * 0.65;
+                    }
+                    break;
+                }
+            }
+        }
+
+        this.life -= stepDt;
+        const p = Math.max(0, Math.min(1.0, 1.0 - (this.life / Math.max(0.001, this.maxLife))));
+        // Classic cartoon smoke expansion: inflates briskly then settles at full puffy size
+        const expandT = 1.0 - Math.pow(1.0 - p, 2.0);
+        this.radius = this.startRadius * (1.0 + (this.expandMult - 1.0) * expandT);
+
+        // Quick pop-in, lingering cartoon puff hold, then varying 0.5s-1.0s smooth fade out to 0
+        const elapsed = this.maxLife - Math.max(0, this.life);
+        const fadeIn = Math.min(1.0, 0.65 + 0.35 * (elapsed / 0.08));
+        const fDur = (this.fadeDur > 0.01) ? this.fadeDur : (this.maxLife * 0.55);
+        let fadeOut = 1.0;
+        if (this.life < fDur) {
+            const outT = 1.0 - (Math.max(0, this.life) / fDur);
+            fadeOut = 1.0 - outT * outT * (3.0 - 2.0 * outT);
+        }
+        this.alpha = Math.max(0, Math.min(1.0, this.baseAlpha * fadeIn * fadeOut));
     }
 }
 

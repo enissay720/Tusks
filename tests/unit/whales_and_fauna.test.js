@@ -393,12 +393,138 @@ function registerTests(ctx) {
             // Clean up
             if (origSliceFish) globalThis.sliceFishWithTusk = origSliceFish;
             faunaEnabled = true;
+            faunaFishEnabled = true;
+            faunaCrabsEnabled = true;
             foliageEnabled = true;
             initEnvironment(3400);
             testAssert(envFish.length > 0, 'Re-enabling faunaEnabled repopulates fish');
             testAssert(envCrabs.length > 0, 'Re-enabling faunaEnabled repopulates crabs');
             testAssert(envGrass.length > 0, 'Re-enabling foliageEnabled repopulates grass');
             testAssert(envKelp.length > 0, 'Re-enabling foliageEnabled repopulates kelp');
+        })()`, sandbox);
+
+        // TEST 23: FISH PREDATOR DETECTION, ESCAPE VARIANCE & FATIGUE
+        vm.runInContext(`(() => {
+            console.log('\\n[Test 23: Fish Predator Detection, Escape Variance & Fatigue]');
+            ARENA_SIZE = 3400;
+            ARENA_WIDTH = 3400;
+            ARENA_HEIGHT = 3400;
+            setGameMode('FFA');
+            faunaEnabled = true;
+            faunaFishEnabled = true;
+            faunaCrabsEnabled = false;
+            foliageEnabled = false;
+            xpOrbs = [];
+            initEnvironment(3400);
+            testAssert(envFish.length > 0 && envFish[0].evadeState === 'CALM' && envFish[0].escapeSpeedMult === 1.0, 'Initial school fish spawn with CALM evasion state fields');
+
+            envFish = [];
+            fishRespawnQueue = [{ schoolId: 99, timer: 0.01, palette: null }];
+            updateFishRespawns(0.05);
+            testAssert(envFish.length === 1 && envFish[0].evadeState === 'CALM' && envFish[0].evadeTimer === 0 && envFish[0].noticeCooldown === 0 && envFish[0].stallCooldown === 0 && envFish[0].escapeSpeedMult === 1.0, 'Respawned fish starts fresh in CALM evasion state');
+
+            // 1. Probabilistic detection: far/rear-approaching predator leaves some fish UNAWARE and others fleeing
+            envFish = [];
+            for (let i = 0; i < 40; i++) {
+                spawnSingleSchoolFish(1, null);
+                const f = envFish[i];
+                f.x = 1200; f.y = 1200;
+                f.angle = 0; f.targetAngle = 0; // facing right, predator approaches from behind/left at edge (~300px)
+                f.spine[0].x = 1200; f.spine[0].y = 1200; f.spine[0].angle = 0;
+                f.currSpeed = f.baseCruiseSpeed;
+            }
+            const prowler = new Narwhal(false, 910, 1200, 'Prowler', 'DEFAULT', false, 1);
+            prowler.angle = Math.PI; // angled away at edge -> lower notice probability
+            prowler.vx = 0; prowler.vy = 0;
+            updateEnvironment(0.016, [prowler]);
+            let unawareCount = 0, dartCount = 0, briskCount = 0;
+            for (let i = 0; i < envFish.length; i++) {
+                const st = envFish[i].evadeState;
+                if (st === 'UNAWARE') unawareCount++;
+                else if (st === 'FLEE_DART') dartCount++;
+                else if (st === 'FLEE_BRISK') briskCount++;
+            }
+            testAssert(unawareCount > 0 && (dartCount + briskCount) > 0, 'Approaching predator triggers probabilistic detection (unaware=' + unawareCount + ', fleeing=' + (dartCount + briskCount) + ')');
+
+            // Close head-on predator across many rolls yields both FLEE_DART and FLEE_BRISK
+            envFish = [];
+            for (let i = 0; i < 40; i++) {
+                spawnSingleSchoolFish(2, null);
+                const f = envFish[i];
+                f.x = 1500; f.y = 1500;
+                f.angle = Math.PI; f.targetAngle = Math.PI;
+                f.spine[0].x = 1500; f.spine[0].y = 1500; f.spine[0].angle = Math.PI;
+            }
+            const charger = new Narwhal(false, 1380, 1500, 'Charger', 'DEFAULT', false, 1);
+            charger.angle = 0; charger.vx = 200; charger.vy = 0;
+            updateEnvironment(0.016, [charger]);
+            let darts = 0, brisks = 0;
+            for (let i = 0; i < envFish.length; i++) {
+                if (envFish[i].evadeState === 'FLEE_DART') darts++;
+                if (envFish[i].evadeState === 'FLEE_BRISK') brisks++;
+            }
+            testAssert(darts > 0 && brisks > 0, 'Noticing predator produces mixed FLEE_DART (' + darts + ') and FLEE_BRISK (' + brisks + ') responses');
+
+            // Squid predator also triggers fish awareness/evasion
+            envFish = [];
+            spawnSingleSchoolFish(3, null);
+            const sqFish = envFish[0];
+            sqFish.x = 1800; sqFish.y = 1800; sqFish.angle = Math.PI;
+            sqFish.spine[0].x = 1800; sqFish.spine[0].y = 1800; sqFish.spine[0].angle = Math.PI;
+            const sqPred = new Squid(1740, 1800, { isPlayer: true, angle: 0 });
+            sqPred.vx = 200; sqPred.vy = 0;
+            for (let step = 0; step < 30; step++) {
+                if (sqFish.evadeState === 'FLEE_DART' || sqFish.evadeState === 'FLEE_BRISK') break;
+                if (sqFish.evadeState === 'UNAWARE') sqFish.noticeCooldown = 0;
+                updateEnvironment(0.05, [sqPred]);
+            }
+            testAssert(sqFish.evadeState === 'FLEE_DART' || sqFish.evadeState === 'FLEE_BRISK', 'Squid predator triggers fish evasion state');
+
+            // 2. Burst decay (FLEE_DART -> FLEE_BRISK) and Exhaustion / STALLED after ~5.0s continuous chase
+            const chaseFish = sqFish;
+            chaseFish.evadeState = 'FLEE_DART';
+            chaseFish.escapeSpeedMult = 2.7;
+            chaseFish.burstTimer = 0.9;
+            chaseFish.evadeTimer = 0;
+            chaseFish.noticeCooldown = 0;
+            const chaser = new Narwhal(false, chaseFish.spine[0].x - 120, chaseFish.spine[0].y, 'Chaser', 'DEFAULT', false, 1);
+            for (let s = 0; s < 20; s++) {
+                chaser.x = chaseFish.spine[0].x - 120;
+                chaser.y = chaseFish.spine[0].y;
+                updateEnvironment(0.06, [chaser]); // 1.2s total -> burst decays to FLEE_BRISK
+            }
+            testAssert(chaseFish.evadeState === 'FLEE_BRISK', 'FLEE_DART burst decays smoothly into FLEE_BRISK');
+
+            // Continue chasing past 5.0s until STALLED
+            let stalled = false;
+            for (let s = 0; s < 160; s++) {
+                chaser.x = chaseFish.spine[0].x - 100;
+                chaser.y = chaseFish.spine[0].y;
+                updateEnvironment(0.06, [chaser]);
+                if (chaseFish.evadeState === 'STALLED') {
+                    stalled = true;
+                    break;
+                }
+            }
+            testAssert(stalled && chaseFish.evadeState === 'STALLED', 'Continuous fleeing for >= 5.0s causes fish to stall out (STALLED)');
+            for (let s = 0; s < 15; s++) {
+                chaser.x = chaseFish.spine[0].x - 100;
+                chaser.y = chaseFish.spine[0].y;
+                updateEnvironment(0.05, [chaser]);
+            }
+            testAssert(chaseFish.currSpeed < chaseFish.baseCruiseSpeed * 0.45 && chaseFish.wiggleRate < 3.0, 'STALLED fish decelerates sharply with slow tail beat (currSpeed=' + chaseFish.currSpeed.toFixed(1) + ')');
+
+            // 3. Recovery back to CALM after predator leaves for >= 2.5s
+            for (let s = 0; s < 60; s++) {
+                updateEnvironment(0.05, []); // 3.0s with no predators nearby
+            }
+            testAssert(chaseFish.evadeState === 'CALM' && chaseFish.evadeTimer === 0 && chaseFish.escapeSpeedMult === 1.0, 'Stalled fish recovers back to CALM schooling after predator leaves');
+
+            faunaEnabled = true;
+            faunaFishEnabled = true;
+            faunaCrabsEnabled = true;
+            foliageEnabled = true;
+            initEnvironment(3400);
         })()`, sandbox);
 }
 

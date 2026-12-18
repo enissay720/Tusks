@@ -34,6 +34,40 @@
         { nx: 0.25, ny: -0.12, baseR: 2.4, tier: 3, lobes: [{ dx: -1.9, dy: 0.8, r: 1.0 }, { dx: 1.0, dy: -0.5, r: 0.8 }] }
     ];
 
+    // 6 distinct per-segment Squid Ink splotch variations (normalized by segment radius r: [along, lat, rad, isSat])
+    const _INK_SPLOTCH_VARIANTS = [
+        // 0: Splatter Crown (central blob + 4 radiating arms + satellites)
+        [
+            [0.02, 0.00, 0.62, 0], [0.42, -0.34, 0.32, 0], [-0.40, 0.38, 0.30, 0],
+            [0.24, 0.48, 0.26, 0], [-0.36, -0.44, 0.24, 0], [0.68, -0.18, 0.14, 1], [-0.62, 0.22, 0.15, 1]
+        ],
+        // 1: Diagonal Slash Splat
+        [
+            [0.00, 0.02, 0.44, 0], [0.34, -0.28, 0.36, 0], [-0.34, 0.30, 0.36, 0],
+            [0.58, -0.52, 0.22, 0], [-0.56, 0.50, 0.24, 0], [0.22, 0.34, 0.15, 1], [-0.26, -0.38, 0.14, 1]
+        ],
+        // 2: Asymmetric Flank Clump & Trailing Drips
+        [
+            [0.05, 0.34, 0.56, 0], [0.38, 0.18, 0.34, 0], [-0.32, 0.42, 0.32, 0],
+            [-0.10, -0.12, 0.26, 0], [-0.62, 0.28, 0.18, 1], [-0.74, 0.05, 0.13, 1], [0.50, 0.46, 0.15, 1]
+        ],
+        // 3: Scattered Buckshot Spots
+        [
+            [0.28, -0.26, 0.34, 0], [-0.26, 0.30, 0.36, 0], [0.10, 0.36, 0.28, 0],
+            [-0.36, -0.24, 0.26, 0], [0.54, 0.10, 0.22, 1], [-0.58, -0.02, 0.17, 1], [0.00, -0.52, 0.16, 1]
+        ],
+        // 4: Amoeba Splash Puddle
+        [
+            [0.00, 0.00, 0.58, 0], [0.36, 0.24, 0.36, 0], [0.36, -0.24, 0.34, 0],
+            [-0.38, 0.18, 0.34, 0], [-0.32, -0.30, 0.32, 0], [0.04, 0.52, 0.22, 1], [-0.08, -0.54, 0.20, 1]
+        ],
+        // 5: Twin Bilobed Blotch
+        [
+            [0.08, 0.38, 0.46, 0], [-0.08, -0.36, 0.44, 0], [0.02, 0.00, 0.30, 0],
+            [0.44, 0.28, 0.22, 0], [-0.42, -0.26, 0.22, 0], [-0.58, 0.34, 0.15, 1], [0.56, -0.34, 0.14, 1]
+        ]
+    ];
+
     function _hexToNum(col, def = 0xef4444) {
         if (typeof col === 'number') return col;
         if (!col || typeof col !== 'string') return def;
@@ -329,7 +363,8 @@
                 const hasLaceration = (ent.damagedCutIndex !== null && ent.damagedCutIndex !== undefined && ent.damagedCutIndex < count);
                 const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2)
                     || (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1 && Boolean(ent.gibProfile || ent.backGibProfile));
-                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump);
+                const hasInk = Boolean(!ent._isRagdollPiece && ent._hasActiveInk && ent.inkedSegments && ent.inkedSegments.length > 0);
+                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk);
                 if (!needsBodyGfx) {
                     if (gfx._hasBodyFxContent) {
                         gfx.clear();
@@ -548,6 +583,80 @@
                                 const ang1 = t1 ? Math.atan2(t1.ty, t1.tx) : (ent.angle || 0);
                                 _drawWoundGibsGfx(gfx, backGib, wn1.x, wn1.y, ang1 + Math.PI, wn1.radius, tintNum);
                             }
+                        }
+                    }
+                }
+
+                // Per-segment Squid Ink Splotches & 1s Slide-off / Dissolve Animation
+                if (hasInk) {
+                    const inkList = ent.inkedSegments;
+                    const maxSeg = Math.min(count, inkList.length);
+                    for (let i = 0; i < maxSeg; i++) {
+                        const slot = inkList[i];
+                        if (!slot || !slot.active) continue;
+                        const node = workNodes[i];
+                        const tNode = tangents[i] || tangents[0];
+                        if (!node || !tNode) continue;
+
+                        const fx = tNode.tx, fy = tNode.ty;
+                        const nx = -fy, ny = fx;
+                        const r = node.radius || 14;
+                        const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
+                            ? Math.max(0, Math.min(1.0, slot.dissolveTimer / 1.0))
+                            : 0.0;
+                        const slideEase = dissolveP * dissolveP;
+                        const fadeAlpha = 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP);
+                        if (fadeAlpha <= 0.01) continue;
+
+                        const slideSign = slot.slideDir || 1;
+                        const seed = slot.seed || 0;
+                        const rotAng = slot.angleOffset || 0;
+                        const cosR = Math.cos(rotAng), sinR = Math.sin(rotAng);
+                        const baseScale = 0.90 + seed * 0.22;
+                        const mainShrink = 1.0 - 0.62 * Math.pow(dissolveP, 1.3);
+                        const satShrink = 1.0 - 0.86 * dissolveP;
+                        const baseAx = -fx * (r * 1.15 * slideEase) + nx * (slideSign * r * 0.68 * slideEase)
+                            + fx * ((seed - 0.5) * r * 0.24);
+                        const baseAy = -fy * (r * 1.15 * slideEase) + ny * (slideSign * r * 0.68 * slideEase)
+                            + fy * ((seed - 0.5) * r * 0.24);
+
+                        const spec = _INK_SPLOTCH_VARIANTS[(slot.variant | 0) % _INK_SPLOTCH_VARIANTS.length];
+
+                        // Subtle wet dark-purple rim + deep black-indigo ink core
+                        gfx.lineStyle(0);
+                        gfx.beginFill(0x2e1065, 0.42 * fadeAlpha);
+                        for (let li = 0; li < spec.length; li++) {
+                            const lb = spec[li];
+                            const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+                            const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+                            const stretch = lb[3] ? (1.0 + slideEase * 0.7) : 1.0;
+                            const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+                            const px = node.x + baseAx * stretch + fx * (la * r * baseScale) + nx * (ll * r * baseScale);
+                            const py = node.y + baseAy * stretch + fy * (la * r * baseScale) + ny * (ll * r * baseScale);
+                            gfx.drawCircle(px, py, Math.max(0.8, lb[2] * r * baseScale * shrink * 1.12));
+                        }
+                        gfx.endFill();
+
+                        gfx.beginFill(0x060310, 0.92 * fadeAlpha);
+                        for (let li = 0; li < spec.length; li++) {
+                            const lb = spec[li];
+                            const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+                            const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+                            const stretch = lb[3] ? (1.0 + slideEase * 0.7) : 1.0;
+                            const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+                            const px = node.x + baseAx * stretch + fx * (la * r * baseScale) + nx * (ll * r * baseScale);
+                            const py = node.y + baseAy * stretch + fy * (la * r * baseScale) + ny * (ll * r * baseScale);
+                            gfx.drawCircle(px, py, Math.max(0.6, lb[2] * r * baseScale * shrink));
+                        }
+                        gfx.endFill();
+
+                        // Sliding-off trailing streak smudges during the 1s dissolve phase
+                        if (dissolveP > 0.04 && dissolveP < 0.94) {
+                            const trailAlpha = fadeAlpha * 0.65 * Math.sin(dissolveP * Math.PI);
+                            gfx.beginFill(0x090514, trailAlpha);
+                            gfx.drawCircle(node.x + baseAx * 0.45 - fx * (r * 0.35), node.y + baseAy * 0.45 - fy * (r * 0.35), Math.max(1.0, r * 0.22 * (1.0 - dissolveP)));
+                            gfx.drawCircle(node.x + baseAx * 0.20 + nx * (slideSign * r * 0.22), node.y + baseAy * 0.20 + ny * (slideSign * r * 0.22), Math.max(0.8, r * 0.15 * (1.0 - dissolveP)));
+                            gfx.endFill();
                         }
                     }
                 }
@@ -1188,8 +1297,12 @@
                 }
 
                 const fx = ng.fxGfx;
+                const headInkSlot = (!isRagdoll && hasHead && ent.inkedSegments && ent.inkedSegments.length > 0 && ent.inkedSegments[0] && ent.inkedSegments[0].active)
+                    ? ent.inkedSegments[0]
+                    : null;
                 const hasFxVector = Boolean(
                     ent.isMothership ||
+                    headInkSlot ||
                     (ent.isRobo && ent.visualVariant && ent.visualVariant.hasAngler && ent.visualVariant.anglerNodes && ent.visualVariant.anglerNodes.length > 1) ||
                     (isRagdoll && ent.isZombie)
                 );
@@ -1393,6 +1506,10 @@
                             }
                         }
                     }
+                    if (headInkSlot) {
+                        this._drawHeadInkOverlayGfx(fx, headInkSlot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth);
+                        fx._hasFxContent = true;
+                    }
                     return;
                 }
 
@@ -1425,6 +1542,10 @@
                                 fx.lineTo(tx + Math.cos(ra) * (bSize + 8), ty + Math.sin(ra) * (bSize + 8));
                             }
                         }
+                    }
+                    if (headInkSlot) {
+                        this._drawHeadInkOverlayGfx(fx, headInkSlot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth);
+                        fx._hasFxContent = true;
                     }
                     return;
                 }
@@ -1532,13 +1653,48 @@
                         }
                     }
                 }
-                if (ent.isMothership || ent.isRobo || ent.isZombie || expr === 'DEAD') {
+                if (headInkSlot) {
+                    this._drawHeadInkOverlayGfx(fx, headInkSlot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth);
+                    fx._hasFxContent = true;
+                }
+                if (ent.isMothership || ent.isRobo || ent.isZombie || expr === 'DEAD' || headInkSlot) {
                     fx._hasFxContent = true;
                 } else if (showScars || showDecal || (showClothes && v && (v.capeType > 0 || v.hasTailBand)) || (isZ && ent.visceraNodes && ent.visceraNodes.length > 1) || ((expr === 'CRY') || isHurt || Boolean(ent.wasInjured))) {
                     fx._hasFxContent = true;
                 } else if (!fx._hasFxContent) {
                     fx.visible = false;
                 }
+            }
+
+            _drawHeadInkOverlayGfx(fx, slot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth) {
+                if (!fx || !slot || !slot.active) return;
+                const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
+                    ? Math.max(0, Math.min(1.0, slot.dissolveTimer / 1.0))
+                    : 0.0;
+                const slideEase = dissolveP * dissolveP;
+                const fadeAlpha = 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP);
+                if (fadeAlpha <= 0.01) return;
+
+                const hr = head ? (head.radius || (baseWidth * 0.5)) : (baseWidth * 0.5);
+                const slideSign = slot.slideDir || 1;
+                const sxOff = -cosA * (hr * 1.05 * slideEase) + hPerpX * (slideSign * hr * 0.62 * slideEase);
+                const syOff = -sinA * (hr * 1.05 * slideEase) + hPerpY * (slideSign * hr * 0.62 * slideEase);
+                const blobScale = Math.max(0.22, 1.0 - 0.65 * Math.pow(dissolveP, 1.3));
+                const eyeSplashR = Math.max(2.0, baseWidth * 0.22 * blobScale);
+
+                fx.lineStyle(0);
+                // Forehead & across-brow ink blindfold/splat
+                fx.beginFill(0x2e1065, 0.45 * fadeAlpha);
+                fx.drawCircle(elx + sxOff, ely + syOff, eyeSplashR * 1.18);
+                fx.drawCircle(erx + sxOff, ery + syOff, eyeSplashR * 1.18);
+                fx.endFill();
+
+                fx.beginFill(0x060310, 0.90 * fadeAlpha);
+                fx.drawCircle(elx + sxOff, ely + syOff, eyeSplashR);
+                fx.drawCircle(erx + sxOff, ery + syOff, eyeSplashR);
+                fx.drawCircle((head ? head.x : 0) + cosA * (hr * 0.30) + sxOff, (head ? head.y : 0) + sinA * (hr * 0.30) + syOff, Math.max(2.0, hr * 0.34 * blobScale));
+                fx.drawCircle((head ? head.x : 0) - cosA * (hr * 0.12) + hPerpX * (slideSign * hr * 0.22) + sxOff, (head ? head.y : 0) - sinA * (hr * 0.12) + hPerpY * (slideSign * hr * 0.22) + syOff, Math.max(1.5, hr * 0.26 * blobScale));
+                fx.endFill();
             }
         }
         Cls.prototype._syncFactionShaderUniforms = _DetailsExt.prototype._syncFactionShaderUniforms;
@@ -1548,6 +1704,7 @@
         Cls.prototype._syncTuskAndDecals = _DetailsExt.prototype._syncTuskAndDecals;
         Cls.prototype._drawCapeAndTailBandGfx = _DetailsExt.prototype._drawCapeAndTailBandGfx;
         Cls.prototype._syncAllWhaleDetails = _DetailsExt.prototype._syncAllWhaleDetails;
+        Cls.prototype._drawHeadInkOverlayGfx = _DetailsExt.prototype._drawHeadInkOverlayGfx;
     }
 
     if (typeof module === 'object' && module.exports) module.exports = attach;

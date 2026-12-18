@@ -24,6 +24,91 @@
         return defaultHex;
     };
 
+    const INK_CLOUD_FRAGMENT_SHADER = `
+        precision highp float;
+        varying vec2 vTextureCoord;
+        uniform sampler2D uSampler;
+        uniform sampler2D uNoiseSampler;
+        uniform vec4 inputSize;
+        uniform vec4 outputFrame;
+        uniform vec2 uWorldOffset;
+        uniform float uWorldScale;
+        uniform float uTime;
+
+        void main(void) {
+            vec2 screenPx = vTextureCoord * inputSize.xy + outputFrame.xy;
+            vec2 worldPx = (screenPx - uWorldOffset) / max(0.001, uWorldScale);
+
+            // Subtle watery ripple along cartoon cloud contours without blurring silhouettes together
+            vec2 uv1 = worldPx * 0.0055 + vec2(uTime * 0.030, -uTime * 0.022);
+            vec2 uv2 = worldPx * 0.0110 - vec2(uTime * 0.042, uTime * 0.028);
+            vec4 n1 = texture2D(uNoiseSampler, uv1);
+            vec4 n2 = texture2D(uNoiseSampler, uv2);
+
+            vec2 warpPx = vec2(n1.a - 0.36, n2.a - 0.36) * 1.8 * uWorldScale;
+            vec2 maxUv = max(vec2(0.002), outputFrame.zw * inputSize.zw - vec2(0.001));
+            vec2 warpedUv = clamp(vTextureCoord + warpPx * inputSize.zw, vec2(0.001), maxUv);
+
+            vec4 col = texture2D(uSampler, warpedUv);
+            if (col.a < 0.004) {
+                gl_FragColor = vec4(0.0);
+                return;
+            }
+
+            float fbm = clamp(n1.r * 0.6 + n2.r * 0.4, 0.0, 1.0);
+            vec3 sheen = vec3(0.032, 0.012, 0.068) * fbm * col.a;
+            gl_FragColor = vec4(clamp(col.rgb + sheen, 0.0, col.a), col.a);
+        }
+    `;
+
+    const _CARTOON_INK_CLOUD_SPECS = [
+        {
+            lobes: [
+                { dx: 0, dy: 0, r: 22 },
+                { dx: -18, dy: -8, r: 17 },
+                { dx: 6, dy: -19, r: 18 },
+                { dx: 22, dy: -3, r: 16 },
+                { dx: 13, dy: 16, r: 17 },
+                { dx: -13, dy: 15, r: 16 },
+                { dx: -25, dy: 5, r: 13 }
+            ],
+            creases: [
+                { x1: -10, y1: -8, cx: -2, y2: -5, x2: 7, cy: -13 },
+                { x1: 4, y1: 6, cx: 12, y2: 3, x2: 18, cy: 11 }
+            ]
+        },
+        {
+            lobes: [
+                { dx: 0, dy: 0, r: 21 },
+                { dx: -20, dy: -4, r: 16 },
+                { dx: -5, dy: -20, r: 17 },
+                { dx: 17, dy: -13, r: 16 },
+                { dx: 24, dy: 7, r: 15 },
+                { dx: 4, dy: 19, r: 17 },
+                { dx: -16, dy: 14, r: 15 }
+            ],
+            creases: [
+                { x1: -12, y1: 4, cx: -4, y2: 11, x2: 5, cy: 2 },
+                { x1: 2, y1: -11, cx: 10, y2: -15, x2: 17, cy: -6 }
+            ]
+        },
+        {
+            lobes: [
+                { dx: 0, dy: 0, r: 22 },
+                { dx: -16, dy: -13, r: 16 },
+                { dx: 10, dy: -17, r: 17 },
+                { dx: 24, dy: 1, r: 15 },
+                { dx: 12, dy: 17, r: 16 },
+                { dx: -11, dy: 18, r: 15 },
+                { dx: -24, dy: 4, r: 15 }
+            ],
+            creases: [
+                { x1: -14, y1: -2, cx: -5, y2: -9, x2: 3, cy: -1 },
+                { x1: -3, y1: 9, cx: 6, y2: 15, x2: 14, cy: 7 }
+            ]
+        }
+    ];
+
     class PixiParticleStreamer {
         constructor(particleLayer, fxLayer, graphicsNodes = {}, dpr = 1) {
             this.particleLayer = particleLayer;
@@ -34,16 +119,19 @@
             this.bloodGraphics = graphicsNodes.bloodGraphics || null;
             this.bubbleGraphics = graphicsNodes.bubbleGraphics || null;
             this.siltGraphics = graphicsNodes.siltGraphics || null;
+            this.inkGraphics = graphicsNodes.inkGraphics || null;
 
             // GPU Particle Containers & Pools
             this.bloodContainer = null;
             this.bubbleContainer = null;
             this.siltContainer = null;
+            this.inkContainer = null;
             this.bloodSprites = [];
             this.bubbleSprites = [];
             this.siltSprites = [];
+            this.inkSprites = [];
 
-            // Pre-baked Atlas Textures
+            // Pre-baked Atlas Textures & Ink Shader Resources
             this.bloodSmearTexture = null;
             this.bloodDotTexture = null;
             this.bubbleTexture = null;
@@ -52,6 +140,14 @@
             this.siltVortexTexture = null;
             this.siltClumpTexture = null;
             this.siltCloudTexture = null;
+            this.inkCloudTexture = null;
+            this.inkCloudTextures = null;
+            this.inkStreakTexture = null;
+            this.inkNoiseTexture = null;
+            this.inkCloudFilter = null;
+            this._inkFilterArray = null;
+            this._inkFilterRect = (typeof PIXI !== 'undefined' && PIXI.Rectangle) ? new PIXI.Rectangle(0, 0, 0, 0) : null;
+            this._inkWorldOffset = new Float32Array([0, 0]);
 
             this.initGPUParticles();
         }
@@ -97,6 +193,22 @@
                     });
                     this.particleLayer.addChild(this.siltContainer);
                 }
+
+                // 4. Ink Cloud Plume Container (supports tight-scissored domain-warped shader + sprite fallback)
+                if (typeof PIXI.Container === 'function') {
+                    this.inkContainer = new PIXI.Container();
+                    this.particleLayer.addChild(this.inkContainer);
+                }
+
+                if (typeof PIXI.Filter === 'function' && this.inkNoiseTexture) {
+                    this.inkCloudFilter = new PIXI.Filter(null, INK_CLOUD_FRAGMENT_SHADER, {
+                        uNoiseSampler: this.inkNoiseTexture,
+                        uWorldOffset: this._inkWorldOffset,
+                        uWorldScale: 1.0,
+                        uTime: 0.0
+                    });
+                    this._inkFilterArray = [this.inkCloudFilter];
+                }
             } catch (err) {
                 console.warn('[PixiParticleStreamer] ParticleContainer initialization fallback:', err);
                 this.bloodContainer = null;
@@ -111,6 +223,22 @@
             const utils = (typeof PixiUtils !== 'undefined' && PixiUtils) ? PixiUtils : (typeof root !== 'undefined' ? root.PixiUtils : null);
             const fallbackWhite = (utils && typeof utils.getFallbackWhiteTexture === 'function') ? utils.getFallbackWhiteTexture() : (PIXI.Texture ? PIXI.Texture.WHITE : null);
             const renderer = (utils && typeof utils.getRenderer === 'function') ? utils.getRenderer() : null;
+
+            this.inkCloudTexture = (utils && typeof utils.createRadialTexture === 'function')
+                ? utils.createRadialTexture(128, [[0, 18, 8, 42, 0.96], [0.55, 16, 8, 38, 0.88], [0.85, 12, 6, 30, 0.35], [1, 10, 4, 24, 0]])
+                : fallbackWhite;
+            this.inkCloudTextures = [this.inkCloudTexture, this.inkCloudTexture, this.inkCloudTexture];
+            this.inkStreakTexture = this.inkCloudTexture;
+            this.inkNoiseTexture = (utils && typeof utils.createSimplexNoiseTexture === 'function')
+                ? utils.createSimplexNoiseTexture(128, {
+                    scale: 2.0,
+                    octaves: 3,
+                    lightRgb: [255, 255, 255],
+                    darkRgb: [25, 25, 25],
+                    alpha: 1.0,
+                    seed: 7331
+                })
+                : fallbackWhite;
 
             if (!renderer || typeof renderer.render !== 'function' || !PIXI.RenderTexture || !PIXI.Container) {
                 this.bloodSmearTexture = fallbackWhite;
@@ -209,6 +337,100 @@
             this.siltVortexTexture = new PIXI.Texture(siltBase.baseTexture, new PIXI.Rectangle(128, 0, 128, 128));
             this.siltClumpTexture = new PIXI.Texture(siltBase.baseTexture, new PIXI.Rectangle(0, 128, 128, 128));
             this.siltCloudTexture = new PIXI.Texture(siltBase.baseTexture, new PIXI.Rectangle(128, 128, 128, 128));
+
+            // D. Cartoon Scalloped Ink Cloud Atlas + Nozzle Jet Streak (256x256 pure WebGL)
+            const inkG = new PIXI.Graphics();
+            const quadCenters = [
+                { cx: 64, cy: 64 },
+                { cx: 192, cy: 64 },
+                { cx: 64, cy: 192 }
+            ];
+            for (let q = 0; q < 3; q++) {
+                const spec = _CARTOON_INK_CLOUD_SPECS[q];
+                const qx = quadCenters[q].cx;
+                const qy = quadCenters[q].cy;
+                // 1. Crisp bold cartoon outer outline (merged scalloped contour)
+                inkG.lineStyle(0);
+                inkG.beginFill(0x03010a, 1.0);
+                for (let l = 0; l < spec.lobes.length; l++) {
+                    const lb = spec.lobes[l];
+                    inkG.drawCircle(qx + lb.dx, qy + lb.dy, lb.r + 3.6);
+                }
+                inkG.endFill();
+
+                // 2. Subtle deep violet rim inside contour so clouds read cleanly against dark ocean themes too
+                inkG.beginFill(0x2e1065, 0.85);
+                for (let l = 0; l < spec.lobes.length; l++) {
+                    const lb = spec.lobes[l];
+                    inkG.drawCircle(qx + lb.dx - 0.8, qy + lb.dy - 1.0, lb.r + 1.0);
+                }
+                inkG.endFill();
+
+                // 3. Purply-black cel-shaded cloud body
+                inkG.beginFill(0x0d051d, 1.0);
+                for (let l = 0; l < spec.lobes.length; l++) {
+                    const lb = spec.lobes[l];
+                    inkG.drawCircle(qx + lb.dx, qy + lb.dy, lb.r);
+                }
+                inkG.endFill();
+
+                // 4. Upper-left cel highlight puffs
+                inkG.beginFill(0x1f0d3d, 0.92);
+                for (let l = 0; l < 4; l++) {
+                    const lb = spec.lobes[l];
+                    inkG.drawCircle(qx + lb.dx - 2.2, qy + lb.dy - 2.6, Math.max(4, lb.r * 0.72));
+                }
+                inkG.endFill();
+
+                // 5. Hand-drawn cartoon internal scalloped cloud creases (like sketch)
+                for (let c = 0; c < spec.creases.length; c++) {
+                    const cr = spec.creases[c];
+                    const midX = (cr.x1 + cr.x2) * 0.5;
+                    const midY = (cr.y1 + cr.y2) * 0.5;
+                    inkG.lineStyle(1.4, 0x5b21b6, 0.65);
+                    inkG.moveTo(qx + cr.x1, qy + cr.y1 + 1.5);
+                    inkG.quadraticCurveTo(qx + cr.cx, qy + cr.y2 + 1.5, qx + midX, qy + midY + 1.5);
+                    inkG.quadraticCurveTo(qx + (midX + cr.x2) * 0.5, qy + cr.cy + 1.5, qx + cr.x2, qy + cr.cy + 1.5);
+
+                    inkG.lineStyle(2.4, 0x020107, 0.98);
+                    inkG.moveTo(qx + cr.x1, qy + cr.y1);
+                    inkG.quadraticCurveTo(qx + cr.cx, qy + cr.y2, qx + midX, qy + midY);
+                    inkG.quadraticCurveTo(qx + (midX + cr.x2) * 0.5, qy + cr.cy, qx + cr.x2, qy + cr.cy);
+                }
+            }
+
+            // Quadrant 4 (192, 192): Curved tapering cartoon jet stream streak dash
+            const sx = 192, sy = 192;
+            inkG.lineStyle(0);
+            inkG.beginFill(0x03010a, 1.0);
+            inkG.moveTo(sx - 34, sy - 5);
+            inkG.quadraticCurveTo(sx, sy - 11, sx + 34, sy - 2);
+            inkG.quadraticCurveTo(sx, sy + 6, sx - 34, sy + 2);
+            inkG.closePath();
+            inkG.endFill();
+
+            inkG.beginFill(0x160930, 1.0);
+            inkG.moveTo(sx - 28, sy - 2.5);
+            inkG.quadraticCurveTo(sx, sy - 7.5, sx + 28, sy - 1.5);
+            inkG.quadraticCurveTo(sx, sy + 2.5, sx - 28, sy + 0.5);
+            inkG.closePath();
+            inkG.endFill();
+
+            inkG.lineStyle(1.3, 0x6d28d9, 0.72);
+            inkG.moveTo(sx - 20, sy - 1.5);
+            inkG.quadraticCurveTo(sx, sy - 4.8, sx + 20, sy - 1.2);
+
+            const inkBase = PIXI.RenderTexture.create({ width: 256, height: 256, resolution: 1 });
+            renderer.render(inkG, { renderTexture: inkBase, clear: true });
+            inkG.destroy();
+
+            this.inkCloudTextures = [
+                new PIXI.Texture(inkBase.baseTexture, new PIXI.Rectangle(0, 0, 128, 128)),
+                new PIXI.Texture(inkBase.baseTexture, new PIXI.Rectangle(128, 0, 128, 128)),
+                new PIXI.Texture(inkBase.baseTexture, new PIXI.Rectangle(0, 128, 128, 128))
+            ];
+            this.inkCloudTexture = this.inkCloudTextures[0];
+            this.inkStreakTexture = new PIXI.Texture(inkBase.baseTexture, new PIXI.Rectangle(128, 128, 128, 128));
         }
 
         updateBloodParticles(camera, width, height, viewL, viewR, viewT, viewB) {
@@ -446,31 +668,179 @@
             }
         }
 
+        updateInkParticles(camera, width, height, viewL, viewR, viewT, viewB) {
+            const list = (typeof inkParticles !== 'undefined' && inkParticles) ? inkParticles : null;
+            const shadersOn = (typeof waterFiltersEnabled === 'undefined' || waterFiltersEnabled) &&
+                (typeof waterShader === 'undefined' || waterShader !== 'none') &&
+                Boolean(this.inkCloudFilter && this._inkFilterArray);
+
+            if (this.inkContainer && list && this.inkCloudTexture) {
+                let wcScale = 1.0;
+                let wcX = camera ? -camera.x : 0;
+                let wcY = camera ? -camera.y : 0;
+                const worldContainer = (this.particleLayer && this.particleLayer.parent && this.particleLayer.parent.parent)
+                    ? this.particleLayer.parent.parent
+                    : null;
+                if (worldContainer && worldContainer.scale && typeof worldContainer.x === 'number') {
+                    wcScale = worldContainer.scale.x || 1.0;
+                    wcX = worldContainer.x;
+                    wcY = worldContainer.y;
+                }
+
+                let activeCount = 0;
+                let minSX = 1e9, minSY = 1e9, maxSX = -1e9, maxSY = -1e9;
+                const cloudTextures = this.inkCloudTextures;
+
+                for (let i = 0; i < list.length; i++) {
+                    const ip = list[i];
+                    if (!ip || ip.life <= 0) continue;
+                    const rPad = (ip.radius || 16) * 1.45;
+                    if (ip.x + rPad < viewL || ip.x - rPad > viewR || ip.y + rPad < viewT || ip.y - rPad > viewB) continue;
+
+                    const isStreak = (ip.kind === 'streak');
+                    const tex = isStreak
+                        ? (this.inkStreakTexture || this.inkCloudTexture)
+                        : ((cloudTextures && cloudTextures[ip.variant % 3]) || this.inkCloudTexture);
+
+                    let sp = this.inkSprites[activeCount];
+                    if (!sp) {
+                        sp = new PIXI.Sprite(tex);
+                        sp.anchor.set(0.5, 0.5);
+                        this.inkContainer.addChild(sp);
+                        this.inkSprites.push(sp);
+                    } else if (sp.texture !== tex) {
+                        sp.texture = tex;
+                    }
+
+                    sp.visible = true;
+                    sp.position.set(ip.x, ip.y);
+                    sp.rotation = ip.rotation || 0;
+                    if (isStreak) {
+                        const sScale = (ip.radius || 12) / 34;
+                        sp.scale.set(sScale * 1.25, sScale * 0.72);
+                    } else {
+                        const scaleVal = (ip.radius || 12) / 42;
+                        sp.scale.set(scaleVal, scaleVal);
+                    }
+                    sp.alpha = Math.max(0, Math.min(1.0, ip.alpha || 0.85));
+                    sp.tint = 0xffffff;
+
+                    const sx = ip.x * wcScale + wcX;
+                    const sy = ip.y * wcScale + wcY;
+                    const sr = rPad * wcScale;
+                    if (sx - sr < minSX) minSX = sx - sr;
+                    if (sy - sr < minSY) minSY = sy - sr;
+                    if (sx + sr > maxSX) maxSX = sx + sr;
+                    if (sy + sr > maxSY) maxSY = sy + sr;
+
+                    activeCount++;
+                }
+
+                for (let k = activeCount; k < this.inkSprites.length; k++) {
+                    const sp = this.inkSprites[k];
+                    if (sp.visible) {
+                        sp.visible = false;
+                        sp.alpha = 0;
+                    }
+                }
+
+                // Tight screen-space FBO scissoring & open-water bypass (AGENTS.md standard)
+                if (shadersOn && activeCount > 0) {
+                    const pad = 12;
+                    const sW = width || 1920;
+                    const sH = height || 1080;
+                    const clampedL = Math.max(0, Math.floor(minSX) - pad);
+                    const clampedT = Math.max(0, Math.floor(minSY) - pad);
+                    const clampedR = Math.min(sW, Math.ceil(maxSX) + pad);
+                    const clampedB = Math.min(sH, Math.ceil(maxSY) + pad);
+
+                    if (clampedR > clampedL && clampedB > clampedT && this._inkFilterRect) {
+                        this._inkFilterRect.x = clampedL;
+                        this._inkFilterRect.y = clampedT;
+                        this._inkFilterRect.width = clampedR - clampedL;
+                        this._inkFilterRect.height = clampedB - clampedT;
+                        this.inkContainer.filterArea = this._inkFilterRect;
+                        if (this.inkContainer.filters !== this._inkFilterArray) {
+                            this.inkContainer.filters = this._inkFilterArray;
+                        }
+                        this._inkWorldOffset[0] = wcX;
+                        this._inkWorldOffset[1] = wcY;
+                        this.inkCloudFilter.uniforms.uWorldScale = wcScale;
+                        const tSec = (typeof envWaterShaderTime !== 'undefined')
+                            ? envWaterShaderTime
+                            : ((typeof performance !== 'undefined' && performance.now) ? performance.now() * 0.001 : 0);
+                        this.inkCloudFilter.uniforms.uTime = tSec;
+                    } else {
+                        this.inkContainer.filters = null;
+                        this.inkContainer.filterArea = null;
+                    }
+                } else {
+                    this.inkContainer.filters = null;
+                    this.inkContainer.filterArea = null;
+                }
+            } else if (this.inkGraphics) {
+                this.inkGraphics.clear();
+                if (list) {
+                    for (let i = 0; i < list.length; i++) {
+                        const ip = list[i];
+                        if (!ip || ip.life <= 0 || ip.x < viewL || ip.x > viewR || ip.y < viewT || ip.y > viewB) continue;
+                        this.inkGraphics.lineStyle(0);
+                        this.inkGraphics.beginFill(0x0f1229, Math.max(0, Math.min(1.0, ip.alpha || 0.5)));
+                        this.inkGraphics.drawCircle(ip.x, ip.y, ip.radius || 10);
+                        this.inkGraphics.endFill();
+                    }
+                }
+            }
+        }
+
         destroy() {
             if (this.bloodContainer) {
-                this.bloodContainer.destroy({ children: true, texture: false, baseTexture: false });
+                if (typeof this.bloodContainer.destroy === 'function') this.bloodContainer.destroy({ children: true, texture: false, baseTexture: false });
                 this.bloodContainer = null;
             }
             if (this.bubbleContainer) {
-                this.bubbleContainer.destroy({ children: true, texture: false, baseTexture: false });
+                if (typeof this.bubbleContainer.destroy === 'function') this.bubbleContainer.destroy({ children: true, texture: false, baseTexture: false });
                 this.bubbleContainer = null;
             }
             if (this.siltContainer) {
-                this.siltContainer.destroy({ children: true, texture: false, baseTexture: false });
+                if (typeof this.siltContainer.destroy === 'function') this.siltContainer.destroy({ children: true, texture: false, baseTexture: false });
                 this.siltContainer = null;
+            }
+            if (this.inkContainer) {
+                this.inkContainer.filters = null;
+                this.inkContainer.filterArea = null;
+                if (typeof this.inkContainer.destroy === 'function') this.inkContainer.destroy({ children: true, texture: false, baseTexture: false });
+                this.inkContainer = null;
             }
             this.bloodSprites = [];
             this.bubbleSprites = [];
             this.siltSprites = [];
+            this.inkSprites = [];
 
-            if (this.bloodSmearTexture) this.bloodSmearTexture.destroy(true);
-            if (this.bloodDotTexture) this.bloodDotTexture.destroy(true);
-            if (this.bubbleTexture) this.bubbleTexture.destroy(true);
-            if (this.bubblePopTexture) this.bubblePopTexture.destroy(true);
-            if (this.siltCoarseTexture) this.siltCoarseTexture.destroy(true);
-            if (this.siltVortexTexture) this.siltVortexTexture.destroy(true);
-            if (this.siltClumpTexture) this.siltClumpTexture.destroy(true);
-            if (this.siltCloudTexture) this.siltCloudTexture.destroy(true);
+            if (this.bloodSmearTexture && typeof this.bloodSmearTexture.destroy === 'function') this.bloodSmearTexture.destroy(true);
+            if (this.bloodDotTexture && typeof this.bloodDotTexture.destroy === 'function') this.bloodDotTexture.destroy(true);
+            if (this.bubbleTexture && typeof this.bubbleTexture.destroy === 'function') this.bubbleTexture.destroy(true);
+            if (this.bubblePopTexture && typeof this.bubblePopTexture.destroy === 'function') this.bubblePopTexture.destroy(true);
+            if (this.siltCoarseTexture && typeof this.siltCoarseTexture.destroy === 'function') this.siltCoarseTexture.destroy(true);
+            if (this.siltVortexTexture && typeof this.siltVortexTexture.destroy === 'function') this.siltVortexTexture.destroy(true);
+            if (this.siltClumpTexture && typeof this.siltClumpTexture.destroy === 'function') this.siltClumpTexture.destroy(true);
+            if (this.siltCloudTexture && typeof this.siltCloudTexture.destroy === 'function') this.siltCloudTexture.destroy(true);
+            if (this.inkCloudTextures) {
+                for (let i = 0; i < this.inkCloudTextures.length; i++) {
+                    const tx = this.inkCloudTextures[i];
+                    if (tx && typeof tx.destroy === 'function') tx.destroy(i === 0);
+                }
+                this.inkCloudTextures = null;
+                this.inkCloudTexture = null;
+            } else if (this.inkCloudTexture && typeof this.inkCloudTexture.destroy === 'function') {
+                this.inkCloudTexture.destroy(true);
+            }
+            if (this.inkStreakTexture && typeof this.inkStreakTexture.destroy === 'function') this.inkStreakTexture.destroy(false);
+            this.inkStreakTexture = null;
+            if (this.inkNoiseTexture && typeof this.inkNoiseTexture.destroy === 'function') this.inkNoiseTexture.destroy(true);
+            if (this.inkCloudFilter && typeof this.inkCloudFilter.destroy === 'function') this.inkCloudFilter.destroy();
+            this.inkCloudFilter = null;
+            this._inkFilterArray = null;
         }
     }
 

@@ -35,7 +35,12 @@
     const _DB_BAR_H = 10;
     const _DB_BAR_PAD_Y = 10;
     const _DB_BAR_TEX_PAD = 4;
+    const _INK_TANK_W = 12.6;
+    const _INK_TANK_H = 39.6;
+    const _INK_TANK_TEX_PAD_X = 4;
+    const _INK_TANK_TEX_PAD_Y = 7;
     const _DB_GAUGE_VERT = `
+        precision highp float;
         attribute vec2 aVertexPosition;
         attribute vec2 aTextureCoord;
         uniform mat3 translationMatrix;
@@ -46,8 +51,92 @@
             gl_Position = vec4((projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy, 0.0, 1.0);
         }
     `;
+    const _INK_TANK_FRAG = `
+        precision highp float;
+        varying vec2 vUv;
+        uniform float uInk;
+        uniform float uTime;
+        uniform float uPhase;
+        uniform float uAlpha;
+        uniform float uRecharging;
+        uniform float uPriming;
+        uniform float uSpraying;
+        uniform vec2 uSize;
+
+        float sdBox(vec2 p, vec2 halfSize) {
+            vec2 q = abs(p) - halfSize;
+            return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+        }
+
+        void main() {
+            float inkRatio = clamp(uInk, 0.0, 1.0);
+            if (inkRatio <= 0.002 || uAlpha <= 0.001) {
+                gl_FragColor = vec4(0.0);
+                return;
+            }
+
+            vec2 pxPos = (vUv - 0.5) * uSize;
+            vec2 halfSize = uSize * 0.5 - vec2(0.9, 0.9);
+            float dist = sdBox(pxPos, halfSize);
+            float boxMask = smoothstep(0.5, -0.5, dist);
+            if (boxMask <= 0.001) {
+                gl_FragColor = vec4(0.0);
+                return;
+            }
+
+            // Fill from bottom (vUv.y = 1.0) upward (vUv.y = 0.0) with concave meniscus & slosh wave
+            float fillH = 1.0 - vUv.y;
+            float wallT = abs(vUv.x - 0.5) * 2.0;
+            float concave = wallT * wallT * 0.024;
+            float sloshAmp = 0.010 + 0.016 * max(uRecharging, max(uPriming, uSpraying));
+            float slosh = sin(vUv.x * 6.28318 * 1.2 + uTime * (3.0 + 3.2 * uSpraying)) * cos(uTime * 1.8 - vUv.x * 3.14159) * sloshAmp;
+            float surface = clamp(inkRatio + concave + slosh, 0.0, 1.04);
+            float pxStep = 1.35 / max(1.0, uSize.y);
+            float fluidMask = smoothstep(surface + pxStep, surface - pxStep, fillH);
+            if (fluidMask <= 0.001) {
+                gl_FragColor = vec4(0.0);
+                return;
+            }
+
+            // Swirling viscous purply-black fluid currents inside tank
+            float flowDir = mix(1.0, -1.6, uSpraying);
+            float flowSpeed = mix(2.2, 4.8, max(uRecharging, uSpraying));
+            float waveA = sin(fillH * 14.0 - uTime * flowSpeed * flowDir + sin(vUv.x * 7.5 + uTime * 1.8) * 1.25);
+            float waveB = sin(fillH * 25.0 - uTime * (flowSpeed * 1.45) * flowDir - vUv.x * 6.28318 + cos(uTime * 2.3) * 0.85);
+            float swirl = 0.5 + 0.5 * (waveA * 0.62 + waveB * 0.38);
+            float ribbon = pow(swirl, 2.0);
+
+            // Deep purply-black ink palette: obsidian base -> dark plum -> vivid violet current highlight
+            vec3 colVoid   = vec3(0.022, 0.008, 0.052);
+            vec3 colPlum   = vec3(0.125, 0.035, 0.255);
+            vec3 colViolet = vec3(0.385, 0.145, 0.675);
+
+            float depthT = clamp(fillH * 0.72 + (1.0 - wallT) * 0.28, 0.0, 1.0);
+            vec3 liquidCol = mix(colVoid, colPlum, depthT * 0.78 + ribbon * 0.42);
+            liquidCol = mix(liquidCol, colViolet, ribbon * (0.28 + 0.32 * max(uRecharging, uPriming)));
+
+            // Rising luminous refill animation bar sweeping bottom -> surface during recharge
+            float refillSpan = max(0.08, surface);
+            float refillPos = fract(uPhase) * (refillSpan + 0.16) - 0.08;
+            float refillBar = exp(-pow((fillH - refillPos) / 0.085, 2.0)) * uRecharging;
+            liquidCol += vec3(0.46, 0.18, 0.82) * (refillBar * 0.65);
+
+            // Cylindrical glass tube shading + specular reflection streak on left wall
+            float cylShade = 1.0 - 0.34 * pow(wallT, 2.2);
+            float glassStreak = exp(-pow((vUv.x - 0.24) / 0.09, 2.0)) * 0.16;
+
+            // Luminous purple meniscus lip right at liquid surface
+            float distFromSurf = max(0.0, surface - fillH);
+            float meniscusGlow = exp(-pow(distFromSurf / 0.042, 2.0)) * (0.55 + 0.38 * max(uRecharging, max(uPriming, uSpraying)));
+
+            vec3 litCol = liquidCol * cylShade + vec3(0.74, 0.46, 0.99) * (meniscusGlow * 0.80) + vec3(0.88, 0.82, 1.0) * glassStreak;
+            float outAlpha = clamp(uAlpha, 0.0, 1.0) * boxMask * fluidMask;
+
+            gl_FragColor = vec4(clamp(litCol, 0.0, 1.0) * outAlpha, outAlpha);
+        }
+    `;
     const _DB_GAUGE_FRAG = `
-        precision mediump float;
+        precision highp float;
         varying vec2 vUv;
         uniform float uCharge;
         uniform float uTime;
@@ -215,6 +304,8 @@
             this.dbHudContainer = null;
             this._dbGaugeProgram = null;
             this._dbGaugeGeom = null;
+            this._inkTankProgram = null;
+            this._inkTankGeom = null;
             if (typeof PIXI !== 'undefined' && this.whaleLayer && typeof this.whaleLayer.addChild === 'function') {
                 if (PIXI.Container && PixiUtils && typeof PixiUtils.createSpritePool === 'function') {
                     this.hudSpriteContainer = new PIXI.Container();
@@ -288,6 +379,11 @@
             gSq.drawRect(2, 2, 10, 10);
             const squareFrame = PixiUtils.bakeGraphicsTexture(gSq, 14 * aa, 14 * aa, 0, 0, aa, aa);
 
+            const gSqBar = new PIXI.Graphics();
+            gSqBar.lineStyle(2.0, 0xffffff, 1.0);
+            gSqBar.drawRect(2, 2, 6, 44);
+            const squidEnergyFrame = PixiUtils.bakeGraphicsTexture(gSqBar, 10 * aa, 48 * aa, 0, 0, aa, aa);
+
             const gHb = new PIXI.Graphics();
             gHb.lineStyle(1.0, 0xffffff, 1.0);
             gHb.beginFill(0x000000, 0.75);
@@ -356,8 +452,84 @@
             gDbFrm.drawRect(dbPad, dbPad, _DB_BAR_W, _DB_BAR_H);
             const dbGaugeFrame = PixiUtils.bakeGraphicsTexture(gDbFrm, dbTexW * aa, dbTexH * aa, 0, 0, aa, aa);
 
-            this._hudTextures = { solid, squareFrame, healthBg, tankChamberBg, tankOverlay, dbGaugeBg, dbGaugeFrame };
+            // Squid Ink Tank battery-styled glass chamber backdrop + frame/caps overlay (purply-black fluid tank)
+            const inkPx = _INK_TANK_TEX_PAD_X;
+            const inkPy = _INK_TANK_TEX_PAD_Y;
+            const inkW = _INK_TANK_W;
+            const inkH = _INK_TANK_H;
+            const inkTexW = Math.ceil((inkW + inkPx * 2) * aa);
+            const inkTexH = Math.ceil((inkH + inkPy * 2) * aa);
+
+            const gInkBg = new PIXI.Graphics();
+            gInkBg.lineStyle(0);
+            gInkBg.beginFill(0x0f172a, 0.52);
+            gInkBg.drawRect(inkPx, inkPy, inkW, inkH);
+            gInkBg.endFill();
+            gInkBg.beginFill(0xe0f2fe, 0.14);
+            gInkBg.drawRect(inkPx + 1.1, inkPy + 1.4, inkW - 2.2, inkH - 2.8);
+            gInkBg.endFill();
+            const inkTankBg = PixiUtils.bakeGraphicsTexture(gInkBg, inkTexW, inkTexH, 0, 0, aa, aa);
+
+            const gInkFrm = new PIXI.Graphics();
+            const sx = inkW / 16.0;
+            const sy = inkH / 54.0;
+            // Measurement tick marks on left wall
+            gInkFrm.lineStyle(1.3, 0x0f172a, 1.0);
+            gInkFrm.moveTo(inkPx + 1.0 * sx, inkPy + inkH * 0.25);
+            gInkFrm.lineTo(inkPx + 5.0 * sx, inkPy + inkH * 0.25);
+            gInkFrm.moveTo(inkPx + 1.0 * sx, inkPy + inkH * 0.50);
+            gInkFrm.lineTo(inkPx + 5.0 * sx, inkPy + inkH * 0.50);
+            gInkFrm.moveTo(inkPx + 1.0 * sx, inkPy + inkH * 0.75);
+            gInkFrm.lineTo(inkPx + 5.0 * sx, inkPy + inkH * 0.75);
+            // Glass specular highlights
+            gInkFrm.lineStyle(0);
+            gInkFrm.beginFill(0xffffff, 0.20);
+            gInkFrm.drawRect(inkPx + 2.2 * sx, inkPy + 3.2 * sy, 2.2 * sx, inkH - 6.4 * sy);
+            gInkFrm.endFill();
+            gInkFrm.lineStyle(1.0, 0xffffff, 0.34);
+            gInkFrm.moveTo(inkPx + inkW - 2.2 * sx, inkPy + 3.2 * sy);
+            gInkFrm.lineTo(inkPx + inkW - 2.2 * sx, inkPy + inkH - 3.2 * sy);
+            // Outer glass border
+            gInkFrm.lineStyle(2.0, 0x000000, 1.0);
+            gInkFrm.drawRect(inkPx, inkPy, inkW, inkH);
+            // Battery top & bottom dark caps + terminal nub
+            gInkFrm.lineStyle(1.1, 0x000000, 1.0);
+            gInkFrm.beginFill(0x111827, 1.0);
+            gInkFrm.drawRect(inkPx - 1.1 * sx, inkPy + inkH - 4.8 * sy, inkW + 2.2 * sx, 5.2 * sy);
+            gInkFrm.drawRect(inkPx - 1.1 * sx, inkPy - 1.8 * sy, inkW + 2.2 * sx, 4.6 * sy);
+            gInkFrm.drawRect(inkPx + inkW * 0.5 - 3.6 * sx, inkPy - 4.8 * sy, 7.2 * sx, 3.2 * sy);
+            gInkFrm.endFill();
+            // Metallic cap lip highlights
+            gInkFrm.lineStyle(1.0, 0x94a3b8, 0.50);
+            gInkFrm.moveTo(inkPx + 0.5 * sx, inkPy - 0.5 * sy);
+            gInkFrm.lineTo(inkPx + inkW - 0.5 * sx, inkPy - 0.5 * sy);
+            gInkFrm.moveTo(inkPx + 0.5 * sx, inkPy + inkH - 3.6 * sy);
+            gInkFrm.lineTo(inkPx + inkW - 0.5 * sx, inkPy + inkH - 3.6 * sy);
+            const inkTankFrame = PixiUtils.bakeGraphicsTexture(gInkFrm, inkTexW, inkTexH, 0, 0, aa, aa);
+
+            this._hudTextures = { solid, squareFrame, squidEnergyFrame, healthBg, tankChamberBg, tankOverlay, dbGaugeBg, dbGaugeFrame, inkTankBg, inkTankFrame };
             return this._hudTextures;
+        }
+
+        _ensureInkTankShaderResources() {
+            if (this._inkTankProgram && this._inkTankGeom) return true;
+            if (typeof PIXI === 'undefined' || !PIXI.Program || !PIXI.Shader || !PIXI.Geometry || !PIXI.Mesh) {
+                return false;
+            }
+            try {
+                if (!this._inkTankProgram) {
+                    this._inkTankProgram = new PIXI.Program(_DB_GAUGE_VERT, _INK_TANK_FRAG);
+                }
+                if (!this._inkTankGeom) {
+                    this._inkTankGeom = new PIXI.Geometry()
+                        .addAttribute('aVertexPosition', new Float32Array([0, 0, _INK_TANK_W, 0, _INK_TANK_W, _INK_TANK_H, 0, _INK_TANK_H]), 2)
+                        .addAttribute('aTextureCoord', new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2)
+                        .addIndex([0, 1, 2, 0, 2, 3]);
+                }
+                return Boolean(this._inkTankProgram && this._inkTankGeom);
+            } catch (e) {
+                return false;
+            }
         }
 
         _ensureDbGaugeShaderResources() {
@@ -411,6 +583,15 @@
                 cache.dbBgSprite = null;
                 cache.dbGaugeMesh = null;
                 cache.dbFrameSprite = null;
+            }
+            if (cache.inkGroup) {
+                const p = cache.inkGroup.parent || this.dbHudContainer || this.whaleLayer;
+                if (p && typeof p.removeChild === 'function') p.removeChild(cache.inkGroup);
+                if (typeof cache.inkGroup.destroy === 'function') cache.inkGroup.destroy({ children: true, texture: false, baseTexture: false });
+                cache.inkGroup = null;
+                cache.inkBgSprite = null;
+                cache.inkFluidMesh = null;
+                cache.inkFrameSprite = null;
             }
         }
 
@@ -543,6 +724,7 @@
                     }
                     if (this.meshRenderer) this.meshRenderer.hideNativeWhale(cache);
                     if (cache.squidGraphics) cache.squidGraphics.visible = false;
+                    if (cache.inkGroup) cache.inkGroup.visible = false;
                     continue;
                 }
 
@@ -834,7 +1016,190 @@
                                     this.hudGraphics.lineTo(posX + tankW - 2.5, startY + tankH - capH - 3);
                                 }
                             }
+                        } else if (ent.isSquid) {
+                            // Dual Squid HUD gauges on the right side:
+                            // Repurposed Battery Ink Bar at ent.x + 36; Dashing/Boost Bar to the right of Ink Bar
+                            // (smoothly docking to ent.x + 36 when the Ink Bar is hidden and Dashing Bar is alone).
+                            const inkFade = (typeof ent.inkBarFade === 'number') ? ent.inkBarFade : 1.0;
+                            const isInkBarVisible = !ent.isDead && (inkFade > 0.001);
+                            const inkShiftRaw = isInkBarVisible ? Math.min(1.0, inkFade / 0.15) : 0.0;
+                            const inkShift = inkShiftRaw * inkShiftRaw * (3.0 - 2.0 * inkShiftRaw);
+                            const inkSlotX = ent.x + 36;
+                            const dashBarGap = 6;
+
+                            if (ent.tankFade === undefined) ent.tankFade = 1.0;
+                            if (ent.tankFade > 0.001) {
+                                const baseAlpha = 0.90 * ent.tankFade;
+                                const maxF = ent.maxFuel || 112;
+                                const curF = (typeof ent.fuel === 'number') ? ent.fuel : ((ent.chargeMeter / ent.maxCharges) * maxF);
+                                const ratio = Math.max(0, Math.min(1.0, curF / maxF));
+
+                                const barW = 6;
+                                const barH = 44;
+                                const posX = inkSlotX + (_INK_TANK_W + dashBarGap) * inkShift;
+                                const startY = ent.y - barH / 2;
+
+                                let fillCol = 0xffffff;
+                                let strokeCol = 0x111111;
+                                let emptyCol = 0x4b5563;
+                                if (ent.team === 1 && !ent.isPlayer) {
+                                    fillCol = 0x38bdf8; strokeCol = 0x0369a1; emptyCol = 0x1e293b;
+                                } else if (ent.team === 2) {
+                                    fillCol = 0xef4444; strokeCol = 0x991b1b; emptyCol = 0x1e293b;
+                                }
+
+                                let activeFillCol = fillCol;
+                                if (ratio < 0.999 && !ent.isBoosting && fillCol === 0xffffff) {
+                                    const gVal = Math.round(160 + (255 - 160) * ratio);
+                                    activeFillCol = (gVal << 16) | (gVal << 8) | gVal;
+                                }
+
+                                const fillH = barH * ratio;
+                                const emptyH = barH - fillH;
+                                const showThresholdLine = (ratio < 0.999);
+                                const resumeRatio = (typeof ent.boostResumeRatio === 'number') ? ent.boostResumeRatio : 0.35;
+                                const lineY = startY + barH * (1.0 - resumeRatio);
+                                const lineCol = (ratio < resumeRatio) ? 0xf8fafc : 0x1e293b;
+
+                                if (useHudSprites) {
+                                    if (emptyH > 0.01) {
+                                        const spEmpty = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                        if (spEmpty) {
+                                            spEmpty.anchor.set(0, 0);
+                                            spEmpty.position.set(posX, startY);
+                                            spEmpty.scale.set(barW * 0.25, emptyH * 0.25);
+                                            spEmpty.tint = emptyCol;
+                                            spEmpty.alpha = baseAlpha * 0.38;
+                                        }
+                                    }
+                                    if (fillH > 0.01) {
+                                        const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                        if (spFill) {
+                                            spFill.anchor.set(0, 0);
+                                            spFill.position.set(posX, startY + emptyH);
+                                            spFill.scale.set(barW * 0.25, fillH * 0.25);
+                                            spFill.tint = activeFillCol;
+                                            spFill.alpha = baseAlpha;
+                                        }
+                                    }
+                                    const spFrm = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.squidEnergyFrame);
+                                    if (spFrm) {
+                                        spFrm.anchor.set(2 / 10, 2 / 48);
+                                        spFrm.position.set(posX, startY);
+                                        spFrm.scale.set(0.5, 0.5);
+                                        spFrm.tint = strokeCol;
+                                        spFrm.alpha = baseAlpha;
+                                    }
+                                    if (showThresholdLine) {
+                                        const spLine = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                        if (spLine) {
+                                            spLine.anchor.set(0, 0.5);
+                                            spLine.position.set(posX, lineY);
+                                            spLine.scale.set(barW * 0.25, 1.0 * 0.25);
+                                            spLine.tint = lineCol;
+                                            spLine.alpha = baseAlpha;
+                                        }
+                                    }
+                                } else {
+                                    if (emptyH > 0.01) {
+                                        this.hudGraphics.lineStyle(0);
+                                        this.hudGraphics.beginFill(emptyCol, baseAlpha * 0.38);
+                                        this.hudGraphics.drawRect(posX, startY, barW, emptyH);
+                                        this.hudGraphics.endFill();
+                                    }
+                                    if (fillH > 0.01) {
+                                        this.hudGraphics.lineStyle(0);
+                                        this.hudGraphics.beginFill(activeFillCol, baseAlpha);
+                                        this.hudGraphics.drawRect(posX, startY + emptyH, barW, fillH);
+                                        this.hudGraphics.endFill();
+                                    }
+                                    this.hudGraphics.lineStyle(2.0, strokeCol, baseAlpha);
+                                    this.hudGraphics.drawRect(posX, startY, barW, barH);
+                                    if (showThresholdLine) {
+                                        this.hudGraphics.lineStyle(1.0, lineCol, baseAlpha);
+                                        this.hudGraphics.moveTo(posX, lineY);
+                                        this.hudGraphics.lineTo(posX + barW, lineY);
+                                    }
+                                }
+                            }
+
+                            // Repurposed Ink Tank Bar on the RIGHT side of the Squid (WebGL purply-black fluid shader + vector fallback)
+                            if (!ent.isDead) {
+                                const canShaderInk = Boolean(useHudSprites && this.dbHudContainer && hudTex && hudTex.inkTankBg && hudTex.inkTankFrame && this._ensureInkTankShaderResources());
+                                if (canShaderInk) {
+                                    if (inkFade > 0.001) {
+                                        if (!cache.inkGroup) {
+                                            const inkGroup = new PIXI.Container();
+                                            const inkBgSprite = new PIXI.Sprite(hudTex.inkTankBg);
+                                            inkBgSprite.position.set(-_INK_TANK_TEX_PAD_X, -_INK_TANK_TEX_PAD_Y);
+                                            inkBgSprite.scale.set(0.5, 0.5);
+                                            const inkShader = new PIXI.Shader(this._inkTankProgram, {
+                                                uInk: 1.0,
+                                                uTime: 0.0,
+                                                uPhase: 0.0,
+                                                uAlpha: 0.85,
+                                                uRecharging: 0.0,
+                                                uPriming: 0.0,
+                                                uSpraying: 0.0,
+                                                uSize: new Float32Array([_INK_TANK_W, _INK_TANK_H])
+                                            });
+                                            const inkFluidMesh = new PIXI.Mesh(this._inkTankGeom, inkShader, null, PIXI.DRAW_MODES ? PIXI.DRAW_MODES.TRIANGLES : 4);
+                                            const inkFrameSprite = new PIXI.Sprite(hudTex.inkTankFrame);
+                                            inkFrameSprite.position.set(-_INK_TANK_TEX_PAD_X, -_INK_TANK_TEX_PAD_Y);
+                                            inkFrameSprite.scale.set(0.5, 0.5);
+                                            inkGroup.addChild(inkBgSprite, inkFluidMesh, inkFrameSprite);
+                                            this.dbHudContainer.addChild(inkGroup);
+                                            cache.inkGroup = inkGroup;
+                                            cache.inkBgSprite = inkBgSprite;
+                                            cache.inkFluidMesh = inkFluidMesh;
+                                            cache.inkFrameSprite = inkFrameSprite;
+                                        }
+                                        const clampedInkFade = Math.max(0, Math.min(1.0, inkFade));
+                                        const barAlpha = clampedInkFade * 0.90;
+                                        const inkAlpha = clampedInkFade * 0.85;
+                                        const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
+                                        const rawInkRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
+                                        const inkRatio = (typeof ent._inkDisplayRatio === 'number') ? Math.max(0, Math.min(1.0, ent._inkDisplayRatio)) : rawInkRatio;
+                                        const tankX = inkSlotX;
+                                        const tankY = ent.y - _INK_TANK_H * 0.5;
+                                        cache.inkGroup.position.set(tankX, tankY);
+                                        cache.inkGroup.visible = true;
+                                        cache.inkBgSprite.alpha = barAlpha;
+                                        cache.inkFrameSprite.alpha = barAlpha;
+                                        const iu = cache.inkFluidMesh.shader.uniforms;
+                                        iu.uInk = inkRatio;
+                                        iu.uTime = gaugeTime;
+                                        iu.uPhase = (typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : ((gaugeTime * 1.45) % 1.0);
+                                        iu.uAlpha = inkAlpha;
+                                        iu.uRecharging = (ent.inkState === 'IDLE' && rawInkRatio < 0.999) ? 1.0 : 0.0;
+                                        iu.uPriming = (ent.inkState === 'PRIMING') ? 1.0 : 0.0;
+                                        iu.uSpraying = (ent.inkState === 'SPRAYING') ? 1.0 : 0.0;
+                                        if (this.hudGraphics) {
+                                            const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
+                                            if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkHoseHUD === 'function') {
+                                                if (SquidRendererCls.drawSquidInkHoseHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
+                                                    this._hasVectorHudContent = true;
+                                                }
+                                            }
+                                        }
+                                    } else if (cache.inkGroup) {
+                                        cache.inkGroup.visible = false;
+                                    }
+                                } else {
+                                    if (cache.inkGroup) cache.inkGroup.visible = false;
+                                    if (this.hudGraphics) {
+                                        const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
+                                        if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkBarHUD === 'function') {
+                                            const inkDrawn = SquidRendererCls.drawSquidInkBarHUD(this.hudGraphics, ent, inkSlotX, ent.y - _INK_TANK_H * 0.5, _INK_TANK_W, _INK_TANK_H);
+                                            if (inkDrawn) this._hasVectorHudContent = true;
+                                        }
+                                    }
+                                }
+                            } else if (cache.inkGroup) {
+                                cache.inkGroup.visible = false;
+                            }
                         } else {
+                            if (cache.inkGroup) cache.inkGroup.visible = false;
                             const sqSize = 10;
                             const gap = 5;
                             const totalH = ent.maxCharges * sqSize + (ent.maxCharges - 1) * gap;
@@ -1867,6 +2232,7 @@
                 const ht = this._hudTextures;
                 if (ht.solid && typeof ht.solid.destroy === 'function') ht.solid.destroy(true);
                 if (ht.squareFrame && typeof ht.squareFrame.destroy === 'function') ht.squareFrame.destroy(true);
+                if (ht.squidEnergyFrame && typeof ht.squidEnergyFrame.destroy === 'function') ht.squidEnergyFrame.destroy(true);
                 if (ht.healthBg && typeof ht.healthBg.destroy === 'function') ht.healthBg.destroy(true);
                 if (ht.tankChamberBg && typeof ht.tankChamberBg.destroy === 'function') ht.tankChamberBg.destroy(true);
                 if (ht.tankOverlay && typeof ht.tankOverlay.destroy === 'function') ht.tankOverlay.destroy(true);

@@ -525,6 +525,159 @@ var AIDefault = {
                 }
             }
         }
+    },
+
+    /**
+     * Inked status reaction for DefaultAI when head (segment 0) is coated in squid ink:
+     * drops focus on the squid and all other entities, swims around, and turns side-to-side
+     * to shake the ink off until it slides and dissolves away.
+     */
+    updateInkedBehavior: function(bot, dt) {
+        if (!bot || !bot.isInked) return false;
+        const stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+
+        bot.aiTarget = null;
+        bot.aiState = 0;
+        bot.isPrimingFlank = false;
+        bot._cachedThreatsTick = -1;
+        if (bot.dashWindupTimer > 0) bot.dashWindupTimer = 0;
+
+        if (typeof bot._inkShakeBaseAngle !== 'number') {
+            bot._inkShakeBaseAngle = bot.angle || 0;
+        }
+        bot._inkShakePhase = (bot._inkShakePhase || 0) + stepDt * 7.6;
+        bot._inkShakeWanderTimer = (bot._inkShakeWanderTimer || 0) - stepDt;
+        if (bot._inkShakeWanderTimer <= 0) {
+            bot._inkShakeWanderTimer = 0.50 + Math.random() * 0.45;
+            bot._inkShakeBaseAngle = normalizeAngle(bot._inkShakeBaseAngle + (Math.random() - 0.5) * 1.5);
+        }
+
+        // Keep wandering swim-shake away from arena borders and obstacles
+        const margin = 260;
+        const maxArenaX = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        const maxArenaY = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        let avoidX = 0;
+        let avoidY = 0;
+        if (bot.x < margin) avoidX += (margin - bot.x) / margin;
+        else if (bot.x > maxArenaX - margin) avoidX -= (bot.x - (maxArenaX - margin)) / margin;
+        if (bot.y < margin) avoidY += (margin - bot.y) / margin;
+        else if (bot.y > maxArenaY - margin) avoidY -= (bot.y - (maxArenaY - margin)) / margin;
+
+        const obsList = (typeof getNearbyObstacles === 'function')
+            ? getNearbyObstacles(bot.x, bot.y, 200)
+            : (typeof obstacles !== 'undefined' ? obstacles : null);
+        if (obsList && obsList.length > 0) {
+            for (let i = 0; i < obsList.length; i++) {
+                const obs = obsList[i];
+                if (!obs || obs.isDead) continue;
+                const dx = bot.x - obs.x;
+                const dy = bot.y - obs.y;
+                const dSq = dx * dx + dy * dy;
+                const safeR = (obs.radius || Math.max(obs.width || 0, obs.height || 0) * 0.55) + 95;
+                if (dSq < safeR * safeR && dSq > 1) {
+                    const d = Math.sqrt(dSq);
+                    const push = (safeR - d) / safeR;
+                    avoidX += (dx / d) * push * 1.4;
+                    avoidY += (dy / d) * push * 1.4;
+                }
+            }
+        }
+
+        if (avoidX !== 0 || avoidY !== 0) {
+            const awayWallAng = Math.atan2(avoidY, avoidX);
+            const diff = normalizeAngle(awayWallAng - bot._inkShakeBaseAngle);
+            bot._inkShakeBaseAngle = normalizeAngle(bot._inkShakeBaseAngle + diff * Math.min(1.0, stepDt * 6.0));
+        }
+
+        bot.targetAngle = normalizeAngle(bot._inkShakeBaseAngle + Math.sin(bot._inkShakePhase) * 0.95);
+        return true;
+    },
+
+    /**
+     * Scans nearby squids preparing to ink (`inkState === 'PRIMING'`). Once per prime windup,
+     * DefaultAI rolls a chance to notice and turn its head around / steer off the siphon's firing line.
+     */
+    checkSquidInkAvoidance: function(bot, dt, options) {
+        if (!bot || bot.isDead || bot.isPlayer || bot.isZombie || bot.isInked) return false;
+        if (typeof bot._inkAvoidTimer === 'number' && bot._inkAvoidTimer > 0) {
+            bot.targetAngle = bot._inkAvoidAngle;
+            return true;
+        }
+
+        const candFromOpts = (options && options.candidateSquids) ? options.candidateSquids : null;
+        const listA = candFromOpts || (typeof entities !== 'undefined' ? entities : null);
+        const listB = (!candFromOpts && typeof envSquids !== 'undefined') ? envSquids : null;
+
+        const bx = bot.x, by = bot.y;
+        const detectRangeSq = 540 * 540;
+        const noticeChance = (options && typeof options.chance === 'number')
+            ? options.chance
+            : ((typeof aiDifficulty !== 'undefined' && aiDifficulty === 'simple') ? 0.25 : 0.60);
+
+        const maxArenaX = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        const maxArenaY = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        const margin = 220;
+
+        for (let pass = 0; pass < 2; pass++) {
+            const pool = pass === 0 ? listA : listB;
+            if (!pool || pool.length === 0) continue;
+
+            for (let i = 0; i < pool.length; i++) {
+                const sq = pool[i];
+                if (!sq || !sq.isSquid || sq.isDead || (sq.invulnTimer > 0)) continue;
+                if (sq.inkState !== 'PRIMING') continue;
+                if (sq.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) continue;
+                if (bot.team !== 0 && bot.team === sq.team) continue;
+
+                const dx = bx - sq.x;
+                const dy = by - sq.y;
+                const dSq = dx * dx + dy * dy;
+                if (dSq > detectRangeSq) continue;
+                if (typeof bot.canSense === 'function' && !bot.canSense(sq)) continue;
+
+                const sx = (typeof sq.inkSiphonX === 'number') ? sq.inkSiphonX : sq.x;
+                const sy = (typeof sq.inkSiphonY === 'number') ? sq.inkSiphonY : sq.y;
+                const sAng = (typeof sq.inkSiphonAngle === 'number') ? sq.inkSiphonAngle : (sq.angle || 0);
+                const angFromSiphon = Math.atan2(by - sy, bx - sx);
+                const relAim = normalizeAngle(angFromSiphon - sAng);
+                const absRelAim = Math.abs(relAim);
+
+                if (absRelAim > 0.90 && dSq > 220 * 220) continue;
+
+                const primeSeq = sq._inkPrimeSeq || 0;
+                if (bot._inkAvoidRolledSquid === sq && bot._inkAvoidRolledSeq === primeSeq) continue;
+                bot._inkAvoidRolledSquid = sq;
+                bot._inkAvoidRolledSeq = primeSeq;
+
+                if (Math.random() < noticeChance) {
+                    let evadeAng;
+                    if (dSq < 250 * 250 || absRelAim < 0.35) {
+                        const awayAng = angFromSiphon;
+                        const needTurnBias = (Math.abs(normalizeAngle((bot.angle || 0) - awayAng)) > 1.8)
+                            ? ((Math.sin(bot.swimPhase || 0) >= 0 ? 1 : -1) * 0.35)
+                            : 0;
+                        evadeAng = normalizeAngle(awayAng + needTurnBias);
+                    } else {
+                        let side = (relAim >= 0) ? 1 : -1;
+                        evadeAng = normalizeAngle(sAng + side * 1.45);
+                        if ((bx < margin && Math.cos(evadeAng) < 0) ||
+                            (bx > maxArenaX - margin && Math.cos(evadeAng) > 0) ||
+                            (by < margin && Math.sin(evadeAng) < 0) ||
+                            (by > maxArenaY - margin && Math.sin(evadeAng) > 0)) {
+                            side = -side;
+                            evadeAng = normalizeAngle(sAng + side * 1.45);
+                        }
+                    }
+
+                    if (bot.dashWindupTimer > 0) bot.dashWindupTimer = 0;
+                    bot._inkAvoidTimer = 0.65;
+                    bot._inkAvoidAngle = evadeAng;
+                    bot.targetAngle = evadeAng;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 };
 
