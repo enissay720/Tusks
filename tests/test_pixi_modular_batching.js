@@ -362,7 +362,8 @@ global.player = {
     angle: 0,
     inkedSegments: [{ active: true, holdTimer: 4.0, dissolveTimer: 0.0, slideDir: 1, seed: 0.35 }]
 };
-// Frame 1: staggered fast splat-in starts partially + vignette strengthens centered around player
+// Frame 1 (default): ink splotches disabled, increased vignette & player-centered distance darkness active
+assert.strictEqual(overlayMgr.inkScreenSplotchesEnabled, false, 'Screen ink splotches are disabled by default');
 overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
 const inkFrame1VigI = overlayMgr.unifiedOceanicFilter ? overlayMgr.unifiedOceanicFilter.uniforms.uVigIntensity : overlayMgr.vignetteFilter.uniforms.uIntensity;
 const inkFrame1VigR = overlayMgr.unifiedOceanicFilter ? overlayMgr.unifiedOceanicFilter.uniforms.uVigRadius : overlayMgr.vignetteFilter.uniforms.uRadius;
@@ -370,7 +371,28 @@ assert.ok(inkFrame1VigI > 0.55, 'Head ink strengthens vignette immediately upon 
 assert.ok(inkFrame1VigR < 0.85, 'Head ink tightens vignette radius around player');
 assert.ok(overlayMgr._inkScreenMesh && overlayMgr._inkScreenMesh.visible === true && !overlayMgr._inkBlotchSprites, 'Head ink renders via live WebGL PIXI.Mesh shader (zero static sprites)');
 const shaderU = overlayMgr._inkScreenShader.uniforms;
+assert.strictEqual(shaderU.uSplotchesEnabled, 0.0, 'Shader skips screen ink splotches when inkScreenSplotchesEnabled is false');
 assert.ok(Math.abs(shaderU.uPlayerUV[0] - (640 / 1920)) < 0.01 && Math.abs(shaderU.uPlayerUV[1] - (420 / 1080)) < 0.01, 'Shader centers distance darkening on player UV coordinates');
+
+// Verify unfocused entities blur activates identically to daze while head-inked
+assert.strictEqual(overlayMgr.getActiveUnfocusedBlurStrength(), 1.0, 'Head ink activates full unfocused entity blur strength (1.0)');
+overlayMgr.updateDazeBlur(mockMovingLayer, 1920, 1080, 640, 420, overlayMgr.getActiveUnfocusedBlurStrength());
+assert.ok(mockMovingLayer.filters && mockMovingLayer.filters.length === 1 && overlayMgr.dazeBlurFilter.uniforms.uDazeStrength === 1.0, 'Unfocused entities blur filter attaches to moving objects layer while head-inked');
+global.player.inkedSegments[0].holdTimer = 0.0;
+global.player.inkedSegments[0].dissolveTimer = 0.5;
+const inkMidBlur = overlayMgr.getActiveUnfocusedBlurStrength();
+assert.ok(Math.abs(inkMidBlur - 0.5) < 0.02, 'Unfocused entities blur smoothly fades midway through ink wear-off dissolve (' + inkMidBlur.toFixed(2) + ')');
+global.player.inkedSegments[0].holdTimer = 4.0;
+global.player.inkedSegments[0].dissolveTimer = 0.0;
+overlayMgr.updateDazeBlur(mockMovingLayer, 1920, 1080, 640, 420, 0.0);
+
+// Re-enable toggle temporarily to confirm preserved splotch shader & physics remain intact
+overlayMgr.inkScreenSplotchesEnabled = true;
+global.player.inkedSegments[0].holdTimer = 4.0;
+global.player.inkedSegments[0].dissolveTimer = 0.0;
+overlayMgr._inkWasActive = false;
+overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
+assert.strictEqual(shaderU.uSplotchesEnabled, 1.0, 'Enabling inkScreenSplotchesEnabled activates preserved splotch shader');
 const earlyActiveGlobs = overlayMgr._inkGlobs.filter(g => g.radius > 0.002).length;
 assert.ok(earlyActiveGlobs > 0 && earlyActiveGlobs < overlayMgr._inkGlobs.length, 'Physics ink globs splash on gradually in staggered fast sequence (' + earlyActiveGlobs + '/' + overlayMgr._inkGlobs.length + ')');
 
@@ -422,7 +444,9 @@ global.player.inkedSegments[0].active = true;
 global.player.inkedSegments[0].holdTimer = 4.0;
 overlayMgr.updateScreenOverlay(1920, 1080, 0.016, 640, 420);
 assert.strictEqual(overlayMgr._inkScreenMesh.visible, false, 'Squid player never activates whale head-ink screen shader');
+assert.strictEqual(overlayMgr.getActiveUnfocusedBlurStrength(), 0.0, 'Squid player does not trigger head-ink unfocused entity blur');
 global.player = null;
+overlayMgr.inkScreenSplotchesEnabled = false;
 console.log('PASS: Whale Head-Ink Shader & Physics Overlay (Cartoon GLSL Metaballs, Splat-On, Gravity Drip, Evaporate+Wipe, Vignette & Distance Darkening) verified.');
 
 // Test Water Warp Shader Filter configuration

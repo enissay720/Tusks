@@ -330,7 +330,10 @@
             this._turnEffort = 0;
             this._strokeIntensity = 0;
             this._mantleBreath = 1.0;
-            this._wakeBubbleAccum = 0;
+            this._flapFxAccum = 0.055;
+            this._flapLimbCursor = 0;
+            this.siltTurnAccum = 0;
+            this.lastAngle = this.angle;
 
             // Whale-parity dynamic pupil tracking & blinking system
             this.blinkTimer = 5.0 + Math.random() * 5.0;
@@ -387,7 +390,9 @@
             this.mantleNodes = [];
             this._buildInitialMantle();
 
-            // 3. Fin (cuttable lateral triangular wing fin attached to mantle portion 3 / apex)
+            // 3. Fins (2 cuttable lateral triangular wing fins attached to mantle portion 3 / apex)
+            this.hasFinLeft = true;
+            this.hasFinRight = true;
             this.hasFin = true;
             this.finSpan = 26 * this.scale;
             this.finLength = 22 * this.scale;
@@ -428,6 +433,16 @@
             this.inkSacCapacity = 100;
             this.inkSacCharge = Math.round((this.ink / this.maxInk) * 100);
             this.inkSacIntact = true;
+
+            // Player Ink Tank glass crack state machine ('NONE' | 'PENDING' | 'CRACKING' | 'CRACKED' | 'FIXING')
+            this._inkCrackState = 'NONE';
+            this._inkCrackVariant = 0;
+            this._inkCrackProgress = 0.0;
+            this._inkCrackAnimTimer = 0.0;
+            this._inkCrackFormDuration = 0.36;
+            this._inkCrackFixDuration = 0.42;
+            this._inkCrackSoundPlayed = false;
+            this._inkCrackFixSoundPlayed = false;
             this.inkCooldown = 0;
             this.inkSiphonSocket = { x: this.x, y: this.y, angle: this.angle };
             this.isShootingInk = false;
@@ -625,12 +640,29 @@
                     radius: (SQUID_MANTLE_RADII[idx] || 10.0) * sc
                 });
                 if (this.mantleNodes.length >= 2) this.inkSacIntact = true;
+                if (this.mantleNodes.length >= (this.maxMantlePortions || 4)) {
+                    this._onMantleHealed();
+                }
                 this._syncBodyNodes();
                 return true;
             }
-            if (!this.hasFin && this.mantleNodes.length >= 4) {
-                this.hasFin = true;
-                return true;
+            if (this.mantleNodes.length >= 4) {
+                if (!this.hasFinLeft) {
+                    this.hasFinLeft = true;
+                    this._syncHasFinFlag();
+                    return true;
+                }
+                if (!this.hasFinRight) {
+                    this.hasFinRight = true;
+                    this._syncHasFinFlag();
+                    return true;
+                }
+                if (!this.hasFin) {
+                    this.hasFinLeft = true;
+                    this.hasFinRight = true;
+                    this._syncHasFinFlag();
+                    return true;
+                }
             }
             for (let a = 0; a < this.arms.length; a++) {
                 const arm = this.arms[a];
@@ -771,8 +803,117 @@
             }
         }
 
+        _syncHasFinFlag() {
+            this.hasFin = Boolean(this.hasFinLeft || this.hasFinRight);
+        }
+
+        getCutArmCount() {
+            if (!this.arms) return 0;
+            let cut = 0;
+            for (let i = 0; i < this.arms.length; i++) {
+                const arm = this.arms[i];
+                if (arm && arm.segments && arm.segments.length < arm.maxSegments) cut++;
+            }
+            return cut;
+        }
+
+        getCutTentacleCount() {
+            if (!this.tentacles) return 0;
+            let cut = 0;
+            for (let i = 0; i < this.tentacles.length; i++) {
+                const tent = this.tentacles[i];
+                if (tent && tent.segments && tent.segments.length < tent.maxSegments) cut++;
+            }
+            return cut;
+        }
+
+        getArmMobilityMultiplier() {
+            return Math.max(0.20, 1.0 - 0.10 * this.getCutArmCount());
+        }
+
+        getTentacleTurnMultiplier() {
+            return Math.max(0.20, 1.0 - 0.10 * this.getCutTentacleCount());
+        }
+
+        isMantleDamaged() {
+            const maxM = this.maxMantlePortions || 4;
+            return Boolean(this.mantleNodes && this.mantleNodes.length < maxM);
+        }
+
+        getEffectiveMaxInk() {
+            const baseMax = (typeof this.maxInk === 'number' && this.maxInk > 0) ? this.maxInk : SQUID_INK_MAX_CAPACITY;
+            return this.isMantleDamaged() ? (baseMax * 0.50) : baseMax;
+        }
+
+        getEffectiveInkRefillRate() {
+            const baseRate = (typeof this.inkRefillRate === 'number') ? this.inkRefillRate : SQUID_INK_REFILL_RATE;
+            return this.isMantleDamaged() ? (baseRate * 0.60) : baseRate;
+        }
+
+        _onMantleDamaged() {
+            const effMax = this.getEffectiveMaxInk();
+            if (typeof this.ink === 'number' && this.ink > effMax) {
+                this.ink = effMax;
+                const baseMax = (typeof this.maxInk === 'number' && this.maxInk > 0) ? this.maxInk : SQUID_INK_MAX_CAPACITY;
+                this._inkDisplayRatio = Math.min(this._inkDisplayRatio || 0, this.ink / baseMax);
+                this.inkSacCharge = Math.round((this.ink / baseMax) * 100);
+            }
+            if (!this.isPlayer || this.isDead) return;
+            if (this._inkCrackState === 'NONE' || this._inkCrackState === 'FIXING') {
+                this._inkCrackVariant = Math.floor(Math.random() * 6);
+                this._inkCrackAnimTimer = 0.0;
+                this._inkCrackFixSoundPlayed = false;
+                const tankVisible = ((this.inkBarFade || 0) > 0.02);
+                if (tankVisible) {
+                    this._inkCrackState = 'CRACKING';
+                    this._inkCrackProgress = 0.0;
+                    this._inkCrackSoundPlayed = true;
+                    if (typeof sfx !== 'undefined' && sfx && typeof sfx.playGlassCrack === 'function') {
+                        sfx.playGlassCrack(0.85);
+                    }
+                } else {
+                    this._inkCrackState = 'PENDING';
+                    this._inkCrackProgress = 0.0;
+                    this._inkCrackSoundPlayed = false;
+                }
+            }
+        }
+
+        _onMantleHealed() {
+            if (!this.isPlayer) {
+                this._inkCrackState = 'NONE';
+                this._inkCrackProgress = 0.0;
+                this._inkCrackAnimTimer = 0.0;
+                return;
+            }
+            const tankVisible = ((this.inkBarFade || 0) > 0.02);
+            if (this._inkCrackState === 'CRACKED' || this._inkCrackState === 'CRACKING') {
+                if (tankVisible) {
+                    this._inkCrackState = 'FIXING';
+                    this._inkCrackProgress = 1.0;
+                    this._inkCrackAnimTimer = 0.0;
+                    this._inkCrackFixSoundPlayed = true;
+                    if (typeof sfx !== 'undefined' && sfx && typeof sfx.playGlassFix === 'function') {
+                        sfx.playGlassFix(0.85);
+                    }
+                } else {
+                    this._inkCrackState = 'NONE';
+                    this._inkCrackProgress = 0.0;
+                    this._inkCrackAnimTimer = 0.0;
+                    this._inkCrackSoundPlayed = false;
+                    this._inkCrackFixSoundPlayed = false;
+                }
+            } else if (this._inkCrackState === 'PENDING') {
+                this._inkCrackState = 'NONE';
+                this._inkCrackProgress = 0.0;
+                this._inkCrackAnimTimer = 0.0;
+                this._inkCrackSoundPlayed = false;
+                this._inkCrackFixSoundPlayed = false;
+            }
+        }
+
         isInjured() {
-            if ((this.mantleNodes && this.mantleNodes.length < (this.maxMantlePortions || 4)) || !this.hasFin) {
+            if ((this.mantleNodes && this.mantleNodes.length < (this.maxMantlePortions || 4)) || !this.hasFinLeft || !this.hasFinRight || !this.hasFin) {
                 return true;
             }
             if (this.arms) {
@@ -1466,8 +1607,9 @@
             const whaleMaxCruiseSpd = whaleCruise * this.speedMulti * gSpeed * whaleAccel;
             const whaleSteadySpeed = Math.min(whaleMaxCruiseSpd, whaleSteadyThrustSpd);
 
-            // Normal locomotion: very subtle wakes averaging 0.70x same-level whale speed
-            const targetAvgSpeed = 0.70 * whaleSteadySpeed;
+            const armMobMulti = this.getArmMobilityMultiplier();
+            // Normal locomotion: very subtle wakes averaging 0.70x same-level whale speed (reduced 10% per cut arm)
+            const targetAvgSpeed = 0.70 * whaleSteadySpeed * armMobMulti;
             // Boosting locomotion: uncapped twice-as-frequent jet-propulsion wakes (~0.75s cycle at Lv1),
             // low boost drag so strong momentum thrusts carry smoothly into the next
             const boostAvgSpeed = 2.04 * targetAvgSpeed;
@@ -1640,10 +1782,10 @@
 
         /**
          * Returns the two world-space hit segments representing the left and right fin wings,
-         * or null if the fin has been cut or mantle portion 3 is missing.
+         * or null if both fins have been cut or mantle portion 3 is missing.
          */
         getFinHitSegments() {
-            if (!this.hasFin || this.mantleNodes.length < 4) return null;
+            if (this.mantleNodes.length < 4 || (!this.hasFinLeft && !this.hasFinRight)) return null;
             const apex = this.mantleNodes[3];
             const prev = this.mantleNodes[2];
             const ax = apex.x;
@@ -1666,6 +1808,7 @@
                 seg.x2 = tipX;
                 seg.y2 = tipY;
                 seg.side = side;
+                seg.intact = (side < 0) ? Boolean(this.hasFinLeft) : Boolean(this.hasFinRight);
             }
             return _squidFinSegsScratch;
         }
@@ -1733,26 +1876,29 @@
             const sy = sock.y + latY * sideBias * 26 * sc;
             const vx = Math.cos(ang) * jetSpeed + (this.vx || 0) * 0.22;
             const vy = Math.sin(ang) * jetSpeed + (this.vy || 0) * 0.22;
-            const baseRadius = (8.5 + Math.random() * 2.5) * sc;
+            const damagedMantle = this.isMantleDamaged();
+            const baseRadius = (8.5 + Math.random() * 2.5) * sc * (damagedMantle ? 0.84 : 1.0);
             const maxLife = 1.75 + Math.random() * 0.95; // 0.3s - 0.7s longer linger range (1.75s - 2.70s)
             const variant = this._inkCloudStep % 3;
 
             let puff = null;
             if (typeof spawnInkCloudParticle === 'function') {
                 puff = spawnInkCloudParticle(sx, sy, vx, vy, baseRadius, maxLife, 'cloud', variant);
-                // Companion cartoon nozzle speed streak matching the ink jet lines
-                const stAng = baseAng + (Math.random() - 0.5) * 0.34;
-                const stSpd = (588 + Math.random() * 158) * 1.05 * sc;
-                spawnInkCloudParticle(
-                    sock.x + Math.cos(stAng) * 4 * sc,
-                    sock.y + Math.sin(stAng) * 4 * sc,
-                    Math.cos(stAng) * stSpd,
-                    Math.sin(stAng) * stSpd,
-                    (11 + Math.random() * 4) * sc,
-                    0.24 + Math.random() * 0.10,
-                    'streak',
-                    0
-                );
+                // Companion cartoon nozzle speed streak matching the ink jet lines (sputters less when mantle is cut)
+                if (!damagedMantle || (this._inkCloudStep % 2 === 0)) {
+                    const stAng = baseAng + (Math.random() - 0.5) * 0.34;
+                    const stSpd = (588 + Math.random() * 158) * 1.05 * sc;
+                    spawnInkCloudParticle(
+                        sock.x + Math.cos(stAng) * 4 * sc,
+                        sock.y + Math.sin(stAng) * 4 * sc,
+                        Math.cos(stAng) * stSpd,
+                        Math.sin(stAng) * stSpd,
+                        (11 + Math.random() * 4) * sc,
+                        0.24 + Math.random() * 0.10,
+                        'streak',
+                        0
+                    );
+                }
             } else if (typeof InkCloudParticle === 'function') {
                 puff = new InkCloudParticle(sx, sy, vx, vy, baseRadius, maxLife, 'cloud', variant);
                 inkParticles.push(puff);
@@ -1844,6 +1990,13 @@
                 }
             }
 
+            const effMaxInk = this.getEffectiveMaxInk();
+            const effRefillRate = this.getEffectiveInkRefillRate();
+            const effEmitInterval = this.isMantleDamaged() ? (SQUID_INK_EMIT_INTERVAL * 1.75) : SQUID_INK_EMIT_INTERVAL;
+            if (this.ink > effMaxInk) {
+                this.ink = effMaxInk;
+            }
+
             if (this.inkState === 'SPRAYING') {
                 if (!wantsInk || this.ink <= 0 || isBoostBusy || isGrabbing || this.inkSacIntact === false) {
                     this.inkState = 'IDLE';
@@ -1856,8 +2009,8 @@
                     this.ink = Math.max(0, this.ink - this.inkDrainRate * stepDt);
                     this.inkEmitAccum += stepDt;
                     let emitLoops = 0;
-                    while (this.inkEmitAccum >= SQUID_INK_EMIT_INTERVAL && emitLoops < 3) {
-                        this.inkEmitAccum -= SQUID_INK_EMIT_INTERVAL;
+                    while (this.inkEmitAccum >= effEmitInterval && emitLoops < 3) {
+                        this.inkEmitAccum -= effEmitInterval;
                         this.shootInk();
                         emitLoops++;
                     }
@@ -1870,8 +2023,8 @@
                     }
                 }
             } else if (this.inkState === 'IDLE') {
-                if (this.ink < this.maxInk) {
-                    this.ink = Math.min(this.maxInk, this.ink + this.inkRefillRate * stepDt);
+                if (this.ink < effMaxInk) {
+                    this.ink = Math.min(effMaxInk, this.ink + effRefillRate * stepDt);
                 }
                 if (wantsInk && this.canShootInk()) {
                     this.inkState = 'PRIMING';
@@ -1890,7 +2043,7 @@
             const targetInkRatio = Math.max(0, Math.min(1.0, this.ink / this.maxInk));
             this._inkDisplayRatio += (targetInkRatio - this._inkDisplayRatio) * Math.min(1.0, stepDt * 18.0);
             const inkDelta = this.ink - prevInk;
-            const isRefilling = (this.inkState !== 'SPRAYING' && this.inkState !== 'PRIMING' && this.ink > 0.0005 && this.ink < this.maxInk - 0.0005 && (inkDelta > 0 || this.inkRefillRate > 0));
+            const isRefilling = (this.inkState !== 'SPRAYING' && this.inkState !== 'PRIMING' && this.ink > 0.0005 && this.ink < effMaxInk - 0.0005 && (inkDelta > 0 || effRefillRate > 0));
             if (isRefilling) {
                 this._inkFlowDir = 1;
                 this._inkFlowPhase = ((this._inkFlowPhase || 0) + stepDt * 2.2) % 1.0;
@@ -1900,8 +2053,8 @@
                 this._inkRechargePhase = (this._inkRechargePhase + stepDt * 0.45) % 1.0;
             }
 
-            const isInkFull = (this.ink >= this.maxInk - 0.005);
-            if (this.inkState !== 'IDLE' || wantsInk || !isInkFull) {
+            const isInkFull = (this.ink >= effMaxInk - 0.005);
+            if (this.inkState !== 'IDLE' || wantsInk || !isInkFull || this._inkCrackState === 'FIXING') {
                 this._inkIdleTimer = 0;
                 this.inkBarFade = Math.min(1.0, this.inkBarFade + stepDt / 0.45);
             } else {
@@ -1909,6 +2062,40 @@
                 if (this._inkIdleTimer > 1.2) {
                     const fadeDt = Math.min(stepDt, this._inkIdleTimer - 1.2);
                     this.inkBarFade = Math.max(0, this.inkBarFade - fadeDt / 1.0);
+                }
+            }
+
+            // Advance player ink tank glass crack form / heal animation
+            const tankVisible = (this.inkBarFade > 0.02);
+            if (this.isPlayer) {
+                if (this._inkCrackState === 'PENDING' && tankVisible) {
+                    this._inkCrackState = 'CRACKING';
+                    this._inkCrackProgress = 0.0;
+                    this._inkCrackAnimTimer = 0.0;
+                    if (!this._inkCrackSoundPlayed) {
+                        this._inkCrackSoundPlayed = true;
+                        if (typeof sfx !== 'undefined' && sfx && typeof sfx.playGlassCrack === 'function') {
+                            sfx.playGlassCrack(0.85);
+                        }
+                    }
+                } else if (this._inkCrackState === 'CRACKING') {
+                    this._inkCrackAnimTimer += stepDt;
+                    const t = Math.min(1.0, this._inkCrackAnimTimer / Math.max(0.05, this._inkCrackFormDuration || 0.36));
+                    this._inkCrackProgress = t;
+                    if (t >= 1.0) {
+                        this._inkCrackState = 'CRACKED';
+                        this._inkCrackProgress = 1.0;
+                    }
+                } else if (this._inkCrackState === 'FIXING') {
+                    this._inkCrackAnimTimer += stepDt;
+                    const t = Math.min(1.0, this._inkCrackAnimTimer / Math.max(0.05, this._inkCrackFixDuration || 0.42));
+                    this._inkCrackProgress = 1.0 - t;
+                    if (t >= 1.0) {
+                        this._inkCrackState = 'NONE';
+                        this._inkCrackProgress = 0.0;
+                        this._inkCrackSoundPlayed = false;
+                        this._inkCrackFixSoundPlayed = false;
+                    }
                 }
             }
 
@@ -1935,7 +2122,7 @@
 
             for (let i = 0; i < this.mantleNodes.length; i++) {
                 const mn = this.mantleNodes[i];
-                const r = mn.radius + (i === 3 && this.hasFin ? this.finSpan : pad);
+                const r = mn.radius + (i === 3 && (this.hasFinLeft || this.hasFinRight || this.hasFin) ? this.finSpan : pad);
                 if (mn.x - r < minX) minX = mn.x - r;
                 if (mn.x + r > maxX) maxX = mn.x + r;
                 if (mn.y - r < minY) minY = mn.y - r;
@@ -2617,7 +2804,7 @@
                         this._flippedForDash = false;
                     }
                     const turnDiff = normAngle(this.targetAngle - this.angle);
-                    const turnSpeed = ((typeof advTurnSpeedNormal !== 'undefined') ? advTurnSpeedNormal : 6.0) * 0.92 * dazedTurnMulti;
+                    const turnSpeed = ((typeof advTurnSpeedNormal !== 'undefined') ? advTurnSpeedNormal : 6.0) * 0.92 * dazedTurnMulti * this.getTentacleTurnMultiplier();
                     const turnAlpha = 1.0 - Math.exp(-turnSpeed * stepDt);
                     this.angle = normAngle(this.angle + turnDiff * turnAlpha);
                     this.angularVel = (stepDt > 0.0001) ? (normAngle(this.angle - prevAng) / stepDt) : 0;
@@ -2760,7 +2947,7 @@
 
                 // Speed cap parity (no speed limit while actively boosting)
                 if (!(this.isBoosting && !this.isReorienting)) {
-                    const baseSpeedCap = ((typeof advSpeedCap !== 'undefined') ? advSpeedCap : 680) * this.speedMulti * prof.gSpeed * dazedMoveMulti;
+                    const baseSpeedCap = ((typeof advSpeedCap !== 'undefined') ? advSpeedCap : 680) * this.speedMulti * prof.gSpeed * dazedMoveMulti * this.getArmMobilityMultiplier();
                     const postSpd = Math.hypot(this.vx, this.vy);
                     if (postSpd > baseSpeedCap) {
                         const invS = baseSpeedCap / postSpd;
@@ -2769,23 +2956,126 @@
                     }
                 }
 
-                // Jet wake bubbles from siphon (only while boosting with wake paddling)
-                if (this.isBoosting && !this.isReorienting && this._strokeIntensity > 0.35 && typeof bubbleParticles !== 'undefined' && Array.isArray(bubbleParticles) && typeof BubbleParticle === 'function') {
-                    this._wakeBubbleAccum = (this._wakeBubbleAccum || 0) + stepDt;
-                    const interval = 0.045;
-                    if (this._wakeBubbleAccum >= interval) {
-                        this._wakeBubbleAccum -= interval;
-                        // Moving mantle-first (angle + PI), so jet wake shoots backward along angle from mantle collar
-                        const backAng = this.angle;
-                        const wakeX = this.x - Math.cos(backAng) * 9.0 * this.scale;
-                        const wakeY = this.y - Math.sin(backAng) * 9.0 * this.scale;
-                        const spd = 95 + Math.random() * 55;
-                        const rise = (typeof clashBubbleRiseSpeed !== 'undefined') ? -clashBubbleRiseSpeed * 0.65 : -22;
-                        const bp = (typeof getPooledBubbleParticle === 'function')
-                            ? getPooledBubbleParticle(wakeX + (Math.random() - 0.5) * 6, wakeY + (Math.random() - 0.5) * 6, Math.cos(backAng) * spd, rise + Math.sin(backAng) * spd * 0.5, 0, true)
-                            : new BubbleParticle(wakeX + (Math.random() - 0.5) * 6, wakeY + (Math.random() - 0.5) * 6, Math.cos(backAng) * spd, rise + Math.sin(backAng) * spd * 0.5, 0, true);
-                        bubbleParticles.push(bp);
+                // Violent-turn seabed silt disturbance (parity with whale sharp-turn silt FX)
+                const prevSiltAngle = (this.lastAngle !== undefined) ? this.lastAngle : this.angle;
+                const turnAngleDelta = Math.abs(normAngle(this.angle - prevSiltAngle));
+                if (
+                    typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled &&
+                    (typeof siltTriggerSharpTurn === 'undefined' || siltTriggerSharpTurn) &&
+                    typeof spawnSiltBurst === 'function' &&
+                    stepDt > 0.0001 && !this.isDead
+                ) {
+                    const angularSpeed = turnAngleDelta / stepDt;
+                    const curSpeed = Math.hypot(this.vx, this.vy);
+                    const turnThresh = (typeof siltTurnThreshold !== 'undefined') ? siltTurnThreshold : 3.6;
+                    if (angularSpeed >= turnThresh && (curSpeed > 45 * this.scale || this.isReorienting)) {
+                        this.siltTurnAccum = (this.siltTurnAccum || 0) + stepDt;
+                        if (this.siltTurnAccum >= 0.08) {
+                            this.siltTurnAccum = 0;
+                            const turnSign = Math.sign(normAngle(this.angle - prevSiltAngle)) || 1;
+                            const skidAngle = this.angle + Math.PI + turnSign * 0.6;
+                            const emitNode = (this.mantleNodes && this.mantleNodes.length > 0)
+                                ? this.mantleNodes[this.mantleNodes.length - 1]
+                                : this;
+                            const baseAmt = (typeof siltAmount !== 'undefined') ? siltAmount : 10;
+                            const count = Math.max(2, Math.floor(baseAmt * 0.35));
+                            const isBoostTurn = Boolean(this.isBoosting || this.isReorienting);
+                            spawnSiltBurst(emitNode.x, emitNode.y, count, skidAngle, 0.75, 0.75, isBoostTurn, this.vx, this.vy);
+                        }
+                    } else {
+                        this.siltTurnAccum = 0;
                     }
+                }
+                this.lastAngle = this.angle;
+
+                // Appendage-flap silt & bubble FX while boosting (thrust stroke only; replaces old siphon jet bubbles)
+                if (this.isBoosting && !this.isReorienting && this._strokeIntensity > 0.25 && !this.isDead) {
+                    const flapInterval = 0.055;
+                    this._flapFxAccum = (this._flapFxAccum || 0) + stepDt;
+                    if (this._flapFxAccum >= flapInterval) {
+                        this._flapFxAccum -= flapInterval;
+                        const backAng = this.angle; // moving mantle-first (angle + PI), so flap wash kicks backward along angle
+                        const cosBack = Math.cos(backAng);
+                        const sinBack = Math.sin(backAng);
+                        const cosPerp = -sinBack;
+                        const sinPerp = cosBack;
+                        const canSilt = (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled && typeof spawnSiltBurst === 'function');
+                        const canBubble = (
+                            (typeof dashBubblesEnabled === 'undefined' || dashBubblesEnabled) &&
+                            typeof bubbleParticles !== 'undefined' && Array.isArray(bubbleParticles) &&
+                            (typeof getPooledBubbleParticle === 'function' || typeof BubbleParticle === 'function')
+                        );
+                        if (canSilt || canBubble) {
+                            const rise = (typeof clashBubbleRiseSpeed !== 'undefined') ? -clashBubbleRiseSpeed * 0.60 : -20;
+                            const baseAmt = (typeof siltAmount !== 'undefined') ? siltAmount : 10;
+                            const flapSiltCount = Math.max(1, Math.min(3, Math.floor(baseAmt * 0.22)));
+                            const cursor = this._flapLimbCursor = ((this._flapLimbCursor || 0) + 1) & 255;
+                            const pick = cursor % 3;
+
+                            let lx = 0, ly = 0, hasL = false;
+                            let rx = 0, ry = 0, hasR = false;
+                            const arms = this.arms;
+                            const tents = this.tentacles;
+
+                            for (let side = 0; side < 2; side++) {
+                                const wantLeft = (side === 0);
+                                let chosen = null;
+                                if (pick === 0 && tents && tents.length >= 2) {
+                                    const t = wantLeft ? tents[0] : tents[1];
+                                    if (t && t.segments && t.segments.length >= 2) chosen = t;
+                                }
+                                if (!chosen && arms && arms.length >= 5) {
+                                    const aIdx = wantLeft ? ((pick % 2 === 0) ? 0 : 1) : ((pick % 2 === 0) ? 4 : 3);
+                                    const a = arms[aIdx];
+                                    if (a && a.segments && a.segments.length >= 2) chosen = a;
+                                }
+                                if (!chosen && tents && tents.length >= 2) {
+                                    const t = wantLeft ? tents[0] : tents[1];
+                                    if (t && t.segments && t.segments.length >= 2) chosen = t;
+                                }
+                                if (!chosen && arms && arms.length > 0) {
+                                    for (let ai = 0; ai < arms.length; ai++) {
+                                        const a = arms[ai];
+                                        if (!a || !a.segments || a.segments.length < 2) continue;
+                                        const segEnd = a.segments[a.segments.length - 1];
+                                        const relPerp = (segEnd.x - this.x) * cosPerp + (segEnd.y - this.y) * sinPerp;
+                                        if (wantLeft ? relPerp <= 0 : relPerp >= 0) { chosen = a; break; }
+                                    }
+                                }
+                                if (chosen) {
+                                    const segs = chosen.segments;
+                                    const tip = segs[Math.max(1, segs.length - 2)];
+                                    if (wantLeft) { lx = tip.x; ly = tip.y; hasL = true; }
+                                    else { rx = tip.x; ry = tip.y; hasR = true; }
+                                }
+                            }
+
+                            if (hasL) {
+                                if (canSilt) spawnSiltBurst(lx, ly, flapSiltCount, backAng - 0.25, 0.70, 0.65, true, this.vx, this.vy);
+                                if (canBubble) {
+                                    const spd = 75 + Math.random() * 50;
+                                    const vxB = cosBack * spd - cosPerp * (14 + Math.random() * 14);
+                                    const vyB = rise + sinBack * spd * 0.5 - sinPerp * (14 + Math.random() * 14);
+                                    bubbleParticles.push((typeof getPooledBubbleParticle === 'function')
+                                        ? getPooledBubbleParticle(lx, ly, vxB, vyB, 0, true)
+                                        : new BubbleParticle(lx, ly, vxB, vyB, 0, true));
+                                }
+                            }
+                            if (hasR) {
+                                if (canSilt) spawnSiltBurst(rx, ry, flapSiltCount, backAng + 0.25, 0.70, 0.65, true, this.vx, this.vy);
+                                if (canBubble) {
+                                    const spd = 75 + Math.random() * 50;
+                                    const vxB = cosBack * spd + cosPerp * (14 + Math.random() * 14);
+                                    const vyB = rise + sinBack * spd * 0.5 + sinPerp * (14 + Math.random() * 14);
+                                    bubbleParticles.push((typeof getPooledBubbleParticle === 'function')
+                                        ? getPooledBubbleParticle(rx, ry, vxB, vyB, 0, true)
+                                        : new BubbleParticle(rx, ry, vxB, vyB, 0, true));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    this._flapFxAccum = 0.055;
                 }
             } else {
                 this._mantleBreath = 1.0;

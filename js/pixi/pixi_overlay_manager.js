@@ -101,6 +101,7 @@
         uniform float uTime;
         uniform float uStrength;
         uniform float uDissolve;
+        uniform float uSplotchesEnabled;
         uniform vec2 uWipeDir;
         uniform vec4 uGlobs[16];
         uniform vec4 uGlobVel[16];
@@ -141,66 +142,71 @@
             }
 
             float aspect = uResolution.x / max(1.0, uResolution.y);
-            vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
+            vec3 inkCol = vec3(0.0);
+            float inkAlpha = 0.0;
 
-            // Organic procedural fBm ripple for wet cartoon ink boundaries and internal liquid swirl
-            float nEdge = fbm2(p * 4.2 + vec2(uTime * 0.14, -uTime * 0.11));
-            float nFine = vnoise(p * 10.5 - vec2(uTime * 0.22, uTime * 0.19));
+            if (uSplotchesEnabled > 0.5) {
+                vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
 
-            // Liquid metaball Signed Distance Field over 16 live physics ink globs
-            float sdf = 10.0;
-            for (int i = 0; i < 16; i++) {
-                vec4 g = uGlobs[i];
-                float gRad = g.z;
-                if (gRad > 0.002) {
-                    vec4 gv = uGlobVel[i];
-                    vec2 gDir = gv.xy;
-                    float gStretch = max(1.0, gv.z);
-                    vec2 d = p - g.xy;
-                    float along = dot(d, gDir);
-                    vec2 perp = d - gDir * along;
-                    vec2 sd = perp + gDir * (along / gStretch);
-                    // Gravity teardrop bottom sag
-                    float dropBias = clamp(d.y / max(0.025, gRad), 0.0, 1.0);
-                    sd.x /= (1.0 + 0.18 * dropBias);
-                    float dist = length(sd) - gRad;
-                    sdf = sminInk(sdf, dist, 0.075);
+                // Organic procedural fBm ripple for wet cartoon ink boundaries and internal liquid swirl
+                float nEdge = fbm2(p * 4.2 + vec2(uTime * 0.14, -uTime * 0.11));
+                float nFine = vnoise(p * 10.5 - vec2(uTime * 0.22, uTime * 0.19));
+
+                // Liquid metaball Signed Distance Field over 16 live physics ink globs
+                float sdf = 10.0;
+                for (int i = 0; i < 16; i++) {
+                    vec4 g = uGlobs[i];
+                    float gRad = g.z;
+                    if (gRad > 0.002) {
+                        vec4 gv = uGlobVel[i];
+                        vec2 gDir = gv.xy;
+                        float gStretch = max(1.0, gv.z);
+                        vec2 d = p - g.xy;
+                        float along = dot(d, gDir);
+                        vec2 perp = d - gDir * along;
+                        vec2 sd = perp + gDir * (along / gStretch);
+                        // Gravity teardrop bottom sag
+                        float dropBias = clamp(d.y / max(0.025, gRad), 0.0, 1.0);
+                        sd.x /= (1.0 + 0.18 * dropBias);
+                        float dist = length(sd) - gRad;
+                        sdf = sminInk(sdf, dist, 0.075);
+                    }
                 }
+
+                // Scalloped liquid edge wobble + directional wipe/evaporation erosion during wear-off
+                sdf += (nEdge - 0.5) * 0.075 + (nFine - 0.5) * 0.028;
+                if (uDissolve > 0.001) {
+                    float wipeProj = clamp(0.5 + dot(p, uWipeDir) * 0.55, 0.0, 1.0);
+                    float evapLocal = clamp((uDissolve * 1.42) - wipeProj * 0.42, 0.0, 1.0);
+                    float evapEase = evapLocal * evapLocal * (3.0 - 2.0 * evapLocal);
+                    sdf += evapEase * (0.16 + 0.24 * nEdge + 0.09 * nFine);
+                }
+
+                float pxAA = 2.2 / max(1.0, uResolution.y);
+                float inkMask = smoothstep(pxAA, -pxAA, sdf);
+                float depthIn = max(0.0, -sdf);
+
+                // Swirling cartoon ink interior + comic contour & cel specular highlights
+                float swirl = fbm2(p * 6.4 + vec2(nEdge * 0.85, -uTime * 0.28));
+                vec3 colVoid = vec3(0.022, 0.006, 0.058);
+                vec3 colPlum = vec3(0.118, 0.032, 0.248);
+                inkCol = mix(colVoid, colPlum, clamp(swirl * 0.85 + depthIn * 2.2, 0.0, 1.0));
+
+                // Glossy cartoon cel catchlight bands
+                float dome = clamp(depthIn * 12.0, 0.0, 1.0) * smoothstep(0.30, 0.68, nEdge + 0.12 - p.y * 0.10 - p.x * 0.08);
+                float celMid = smoothstep(0.46, 0.53, dome);
+                float celSpec = smoothstep(0.76, 0.81, dome);
+                inkCol = mix(inkCol, vec3(0.36, 0.13, 0.66), celMid * 0.62);
+                inkCol = mix(inkCol, vec3(0.74, 0.50, 0.98), celSpec * 0.44);
+
+                // Crisp comic inner violet rim & bold black cartoon outline contour
+                float innerRim = smoothstep(0.004, 0.009, depthIn) * (1.0 - smoothstep(0.015, 0.024, depthIn));
+                inkCol = mix(inkCol, vec3(0.29, 0.07, 0.56), innerRim * 0.92);
+                float outerLine = 1.0 - smoothstep(0.004, 0.010, depthIn);
+                inkCol = mix(inkCol, vec3(0.008, 0.002, 0.022), outerLine * 0.95);
+
+                inkAlpha = inkMask * mix(0.86, 0.97, clamp(depthIn * 18.0, 0.0, 1.0)) * clamp(uStrength * 1.15, 0.0, 1.0);
             }
-
-            // Scalloped liquid edge wobble + directional wipe/evaporation erosion during wear-off
-            sdf += (nEdge - 0.5) * 0.075 + (nFine - 0.5) * 0.028;
-            if (uDissolve > 0.001) {
-                float wipeProj = clamp(0.5 + dot(p, uWipeDir) * 0.55, 0.0, 1.0);
-                float evapLocal = clamp((uDissolve * 1.42) - wipeProj * 0.42, 0.0, 1.0);
-                float evapEase = evapLocal * evapLocal * (3.0 - 2.0 * evapLocal);
-                sdf += evapEase * (0.16 + 0.24 * nEdge + 0.09 * nFine);
-            }
-
-            float pxAA = 2.2 / max(1.0, uResolution.y);
-            float inkMask = smoothstep(pxAA, -pxAA, sdf);
-            float depthIn = max(0.0, -sdf);
-
-            // Swirling cartoon ink interior + comic contour & cel specular highlights
-            float swirl = fbm2(p * 6.4 + vec2(nEdge * 0.85, -uTime * 0.28));
-            vec3 colVoid = vec3(0.022, 0.006, 0.058);
-            vec3 colPlum = vec3(0.118, 0.032, 0.248);
-            vec3 inkCol = mix(colVoid, colPlum, clamp(swirl * 0.85 + depthIn * 2.2, 0.0, 1.0));
-
-            // Glossy cartoon cel catchlight bands
-            float dome = clamp(depthIn * 12.0, 0.0, 1.0) * smoothstep(0.30, 0.68, nEdge + 0.12 - p.y * 0.10 - p.x * 0.08);
-            float celMid = smoothstep(0.46, 0.53, dome);
-            float celSpec = smoothstep(0.76, 0.81, dome);
-            inkCol = mix(inkCol, vec3(0.36, 0.13, 0.66), celMid * 0.62);
-            inkCol = mix(inkCol, vec3(0.74, 0.50, 0.98), celSpec * 0.44);
-
-            // Crisp comic inner violet rim & bold black cartoon outline contour
-            float innerRim = smoothstep(0.004, 0.009, depthIn) * (1.0 - smoothstep(0.015, 0.024, depthIn));
-            inkCol = mix(inkCol, vec3(0.29, 0.07, 0.56), innerRim * 0.92);
-            float outerLine = 1.0 - smoothstep(0.004, 0.010, depthIn);
-            inkCol = mix(inkCol, vec3(0.008, 0.002, 0.022), outerLine * 0.95);
-
-            float inkAlpha = inkMask * mix(0.86, 0.97, clamp(depthIn * 18.0, 0.0, 1.0)) * clamp(uStrength * 1.15, 0.0, 1.0);
 
             // Player-centered smooth radial darkness increasing farther from player
             vec2 pDelta = (vUv - uPlayerUV) * vec2(aspect, 1.0);
@@ -257,6 +263,7 @@
             this._inkScreenGeom = null;
             this._inkScreenShader = null;
             this._inkScreenMesh = null;
+            this.inkScreenSplotchesEnabled = false;
             this._inkGlobVecBuf = new Float32Array(_INK_GLOB_COUNT * 4);
             this._inkGlobVelBuf = new Float32Array(_INK_GLOB_COUNT * 4);
             this._inkPlayerUVVec = new Float32Array([0.5, 0.5]);
@@ -808,6 +815,15 @@
             return st;
         }
 
+        /**
+         * Combined moving-entity unfocused blur strength (0..1) triggered by either daze or whale head ink.
+         */
+        getActiveUnfocusedBlurStrength() {
+            const dazeStrength = this.getActiveDazeStrength();
+            const inkState = this.getActiveHeadInkState(this._inkStateScratch);
+            return Math.max(dazeStrength, inkState.active ? inkState.strength : 0.0);
+        }
+
         _ensureInkShaderResources() {
             if (this._inkScreenMesh && this._inkScreenShader) return true;
             if (typeof PIXI === 'undefined' || !PIXI.Program || !PIXI.Geometry || !PIXI.Shader || !PIXI.Mesh) {
@@ -830,6 +846,7 @@
                         uTime: 0.0,
                         uStrength: 0.0,
                         uDissolve: 0.0,
+                        uSplotchesEnabled: 0.0,
                         uWipeDir: this._inkWipeDirVec,
                         uGlobs: this._inkGlobVecBuf,
                         uGlobVel: this._inkGlobVelBuf
@@ -960,6 +977,7 @@
             if (this._inkScreenShader && this._inkScreenShader.uniforms) {
                 this._inkScreenShader.uniforms.uStrength = 0.0;
                 this._inkScreenShader.uniforms.uDissolve = 0.0;
+                this._inkScreenShader.uniforms.uSplotchesEnabled = 0.0;
             }
         }
 
@@ -970,7 +988,10 @@
             }
             if (!this._ensureInkShaderResources()) return;
 
-            this._stepInkPhysics(safeDt, inkState);
+            const showSplotches = Boolean(this.inkScreenSplotchesEnabled);
+            if (showSplotches) {
+                this._stepInkPhysics(safeDt, inkState);
+            }
 
             this._inkResVec[0] = Math.max(1, width || 1920);
             this._inkResVec[1] = Math.max(1, height || 1080);
@@ -982,7 +1003,8 @@
             u.uPlayerUV = this._inkPlayerUVVec;
             u.uTime = this.internalTime;
             u.uStrength = inkStrength;
-            u.uDissolve = inkState.dissolveP;
+            u.uDissolve = showSplotches ? inkState.dissolveP : 0.0;
+            u.uSplotchesEnabled = showSplotches ? 1.0 : 0.0;
             u.uWipeDir = this._inkWipeDirVec;
             u.uGlobs = this._inkGlobVecBuf;
             u.uGlobVel = this._inkGlobVelBuf;

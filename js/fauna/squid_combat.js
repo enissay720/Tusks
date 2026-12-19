@@ -178,11 +178,30 @@
     }
 
     /**
-     * Severs the squid's apex fin while keeping the squid alive.
+     * Severs the squid's left (-1) or right (+1) apex fin while keeping the squid alive.
+     * If side is omitted, severs the remaining intact fin (left first, then right).
      */
-    function sliceSquidFin(squid, killerWhale) {
-        if (!squid || squid.isDead || !squid.hasFin || squid.mantleNodes.length < 4) return false;
-        squid.hasFin = false;
+    function sliceSquidFin(squid, killerWhale, side) {
+        if (!squid || squid.isDead || squid.mantleNodes.length < 4) return false;
+        const leftIntact = (squid.hasFinLeft !== undefined) ? Boolean(squid.hasFinLeft) : Boolean(squid.hasFin);
+        const rightIntact = (squid.hasFinRight !== undefined) ? Boolean(squid.hasFinRight) : Boolean(squid.hasFin);
+        if (!leftIntact && !rightIntact) return false;
+
+        let cutSide = 0;
+        if (side === -1 || side === 'left') {
+            if (!leftIntact) return false;
+            cutSide = -1;
+        } else if (side === 1 || side === 'right') {
+            if (!rightIntact) return false;
+            cutSide = 1;
+        } else {
+            cutSide = leftIntact ? -1 : 1;
+        }
+
+        if (cutSide < 0) squid.hasFinLeft = false;
+        else squid.hasFinRight = false;
+        if (typeof squid._syncHasFinFlag === 'function') squid._syncHasFinFlag();
+        else squid.hasFin = Boolean(squid.hasFinLeft || squid.hasFinRight);
         squid.frightIntensity = 1.0;
 
         const apex = squid.mantleNodes[3];
@@ -201,6 +220,7 @@
             const part = new SeveredPartClass(nodes, squid.palette.fin, { x: vx, y: vy }, (Math.random() - 0.5) * 6.5, false, false);
             part.isSquidRagdoll = true;
             part.isSquidFin = true;
+            part.squidFinSide = cutSide;
             part.squidPalette = squid.palette;
             part.squidScale = squid.scale;
             part.squidFinSpan = squid.finSpan;
@@ -234,13 +254,20 @@
         const maxMantle = squid.maxMantlePortions || 4;
         const isFatalMantleCut = (maxMantle - squid.mantleNodes.length) >= (maxMantle * 0.5);
 
-        const carriedFin = Boolean(squid.hasFin && cIdx + severedNodes.length >= 4);
+        const carriedFinLeft = Boolean(((squid.hasFinLeft !== undefined) ? squid.hasFinLeft : squid.hasFin) && cIdx + severedNodes.length >= 4);
+        const carriedFinRight = Boolean(((squid.hasFinRight !== undefined) ? squid.hasFinRight : squid.hasFin) && cIdx + severedNodes.length >= 4);
+        const carriedFin = Boolean(carriedFinLeft || carriedFinRight);
         if (cIdx <= 3) {
+            squid.hasFinLeft = false;
+            squid.hasFinRight = false;
             squid.hasFin = false;
         }
-        // Ink sac sits inside the mid-to-base mantle; note damage for future ink system
+        // Ink sac sits inside the mid-to-base mantle; note damage for ink penalties & glass tank cracks
         if (cIdx < 2) {
             squid.inkSacIntact = false;
+        }
+        if (!isFatalMantleCut && typeof squid._onMantleDamaged === 'function') {
+            squid._onMantleDamaged();
         }
         squid.frightIntensity = 1.0;
 
@@ -311,6 +338,8 @@
             part.squidPalette = squid.palette;
             part.squidScale = squid.scale;
             part.hasSquidFin = carriedFin;
+            part.hasSquidFinLeft = carriedFinLeft;
+            part.hasSquidFinRight = carriedFinRight;
             part.squidFinSpan = squid.finSpan;
             part.squidFinLength = squid.finLength;
             part.squidStartPortion = cIdx;
@@ -531,7 +560,9 @@
             bodyPart.squidLevel = squid.level || 1;
             bodyPart.squidPalette = squid.palette;
             bodyPart.squidScale = squid.scale;
-            bodyPart.hasSquidFin = Boolean(squid.hasFin && squid.mantleNodes.length >= 4);
+            bodyPart.hasSquidFin = Boolean(((squid.hasFinLeft || squid.hasFinRight || squid.hasFin) && squid.mantleNodes.length >= 4));
+            bodyPart.hasSquidFinLeft = Boolean((squid.hasFinLeft !== undefined ? squid.hasFinLeft : squid.hasFin) && squid.mantleNodes.length >= 4);
+            bodyPart.hasSquidFinRight = Boolean((squid.hasFinRight !== undefined ? squid.hasFinRight : squid.hasFin) && squid.mantleNodes.length >= 4);
             bodyPart.squidFinSpan = squid.finSpan;
             bodyPart.squidFinLength = squid.finLength;
             bodyPart.squidMantleCount = squid.mantleNodes.length;
@@ -617,15 +648,17 @@
 
                 let bestType = null; // 'fin' | 'mantle' | 'limb' | 'body'
                 let bestScore = Infinity;
+                let bestFinSide = 0;
                 let bestMantleIdx = -1;
                 let bestLimb = null;
                 let bestLimbSegIdx = -1;
 
-                // 1. Fin check (if intact and mantle apex exists)
+                // 1. Fin check (left and right wings independently, if intact and mantle apex exists)
                 const finSegs = squid.getFinHitSegments ? squid.getFinHitSegments() : null;
                 if (finSegs) {
                     for (let f = 0; f < 2; f++) {
                         const fs = finSegs[f];
+                        if (fs.intact === false) continue;
                         const dFin = _segToSegDist(tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY, fs.x1, fs.y1, fs.x2, fs.y2);
                         if (dFin < 11 * squid.scale) {
                             const tipDist = _distSeg(tusk.tipX, tusk.tipY, fs.x1, fs.y1, fs.x2, fs.y2);
@@ -633,6 +666,7 @@
                             if (score < bestScore) {
                                 bestScore = score;
                                 bestType = 'fin';
+                                bestFinSide = fs.side;
                             }
                         }
                     }
@@ -731,7 +765,7 @@
                     squid._lastCutTime = now;
 
                     if (bestType === 'fin') {
-                        sliceSquidFin(squid, whale);
+                        sliceSquidFin(squid, whale, bestFinSide);
                     } else if (bestType === 'mantle') {
                         sliceSquidMantle(squid, bestMantleIdx, whale);
                     } else if (bestType === 'limb') {

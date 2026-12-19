@@ -1158,6 +1158,8 @@
                                         const barAlpha = clampedInkFade * 0.90;
                                         const inkAlpha = clampedInkFade * 0.85;
                                         const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
+                                        const effMaxInk = (typeof ent.getEffectiveMaxInk === 'function') ? ent.getEffectiveMaxInk() : maxInk;
+                                        const effMaxRatio = Math.max(0.01, Math.min(1.0, effMaxInk / maxInk));
                                         const rawInkRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
                                         const inkRatio = (typeof ent._inkDisplayRatio === 'number') ? Math.max(0, Math.min(1.0, ent._inkDisplayRatio)) : rawInkRatio;
                                         const tankX = inkSlotX;
@@ -1171,13 +1173,18 @@
                                         iu.uTime = gaugeTime;
                                         iu.uPhase = (typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : ((gaugeTime * 1.45) % 1.0);
                                         iu.uAlpha = inkAlpha;
-                                        iu.uRecharging = (ent.inkState === 'IDLE' && rawInkRatio < 0.999) ? 1.0 : 0.0;
+                                        iu.uRecharging = (ent.inkState === 'IDLE' && rawInkRatio < effMaxRatio - 0.001) ? 1.0 : 0.0;
                                         iu.uPriming = (ent.inkState === 'PRIMING') ? 1.0 : 0.0;
                                         iu.uSpraying = (ent.inkState === 'SPRAYING') ? 1.0 : 0.0;
                                         if (this.hudGraphics) {
                                             const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
                                             if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkHoseHUD === 'function') {
                                                 if (SquidRendererCls.drawSquidInkHoseHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
+                                                    this._hasVectorHudContent = true;
+                                                }
+                                            }
+                                            if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkTankCracksHUD === 'function') {
+                                                if (SquidRendererCls.drawSquidInkTankCracksHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
                                                     this._hasVectorHudContent = true;
                                                 }
                                             }

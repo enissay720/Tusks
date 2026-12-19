@@ -313,7 +313,9 @@ function updateXpOrbs(dt) {
     // 3. Tusk-reach attraction & mouth collection
     var whales = (typeof entities !== 'undefined') ? entities : [];
     var writeIdx = 0;
-    var useOrbHash = (typeof _xpSpatialHash !== 'undefined' && xpOrbs.length > 12 && whales.length > 0);
+    var activeSquids = (typeof envSquids !== 'undefined' && envSquids && envSquids.length > 0) ? envSquids : null;
+    var hasConsumers = (whales.length > 0 || activeSquids !== null);
+    var useOrbHash = (typeof _xpSpatialHash !== 'undefined' && xpOrbs.length > 12 && hasConsumers);
     if (useOrbHash) _xpSpatialHash.clear();
 
     for (var i = 0; i < xpOrbs.length; i++) {
@@ -325,7 +327,7 @@ function updateXpOrbs(dt) {
     }
     xpOrbs.length = writeIdx;
 
-    if (writeIdx > 0 && whales.length > 0) {
+    if (writeIdx > 0 && hasConsumers) {
         var anyConsumed = false;
         if (useOrbHash) {
             for (var w = 0; w < whales.length; w++) {
@@ -371,6 +373,46 @@ function updateXpOrbs(dt) {
                     }
                 }
             }
+            if (activeSquids) {
+                for (var sqi = 0; sqi < activeSquids.length; sqi++) {
+                    var sq = activeSquids[sqi];
+                    if (!sq || sq.isDead || sq.isPlayer) continue;
+                    var sqSc = sq.scale || 1.0;
+                    var sqMouthX = sq.x;
+                    var sqMouthY = sq.y;
+                    if (typeof sq.getOralBasePosition === 'function') {
+                        var sqBase = sq.getOralBasePosition();
+                        sqMouthX = sqBase.x;
+                        sqMouthY = sqBase.y;
+                    }
+                    var sqReach = 62 * sqSc;
+                    var sqReachSq = sqReach * sqReach;
+                    var sqCollectR = (sq.radius || 16) + 14 * sqSc;
+                    var sqCandOrbs = _xpSpatialHash.queryBoxScratch(sqMouthX - sqReach, sqMouthY - sqReach, sqMouthX + sqReach, sqMouthY + sqReach, _orbQueryScratch);
+                    for (var soi = 0; soi < sqCandOrbs.length; soi++) {
+                        var sorb = sqCandOrbs[soi];
+                        if (!sorb || sorb.life <= 0) continue;
+                        var sdx = sqMouthX - sorb.x;
+                        if (sdx > sqReach || sdx < -sqReach) continue;
+                        var sdy = sqMouthY - sorb.y;
+                        if (sdy > sqReach || sdy < -sqReach) continue;
+                        var sdSq = sdx * sdx + sdy * sdy;
+                        if (sdSq > sqReachSq) continue;
+                        var sd = Math.sqrt(sdSq);
+                        sorb.isAttracted = true;
+                        var sqPull = Math.min(750, 380 + (1.0 - sd / sqReach) * 450);
+                        if (sd > 0.001) {
+                            sorb.vx += (sdx / sd) * sqPull * dt;
+                            sorb.vy += (sdy / sd) * sqPull * dt;
+                        }
+                        if (sd <= sqCollectR) {
+                            sorb.life = 0;
+                            anyConsumed = true;
+                            if (typeof sq.consumeXpOrb === 'function') sq.consumeXpOrb();
+                        }
+                    }
+                }
+            }
         } else {
             for (var i = 0; i < writeIdx; i++) {
                 var orb = xpOrbs[i];
@@ -408,6 +450,40 @@ function updateXpOrbs(dt) {
                             sfx.playXpCollect();
                         }
                         break;
+                    }
+                }
+                if (activeSquids && orb.life > 0) {
+                    for (var sqj = 0; sqj < activeSquids.length; sqj++) {
+                        var sq2 = activeSquids[sqj];
+                        if (!sq2 || sq2.isDead || sq2.isPlayer) continue;
+                        var sq2Sc = sq2.scale || 1.0;
+                        var sq2Mx = sq2.x;
+                        var sq2My = sq2.y;
+                        if (typeof sq2.getOralBasePosition === 'function') {
+                            var sq2Base = sq2.getOralBasePosition();
+                            sq2Mx = sq2Base.x;
+                            sq2My = sq2Base.y;
+                        }
+                        var sq2Reach = 62 * sq2Sc;
+                        var s2dx = sq2Mx - orb.x;
+                        if (s2dx > sq2Reach || s2dx < -sq2Reach) continue;
+                        var s2dy = sq2My - orb.y;
+                        if (s2dy > sq2Reach || s2dy < -sq2Reach) continue;
+                        var s2dSq = s2dx * s2dx + s2dy * s2dy;
+                        if (s2dSq > sq2Reach * sq2Reach) continue;
+                        var s2d = Math.sqrt(s2dSq);
+                        orb.isAttracted = true;
+                        var sq2Pull = Math.min(750, 380 + (1.0 - s2d / sq2Reach) * 450);
+                        if (s2d > 0.001) {
+                            orb.vx += (s2dx / s2d) * sq2Pull * dt;
+                            orb.vy += (s2dy / s2d) * sq2Pull * dt;
+                        }
+                        if (s2d <= (sq2.radius || 16) + 14 * sq2Sc) {
+                            orb.life = 0;
+                            anyConsumed = true;
+                            if (typeof sq2.consumeXpOrb === 'function') sq2.consumeXpOrb();
+                            break;
+                        }
                     }
                 }
             }

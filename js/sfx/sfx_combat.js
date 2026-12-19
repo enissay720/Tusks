@@ -926,6 +926,94 @@
         }
     }
 
+    /**
+     * Synthesizes a sharp crystalline glass cracking sound for Squid ink tank mantle damage.
+     */
+    playGlassCrack(vol = 1.0) {
+        if (!this.enabled) return;
+        if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+        const now = Date.now();
+        if (this.lastGlassCrackTime && now - this.lastGlassCrackTime < 80) return;
+        this.lastGlassCrackTime = now;
+        if (!this.ctx) return;
+        try {
+            const v = Math.max(0.05, Math.min(1.0, vol));
+            const t = this.ctx.currentTime;
+
+            // 1. Short brittle noise snap
+            const bufLen = Math.max(256, Math.floor(this.ctx.sampleRate * 0.09));
+            const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufLen; i++) {
+                data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.22));
+            }
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = buf;
+            const bp = this.ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(3800, t);
+            bp.Q.setValueAtTime(2.6, t);
+            const nGain = this.ctx.createGain();
+            nGain.gain.setValueAtTime(0.28 * v, t);
+            nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+            noise.connect(bp);
+            bp.connect(nGain);
+            nGain.connect(this.ctx.destination);
+            noise.start(t);
+
+            // 2. Staggered high crystalline fracture pings
+            const freqs = [5200, 3900, 6100, 2850];
+            for (let i = 0; i < freqs.length; i++) {
+                const st = t + i * 0.022 + Math.random() * 0.008;
+                const dur = 0.055 + (i % 2) * 0.025;
+                const osc = this.ctx.createOscillator();
+                osc.type = (i % 2 === 0) ? 'triangle' : 'sine';
+                osc.frequency.setValueAtTime(freqs[i] * (0.94 + Math.random() * 0.12), st);
+                osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.62, st + dur);
+                const g = this.ctx.createGain();
+                g.gain.setValueAtTime(0.14 * v, st);
+                g.gain.exponentialRampToValueAtTime(0.001, st + dur);
+                osc.connect(g);
+                g.connect(this.ctx.destination);
+                osc.start(st);
+                osc.stop(st + dur + 0.01);
+            }
+        } catch (e) {}
+    }
+
+    /**
+     * Synthesizes a shimmering ascending glass-mend sound when cracked Squid ink tank heals.
+     */
+    playGlassFix(vol = 1.0) {
+        if (!this.enabled) return;
+        if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+        const now = Date.now();
+        if (this.lastGlassFixTime && now - this.lastGlassFixTime < 80) return;
+        this.lastGlassFixTime = now;
+        if (!this.ctx) return;
+        try {
+            const v = Math.max(0.05, Math.min(1.0, vol));
+            const t = this.ctx.currentTime;
+            const notes = [980, 1470, 2205];
+            for (let i = 0; i < notes.length; i++) {
+                const st = t + i * 0.055;
+                const dur = 0.22 + i * 0.04;
+                const osc = this.ctx.createOscillator();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(notes[i] * 0.96, st);
+                osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.06, st + dur);
+                const g = this.ctx.createGain();
+                g.gain.setValueAtTime(0.001, st);
+                g.gain.linearRampToValueAtTime(0.12 * v, st + 0.02);
+                g.gain.exponentialRampToValueAtTime(0.001, st + dur);
+                osc.connect(g);
+                g.connect(this.ctx.destination);
+                osc.start(st);
+                osc.stop(st + dur + 0.02);
+            }
+        } catch (e) {}
+    }
+
     }
     for (const k of Object.getOwnPropertyNames(_SfxCombat.prototype)) {
         if (k !== 'constructor') SoundFX.prototype[k] = _SfxCombat.prototype[k];

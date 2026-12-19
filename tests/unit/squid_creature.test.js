@@ -65,9 +65,12 @@ function registerTests(ctx) {
         envSquids = [sqA];
         const dummyAttacker = { angle: 0.4, vx: 400, vy: 0 };
 
-        const finCut = sliceSquidFin(sqA, dummyAttacker);
-        testAssert(finCut === true && sqA.hasFin === false && sqA.isDead === false, 'Fin can be cut independently while squid survives');
-        testAssert(ragdollPieces.length === 1 && ragdollPieces[0].isSquidFin === true, 'Severed fin spawns a squid fin ragdoll');
+        const finCutL = sliceSquidFin(sqA, dummyAttacker, -1);
+        testAssert(finCutL === true && sqA.hasFinLeft === false && sqA.hasFinRight === true && sqA.hasFin === true && sqA.isDead === false, 'Left fin can be cut independently while right fin remains intact');
+        testAssert(ragdollPieces.length === 1 && ragdollPieces[0].isSquidFin === true && ragdollPieces[0].squidFinSide === -1, 'Severed left fin spawns a left-sided squid fin ragdoll');
+        const finCutR = sliceSquidFin(sqA, dummyAttacker, 1);
+        testAssert(finCutR === true && sqA.hasFinLeft === false && sqA.hasFinRight === false && sqA.hasFin === false && sqA.isDead === false, 'Right fin can be cut independently while squid survives');
+        testAssert(ragdollPieces.length === 2 && ragdollPieces[1].isSquidFin === true && ragdollPieces[1].squidFinSide === 1, 'Severed right fin spawns a right-sided squid fin ragdoll');
 
         // Cutting 1 of 4 mantle portions (25% removed) leaves squid alive
         sliceSquidMantle(sqA, 3, dummyAttacker);
@@ -164,9 +167,9 @@ function registerTests(ctx) {
         testAssert(sqLv20.arms[0].segments[0].segLen > sqLv1.arms[0].segments[0].segLen && sqLv20.tentacles[0].segments[6].radius > sqLv1.tentacles[0].segments[6].radius, 'Arms and tentacles scale cleanly with squid level');
 
         // setLevel / consumeXpOrb preserves severed state while rescaling
-        sliceSquidFin(sqLv1, dummyAttacker);
+        sliceSquidFin(sqLv1, dummyAttacker, -1);
         sqLv1.setLevel(12);
-        testAssert(sqLv1.level === 12 && sqLv1.hasFin === false && sqLv1.scale > 0.9, 'setLevel updates squid level & size while preserving severed state');
+        testAssert(sqLv1.level === 12 && sqLv1.hasFinLeft === false && sqLv1.hasFinRight === true && sqLv1.scale > 0.9, 'setLevel updates squid level & size while preserving severed left fin state');
         // Squids do not level up via levelUp() or consumeXpOrb(), while injured player squids can still regrow parts
         const lv1OrbNeed = sqDef.getXpForNextLevel();
         const leveledDirect = sqDef.levelUp();
@@ -174,10 +177,10 @@ function registerTests(ctx) {
         testAssert(leveledDirect === false && sqDef.level === 1 && sqDef.xp === 0 && Math.abs(sqDef.scale - 0.9) < 1e-6, 'Squid does not level up via levelUp() or consumeXpOrb()');
 
         const sqRegrow = new Squid(400, 400, { isPlayer: true });
-        sliceSquidFin(sqRegrow, dummyAttacker);
-        testAssert(sqRegrow.hasFin === false, 'Player squid loses fin when sliced');
+        sliceSquidFin(sqRegrow, dummyAttacker, -1);
+        testAssert(sqRegrow.hasFinLeft === false && sqRegrow.hasFinRight === true, 'Player squid loses left fin when sliced');
         sqRegrow.consumeXpOrb();
-        testAssert(sqRegrow.hasFin === true && sqRegrow.level === 1, 'Injured player squid still regrows missing part via consumeXpOrb without leveling up');
+        testAssert(sqRegrow.hasFinLeft === true && sqRegrow.hasFinRight === true && sqRegrow.level === 1, 'Injured player squid still regrows missing fin via consumeXpOrb without leveling up');
 
         // Spawn Menu Level Slider & Whale Level Spawning
         entities = [];
@@ -1418,6 +1421,144 @@ function registerTests(ctx) {
             );
             invisibleToNpcEnabled = origInvis;
 
+            // 15j. HUNT_AMBUSH still pursues nearby prey when a whale is nearby but not actively pursuing/close
+            {
+                const passiveWhale = new Narwhal(false, 1000, 1000, 'PassiveNearby', 'DEFAULT', false, 1);
+                passiveWhale.invulnTimer = 0; passiveWhale.angle = Math.PI; // Facing away from squid
+                passiveWhale.buildInitialSpine();
+                const nearFish = {
+                    x: 1580, y: 1000, angle: 0, targetAngle: 0,
+                    radius: 8, segSpacing: 8, baseCruiseSpeed: 0, currSpeed: 0,
+                    tailPhase: 0, wiggleRate: 5, frightIntensity: 0, isDead: false,
+                    spine: [{ x: 1580, y: 1000, radius: 8, angle: 0 }]
+                };
+                entities = [passiveWhale];
+                envFish = [nearFish];
+                envCrabs = [];
+                obstacles = [];
+                const sqHuntNearWhale = spawnSquid(1380, 1000, { isManual: true, level: 1, angle: 0 });
+                sqHuntNearWhale.ink = sqHuntNearWhale.maxInk;
+                sqHuntNearWhale.fuel = sqHuntNearWhale.maxFuel;
+                sqHuntNearWhale.aiState = 'PATROL';
+                sqHuntNearWhale.aiDecisionTimer = 0;
+                // Passive whale 380px away facing away, prey 200px away -> HUNT_AMBUSH beats FLEE_BOOST & INK_ESCAPE
+                const actPassive = AISquid.evaluateUtility(sqHuntNearWhale, 3400, { candidateEntities: [passiveWhale], obstacles: [] });
+                testAssert(
+                    actPassive === 'HUNT_AMBUSH' && sqHuntNearWhale.aiScoreHunt > sqHuntNearWhale.aiScoreFlee && sqHuntNearWhale.aiScoreHunt > sqHuntNearWhale.aiScoreInk,
+                    'Squid hunts nearby prey when a whale at medium range (380px) is facing away instead of fleeing or wasting ink'
+                );
+
+                // Even if previously fleeing, once the whale turns away at 380px the squid switches back to hunting nearby prey
+                sqHuntNearWhale.aiState = 'FLEE_BOOST';
+                const actSwitchBack = AISquid.evaluateUtility(sqHuntNearWhale, 3400, { candidateEntities: [passiveWhale], obstacles: [] });
+                testAssert(
+                    actSwitchBack === 'HUNT_AMBUSH',
+                    'Squid cleanly exits FLEE_BOOST back to HUNT_AMBUSH once nearby whale stops pursuing'
+                );
+
+                // Close/charging whale still overrides hunting to protect the squid
+                passiveWhale.x = 1140; // 240px away
+                passiveWhale.angle = 0; // facing squid
+                passiveWhale.isDashing = true;
+                sqHuntNearWhale.aiState = 'HUNT_AMBUSH';
+                sqHuntNearWhale.ink = 0;
+                const actDanger = AISquid.evaluateUtility(sqHuntNearWhale, 3400, { candidateEntities: [passiveWhale], obstacles: [] });
+                testAssert(
+                    actDanger === 'FLEE_BOOST' && sqHuntNearWhale.aiScoreFlee > sqHuntNearWhale.aiScoreHunt,
+                    'Squid abandons prey to FLEE_BOOST when a whale is close (240px) and actively charging'
+                );
+                // Passive whale far away (560px) with no prey no longer interrupts PATROL
+                passiveWhale.x = 820; passiveWhale.angle = Math.PI; passiveWhale.isDashing = false;
+                envFish = [];
+                sqHuntNearWhale.aiState = 'PATROL';
+                const actDistantPatrol = AISquid.evaluateUtility(sqHuntNearWhale, 3400, { candidateEntities: [passiveWhale], obstacles: [] });
+                testAssert(
+                    actDistantPatrol === 'PATROL',
+                    'Distant passive whale (560px) facing away no longer forces FLEE_BOOST over PATROL'
+                );
+                envFish = [];
+            }
+
+            // 15k. HUNT_AMBUSH anti-flip-flop cooldown & COLLECT_XP seeking + consumption via updateXpOrbs()
+            {
+                entities = [];
+                envFish = [];
+                envCrabs = [];
+                envSquids = [];
+                obstacles = [];
+                xpOrbs = [];
+
+                const sqXp = spawnSquid(1000, 1000, { isManual: false, hasAI: true, locomotionEnabled: true, canGrabFauna: true, angle: 0 });
+                sqXp.aiDecisionTimer = 0;
+
+                // Dash cooldown prevents repeated 180-deg flip-flop while hunting
+                const crabTarget = { x: 1200, y: 1000, vx: 0, vy: 0, radius: 12, isDead: false };
+                envCrabs = [crabTarget];
+                AISquid.update(sqXp, 0.016, 3400, [], { candidateEntities: [], obstacles: [] });
+                const firstDashArmed = (sqXp.wantsBoost === true && sqXp.aiHuntDashCooldown > 1.0);
+                sqXp.wantsBoost = false; sqXp.aiBoostTimer = 0; sqXp.isBoosting = false; sqXp.isReorienting = false; sqXp._flippedForDash = false;
+                AISquid.update(sqXp, 0.016, 3400, [], { candidateEntities: [], obstacles: [] });
+                const secondDashSuppressed = (sqXp.wantsBoost === false);
+                testAssert(firstDashArmed && secondDashSuppressed, 'HUNT_AMBUSH applies cooldown after ambush dash so squid commits oral-first instead of flip-flopping');
+
+                // Grabbing/consuming state never triggers dash boost
+                sqXp.aiHuntDashCooldown = 0;
+                sqXp._grabState.active = true; sqXp._grabState.phase = 'CONSUMING';
+                AISquid.update(sqXp, 0.016, 3400, [], { candidateEntities: [], obstacles: [] });
+                testAssert(sqXp.wantsBoost === false, 'HUNT_AMBUSH suppresses dash boost while pulling or consuming prey');
+                sqXp._grabState.active = false; sqXp._grabState.phase = 'IDLE';
+
+                // COLLECT_XP targets nearby XP orb (no boost flip, even without intact arms)
+                envCrabs = [];
+                const nearOrb = new XpOrb(1220, 1000, 0, 0);
+                xpOrbs = [nearOrb];
+                sqXp.aiDecisionTimer = 0;
+                const origArms = sqXp.arms.map(a => a.segments.length);
+                for (let ai = 0; ai < sqXp.arms.length; ai++) sqXp.arms[ai].segments.length = 1; // no intact arms
+                AISquid.update(sqXp, 0.016, 3400, [], { candidateEntities: [], obstacles: [] });
+                testAssert(
+                    sqXp.aiState === 'COLLECT_XP' && sqXp.aiTarget === nearOrb && sqXp.wantsBoost === false && Math.abs(normalizeAngle(sqXp.aiMoveAngle - 0)) < 0.05,
+                    'COLLECT_XP steers oral-first toward nearby XP orbs without boosting even if arms are severed'
+                );
+                for (let ai = 0; ai < sqXp.arms.length; ai++) sqXp.arms[ai].segments.length = origArms[ai];
+
+                // updateXpOrbs() attracts & consumes XP orbs for AI squids (fallback path, whales.length === 0)
+                nearOrb.x = 1030; nearOrb.y = 1000;
+                const prevConsumed = sqXp.totalXpConsumed || 0;
+                updateXpOrbs(0.016);
+                testAssert(
+                    (sqXp.totalXpConsumed || 0) === prevConsumed + 1 && xpOrbs.length === 0,
+                    'updateXpOrbs() lets AI squids in envSquids consume XP orbs even with zero whales'
+                );
+
+                // updateXpOrbs() spatial-hash path (>12 orbs) also lets AI squids consume orbs
+                xpOrbs = [];
+                for (let k = 0; k < 15; k++) xpOrbs.push(new XpOrb(1020 + (k === 0 ? 0 : 800), 1000, 0, 0));
+                const prevHashConsumed = sqXp.totalXpConsumed || 0;
+                updateXpOrbs(0.016);
+                testAssert(
+                    (sqXp.totalXpConsumed || 0) === prevHashConsumed + 1 && xpOrbs.length === 14,
+                    'updateXpOrbs() spatial-hash path consumes XP orbs for AI squids in envSquids'
+                );
+
+                // Close charging whale still overrides COLLECT_XP with FLEE_BOOST
+                const dangerWhale = new Narwhal(false, 820, 1000, 'OrbBlocker', 'DEFAULT', false, 1);
+                dangerWhale.angle = 0; dangerWhale.isDashing = true; dangerWhale.invulnTimer = 0;
+                dangerWhale.buildInitialSpine();
+                entities = [dangerWhale];
+                sqXp.ink = 0;
+                xpOrbs = [new XpOrb(1200, 1000, 0, 0)];
+                sqXp.aiDecisionTimer = 0;
+                const dangerAction = AISquid.evaluateUtility(sqXp, 3400, { candidateEntities: [dangerWhale], obstacles: [] });
+                testAssert(
+                    dangerAction === 'FLEE_BOOST',
+                    'Close charging whale overrides COLLECT_XP with FLEE_BOOST'
+                );
+                entities = [];
+                xpOrbs = [];
+                envSquids = [];
+            }
+
             obstacles = origObstacles;
             if (typeof obstacleSetting !== 'undefined') obstacleSetting = origObsSetting;
         }
@@ -1595,6 +1736,199 @@ function registerTests(ctx) {
             ovWhale.isSquid = false;
             ovWhale.isDead = true;
             testAssert(ovWhale.getHeadInkEffectStrength() === 0.0, 'Dead whale clears head-ink screen overlay strength');
+        }
+
+        // =========================================================================
+        // 18. DUAL FINS, ARM/TENTACLE PENALTIES, MANTLE INK PENALTIES & CRACKED INK TANK
+        // =========================================================================
+        {
+            const sqPen = new Squid(600, 600, { isPlayer: true });
+            const baseLoco = sqPen._computeLocomotionProfile().targetAvgSpeed;
+            const baseRefill = sqPen.getEffectiveInkRefillRate();
+            const baseMaxInk = sqPen.getEffectiveMaxInk();
+            testAssert(sqPen.hasFinLeft === true && sqPen.hasFinRight === true, 'Squid starts with both left and right fins intact');
+            const finSegs0 = sqPen.getFinHitSegments();
+            testAssert(finSegs0 && finSegs0[0].intact === true && finSegs0[1].intact === true, 'Both fin hit segments report intact initially');
+
+            // Cut right fin first, verify left remains intact in hit segments
+            sliceSquidFin(sqPen, dummyAttacker, 1);
+            const finSegs1 = sqPen.getFinHitSegments();
+            testAssert(finSegs1 && finSegs1[0].intact === true && finSegs1[1].intact === false, 'After right fin cut, only left fin hit segment stays intact');
+
+            // Arm mobility penalty: -10% per cut arm
+            sliceSquidLimb(sqPen, sqPen.arms[0], 2, dummyAttacker);
+            testAssert(Math.abs(sqPen.getArmMobilityMultiplier() - 0.90) < 1e-6, '1 cut arm reduces mobility by 10% (0.90x)');
+            const oneArmSpeed = sqPen._computeLocomotionProfile().targetAvgSpeed;
+            testAssert(Math.abs(oneArmSpeed / baseLoco - 0.90) < 0.001, 'Locomotion speed drops 10% with 1 cut arm');
+            sliceSquidLimb(sqPen, sqPen.arms[1], 3, dummyAttacker);
+            testAssert(Math.abs(sqPen.getArmMobilityMultiplier() - 0.80) < 1e-6, '2 cut arms reduce mobility by 20% (0.80x)');
+
+            // Tentacle turn speed penalty: -10% per cut tentacle
+            testAssert(sqPen.getTentacleTurnMultiplier() === 1.0, 'Intact tentacles keep 1.0x turn speed');
+            sliceSquidLimb(sqPen, sqPen.tentacles[0], 5, dummyAttacker);
+            testAssert(Math.abs(sqPen.getTentacleTurnMultiplier() - 0.90) < 1e-6, '1 cut tentacle reduces turn speed by 10% (0.90x)');
+            sliceSquidLimb(sqPen, sqPen.tentacles[1], 4, dummyAttacker);
+            testAssert(Math.abs(sqPen.getTentacleTurnMultiplier() - 0.80) < 1e-6, '2 cut tentacles reduce turn speed by 20% (0.80x)');
+
+            // Mantle cut ink penalties: 40% slower refill, 50% capacity cap, fewer clouds emitted
+            const origSfx = (typeof sfx !== 'undefined') ? sfx : null;
+            let crackSfxCount = 0;
+            let fixSfxCount = 0;
+            sfx = {
+                playGlassCrack() { crackSfxCount++; },
+                playGlassFix() { fixSfxCount++; },
+                playSliceAt() {}, playMeatySliceAt() {}, playBiteSFXAt() {}
+            };
+
+            // Case A: Mantle cut while ink tank HIDDEN -> PENDING (no SFX until displayed)
+            const sqHid = new Squid(700, 700, { isPlayer: true });
+            sqHid.inkBarFade = 0.0;
+            sqHid.ink = sqHid.maxInk;
+            sliceSquidMantle(sqHid, 3, dummyAttacker);
+            testAssert(sqHid.isMantleDamaged() === true, 'Mantle damage detected when portion 4 cut');
+            testAssert(Math.abs(sqHid.getEffectiveMaxInk() - baseMaxInk * 0.50) < 1e-6 && Math.abs(sqHid.ink - baseMaxInk * 0.50) < 1e-6, 'Mantle cut caps ink capacity at 50% and clamps current ink');
+            testAssert(Math.abs(sqHid.getEffectiveInkRefillRate() - baseRefill * 0.60) < 1e-6, 'Mantle cut slows ink refill rate by 40% (0.60x)');
+            testAssert(sqHid._inkCrackState === 'PENDING' && crackSfxCount === 0, 'Hidden ink tank defers crack animation and glass crack SFX until displayed');
+
+            // First time tank displays -> CRACKING + SFX fires once
+            sqHid.inkBarFade = 0.5;
+            sqHid.updateInkAndHideState(0.05, false);
+            testAssert(sqHid._inkCrackState === 'CRACKING' && crackSfxCount === 1, 'First display of damaged ink tank triggers crack animation and plays glass crack SFX');
+            for (let i = 0; i < 10; i++) sqHid.updateInkAndHideState(0.05, false);
+            testAssert(sqHid._inkCrackState === 'CRACKED' && Math.abs(sqHid._inkCrackProgress - 1.0) < 1e-6 && crackSfxCount === 1, 'Crack animation settles to CRACKED without replaying sound');
+
+            // Fewer clouds emitted while mantle damaged vs intact
+            const sqFullSpray = new Squid(800, 800, { isPlayer: true });
+            const sqDmgSpray = new Squid(800, 800, { isPlayer: true });
+            sliceSquidMantle(sqDmgSpray, 3, dummyAttacker);
+            sqFullSpray.ink = sqFullSpray.maxInk;
+            sqDmgSpray.ink = sqDmgSpray.getEffectiveMaxInk();
+            sqFullSpray.inkState = 'SPRAYING'; sqFullSpray.inkEmitAccum = 0;
+            sqDmgSpray.inkState = 'SPRAYING'; sqDmgSpray.inkEmitAccum = 0;
+            inkParticles = [];
+            for (let f = 0; f < 30; f++) sqFullSpray.updateInkAndHideState(0.03, true);
+            const intactClouds = inkParticles.filter(p => p && p.kind === 'cloud').length;
+            inkParticles = [];
+            for (let f = 0; f < 30; f++) sqDmgSpray.updateInkAndHideState(0.03, true);
+            const damagedClouds = inkParticles.filter(p => p && p.kind === 'cloud').length;
+            testAssert(damagedClouds < intactClouds, 'Damaged mantle shoots fewer ink clouds (' + damagedClouds + ' vs ' + intactClouds + ')');
+
+            // Case B: Mantle cut while tank DISPLAYED -> immediate crack animation + SFX
+            crackSfxCount = 0;
+            fixSfxCount = 0;
+            const sqVis = new Squid(900, 900, { isPlayer: true });
+            sqVis.inkBarFade = 1.0;
+            sliceSquidMantle(sqVis, 3, dummyAttacker);
+            testAssert(sqVis._inkCrackState === 'CRACKING' && crackSfxCount === 1, 'Cutting mantle while tank is displayed plays crack animation & SFX immediately');
+            for (let i = 0; i < 10; i++) sqVis.updateInkAndHideState(0.05, false);
+
+            // Heal while tank DISPLAYED -> FIXING animation + crack fix SFX
+            sqVis.consumeXpOrb();
+            testAssert(sqVis.mantleNodes.length === 4 && sqVis._inkCrackState === 'FIXING' && fixSfxCount === 1, 'Healing mantle while tank is displayed plays crack-fix animation and SFX');
+            for (let i = 0; i < 12; i++) sqVis.updateInkAndHideState(0.05, false);
+            testAssert(sqVis._inkCrackState === 'NONE' && sqVis._inkCrackProgress === 0.0, 'Crack fix animation clears cracks cleanly to NONE');
+
+            // Case C: Heal while tank HIDDEN -> NO fix animation and NO fix SFX
+            fixSfxCount = 0;
+            sqHid.inkBarFade = 0.0;
+            sqHid.consumeXpOrb();
+            testAssert(sqHid.mantleNodes.length === 4 && sqHid._inkCrackState === 'NONE' && sqHid._inkCrackProgress === 0.0 && fixSfxCount === 0, 'Healing mantle while tank is hidden clears cracks silently with no fix animation or SFX');
+
+            // Verify PixiSquidRenderer crack draw helper supports all 6 variations + player-only gating
+            if (typeof PixiSquidRenderer !== 'undefined' && typeof PixiSquidRenderer.drawSquidInkTankCracksHUD === 'function') {
+                const mkGfx = () => ({ ops: 0, lineStyle() {}, moveTo() { this.ops++; }, lineTo() { this.ops++; }, beginFill() {}, drawCircle() { this.ops++; }, endFill() {} });
+                const gCr = mkGfx();
+                const sqNonP = new Squid(500, 500, { isPlayer: false });
+                sqNonP._inkCrackState = 'CRACKED'; sqNonP._inkCrackProgress = 1.0;
+                testAssert(PixiSquidRenderer.drawSquidInkTankCracksHUD(gCr, sqNonP, 0, 0, 12.6, 39.6, 0.9) === false, 'Non-player squid ink tank does not draw cracks');
+                for (let v = 0; v < 6; v++) {
+                    const gv = mkGfx();
+                    sqVis._inkCrackState = 'CRACKED'; sqVis._inkCrackProgress = 1.0; sqVis._inkCrackVariant = v;
+                    const drew = PixiSquidRenderer.drawSquidInkTankCracksHUD(gv, sqVis, 10, 10, 12.6, 39.6, 0.9);
+                    testAssert(drew === true && gv.ops >= 8, 'Ink tank crack variation ' + v + ' renders vector fractures');
+                }
+            }
+
+            sfx = origSfx;
+        }
+
+        // 19. SQUID VIOLENT-TURN SILT FX & BOOST APPENDAGE-FLAP SILT + BUBBLE FX
+        {
+            const origSiltEn = (typeof siltDisturbanceEnabled !== 'undefined') ? siltDisturbanceEnabled : true;
+            const origSharpEn = (typeof siltTriggerSharpTurn !== 'undefined') ? siltTriggerSharpTurn : true;
+            const origDashBub = (typeof dashBubblesEnabled !== 'undefined') ? dashBubblesEnabled : true;
+            if (typeof siltDisturbanceEnabled !== 'undefined') siltDisturbanceEnabled = true;
+            if (typeof siltTriggerSharpTurn !== 'undefined') siltTriggerSharpTurn = true;
+            if (typeof dashBubblesEnabled !== 'undefined') dashBubblesEnabled = true;
+            if (typeof siltParticles !== 'undefined') siltParticles = [];
+            if (typeof bubbleParticles !== 'undefined') bubbleParticles = [];
+
+            const sqFx = new Squid(1200, 1200, { locomotionEnabled: true, hasAI: false, angle: 0 });
+            testAssert(sqFx._wakeBubbleAccum === undefined && typeof sqFx._flapFxAccum === 'number' && typeof sqFx.siltTurnAccum === 'number', 'Old siphon wake bubble accumulator removed in favor of turn silt and boost-flap FX');
+
+            // Gentle turn during normal swimming -> zero silt & zero bubbles
+            sqFx.targetAngle = 0.04;
+            sqFx.vx = 120; sqFx.vy = 0;
+            sqFx.lastAngle = 0;
+            for (let i = 0; i < 8; i++) sqFx.update(0.016, i * 0.016, 3400, []);
+            testAssert(siltParticles.length === 0 && bubbleParticles.length === 0, 'Gentle normal squid turn emits neither silt nor bubbles');
+
+            // Violent sharp turn while moving -> emits silt FX, NOT bubble FX
+            siltParticles = [];
+            bubbleParticles = [];
+            sqFx.angle = 0; sqFx.lastAngle = 0;
+            sqFx.targetAngle = Math.PI; // sudden 180-deg whip turn
+            sqFx.vx = 160; sqFx.vy = 0;
+            sqFx.siltTurnAccum = 0;
+            for (let i = 0; i < 10; i++) sqFx.update(0.016, i * 0.016, 3400, []);
+            testAssert(siltParticles.length > 0 && bubbleParticles.length === 0, 'Violent squid turn emits silt FX without bubbles (silt=' + siltParticles.length + ', bubbles=' + bubbleParticles.length + ')');
+
+            // Boosting glide phase (_strokeIntensity = 0, no flap) -> zero bubbles & zero flap silt
+            siltParticles = [];
+            bubbleParticles = [];
+            sqFx.angle = 0; sqFx.targetAngle = 0; sqFx.lastAngle = 0;
+            sqFx.vx = -220; sqFx.vy = 0;
+            sqFx.isBoosting = true;
+            sqFx.isReorienting = false;
+            sqFx._mantleBoostActive = true;
+            sqFx.swimPulsePhase = 0.65; // glide phase (outside 0.20..0.54 flap stroke)
+            sqFx._strokeIntensity = 0;
+            sqFx.siltTurnAccum = 0;
+            sqFx.isPlayer = true;
+            const origDashingFx = isInputDashing;
+            isInputDashing = true;
+            mouse.x = 100 - camera.x; mouse.y = 1200 - camera.y; // aim -X -> head angle 0, mantle-first
+            sqFx.update(0.016, 1.0, 3400, []);
+            testAssert(siltParticles.length === 0 && bubbleParticles.length === 0, 'Squid boost glide phase emits neither silt nor bubbles');
+
+            // Boosting appendage flap stroke (swimPulsePhase inside 0.20..0.54) -> emits BOTH silt FX and bubble FX
+            siltParticles = [];
+            bubbleParticles = [];
+            sqFx.swimPulsePhase = 0.34; // active inward flap thrust stroke
+            sqFx.angle = 0; sqFx.lastAngle = 0;
+            sqFx.isReorienting = false;
+            sqFx._flapFxAccum = 0.055;
+            sqFx.update(0.016, 1.05, 3400, []);
+            testAssert(siltParticles.length > 0 && bubbleParticles.length > 0, 'Squid boost appendage flap emits both silt FX and bubble FX (silt=' + siltParticles.length + ', bubbles=' + bubbleParticles.length + ')');
+
+            // Severing all appendages suppresses flap-emitted silt & bubble FX
+            siltParticles = [];
+            bubbleParticles = [];
+            for (let ai = 0; ai < sqFx.arms.length; ai++) sqFx.arms[ai].segments.length = 1;
+            for (let ti = 0; ti < sqFx.tentacles.length; ti++) sqFx.tentacles[ti].segments.length = 1;
+            sqFx.swimPulsePhase = 0.34;
+            sqFx.angle = 0; sqFx.lastAngle = 0;
+            sqFx.isReorienting = false;
+            sqFx._flapFxAccum = 0.055;
+            sqFx.update(0.016, 1.10, 3400, []);
+            testAssert(siltParticles.length === 0 && bubbleParticles.length === 0, 'Severed appendages stop emitting boost-flap silt and bubbles');
+
+            isInputDashing = origDashingFx;
+            if (typeof siltDisturbanceEnabled !== 'undefined') siltDisturbanceEnabled = origSiltEn;
+            if (typeof siltTriggerSharpTurn !== 'undefined') siltTriggerSharpTurn = origSharpEn;
+            if (typeof dashBubblesEnabled !== 'undefined') dashBubblesEnabled = origDashBub;
+            if (typeof siltParticles !== 'undefined') siltParticles = [];
+            if (typeof bubbleParticles !== 'undefined') bubbleParticles = [];
         }
 
         // Restore global state

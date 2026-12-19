@@ -33,6 +33,22 @@
     }
 
     const _INK_TUBE_SAMPLES = 19;
+
+    // 6 distinct normalized [0..1, 0..1] branching glass crack patterns for the player squid ink tank HUD
+    const _SQUID_TANK_CRACK_PATTERNS = [
+        // 0: Top-right starburst fracture
+        [[[0.72, 0.22], [0.46, 0.34], [0.22, 0.28], [0.06, 0.36]], [[0.46, 0.34], [0.58, 0.56], [0.34, 0.72]], [[0.72, 0.22], [0.92, 0.14]], [[0.72, 0.22], [0.84, 0.44], [0.94, 0.52]]],
+        // 1: Mid-left spiderweb split
+        [[[0.24, 0.48], [0.52, 0.42], [0.78, 0.52], [0.94, 0.46]], [[0.24, 0.48], [0.10, 0.28], [0.06, 0.14]], [[0.24, 0.48], [0.42, 0.68], [0.28, 0.84]], [[0.52, 0.42], [0.64, 0.22]]],
+        // 2: Diagonal shear fracture
+        [[[0.08, 0.18], [0.38, 0.36], [0.56, 0.52], [0.88, 0.74]], [[0.38, 0.36], [0.54, 0.24], [0.78, 0.20]], [[0.56, 0.52], [0.36, 0.68], [0.18, 0.76]], [[0.56, 0.52], [0.74, 0.50]]],
+        // 3: Lower-right impact shatter
+        [[[0.78, 0.70], [0.48, 0.62], [0.22, 0.68], [0.06, 0.58]], [[0.48, 0.62], [0.62, 0.38], [0.50, 0.20]], [[0.78, 0.70], [0.94, 0.80]], [[0.78, 0.70], [0.86, 0.52], [0.94, 0.44]]],
+        // 4: Dual hairline fork from top & bottom
+        [[[0.52, 0.10], [0.42, 0.28], [0.60, 0.44], [0.38, 0.60]], [[0.42, 0.28], [0.18, 0.38]], [[0.60, 0.44], [0.86, 0.38]], [[0.38, 0.60], [0.52, 0.78], [0.36, 0.88]]],
+        // 5: Side-wall crescent shatter
+        [[[0.92, 0.34], [0.66, 0.40], [0.58, 0.58], [0.86, 0.68]], [[0.66, 0.40], [0.42, 0.30], [0.20, 0.18]], [[0.58, 0.58], [0.34, 0.66], [0.14, 0.80]], [[0.66, 0.40], [0.78, 0.20]]]
+    ];
     const _inkSpineX = new Float32Array(_INK_TUBE_SAMPLES);
     const _inkSpineY = new Float32Array(_INK_TUBE_SAMPLES);
     const _inkSpineW = new Float32Array(_INK_TUBE_SAMPLES);
@@ -308,7 +324,8 @@
             }
         }
 
-        static drawFinWings(g, prevNode, apexNode, finSpan, pal, ox, oy, offX, offY, isShadow, shadAlpha, sc, showCutBase) {
+        static drawFinWings(g, prevNode, apexNode, finSpan, pal, ox, oy, offX, offY, isShadow, shadAlpha, sc, showCutBase, drawLeft = true, drawRight = true) {
+            if (!drawLeft && !drawRight) return;
             const finCol = hexToNumber(pal.fin, 0xd95b52);
             const shadeCol = hexToNumber(pal.mantleShade, 0x8c2824);
 
@@ -329,6 +346,8 @@
             const wingSpan = finSpan || (26 * sc);
 
             for (let side = -1; side <= 1; side += 2) {
+                if (side < 0 && !drawLeft) continue;
+                if (side > 0 && !drawRight) continue;
                 const wingX = baseX - dirX * (6.0 * sc) + latX * (side * wingSpan);
                 const wingY = baseY - dirY * (6.0 * sc) + latY * (side * wingSpan);
 
@@ -347,9 +366,10 @@
             }
 
             if (showCutBase && !isShadow) {
+                const cutLat = (drawLeft && !drawRight) ? -2.2 * sc : ((drawRight && !drawLeft) ? 2.2 * sc : 0);
                 g.lineStyle(1.4, shadeCol, 1.0);
                 g.beginFill(0x881337, 0.9);
-                g.drawCircle(baseX - dirX * (3.0 * sc), baseY - dirY * (3.0 * sc), 3.2 * sc);
+                g.drawCircle(baseX - dirX * (3.0 * sc) + latX * cutLat, baseY - dirY * (3.0 * sc) + latY * cutLat, 3.0 * sc);
                 g.endFill();
             }
         }
@@ -480,7 +500,10 @@
                 if (piece.isSquidFin) {
                     const n0 = nodes[0] || piece;
                     const n1 = nodes[1] || n0;
-                    PixiSquidRenderer.drawFinWings(target, n0, n1, piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, true);
+                    const fSide = piece.squidFinSide;
+                    const dLeft = (fSide === undefined || fSide === null || fSide === 0 || fSide < 0);
+                    const dRight = (fSide === undefined || fSide === null || fSide === 0 || fSide > 0);
+                    PixiSquidRenderer.drawFinWings(target, n0, n1, piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, true, dLeft, dRight);
                     return;
                 }
 
@@ -518,7 +541,9 @@
                     const hasCollar = (startP === 0);
                     const hasTip = (startP + pCount >= 4);
                     if (piece.hasSquidFin && nLen >= 2) {
-                        PixiSquidRenderer.drawFinWings(target, nodes[Math.max(0, nLen - 2)], nodes[nLen - 1], piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, false);
+                        const dLeft = (piece.hasSquidFinLeft !== undefined) ? Boolean(piece.hasSquidFinLeft) : true;
+                        const dRight = (piece.hasSquidFinRight !== undefined) ? Boolean(piece.hasSquidFinRight) : true;
+                        PixiSquidRenderer.drawFinWings(target, nodes[Math.max(0, nLen - 2)], nodes[nLen - 1], piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, false, dLeft, dRight);
                     }
                     PixiSquidRenderer.drawMantleChain(
                         target,
@@ -573,7 +598,9 @@
 
                     if (mantleSlice && mantleSlice.length > 0) {
                         if (piece.hasSquidFin && mantleSlice.length >= 4) {
-                            PixiSquidRenderer.drawFinWings(target, mantleSlice[2], mantleSlice[3], piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, false);
+                            const dLeft = (piece.hasSquidFinLeft !== undefined) ? Boolean(piece.hasSquidFinLeft) : true;
+                            const dRight = (piece.hasSquidFinRight !== undefined) ? Boolean(piece.hasSquidFinRight) : true;
+                            PixiSquidRenderer.drawFinWings(target, mantleSlice[2], mantleSlice[3], piece.squidFinSpan || (26 * sc), pal, ox, oy, offX, offY, isShad, shAlpha, sc, false, dLeft, dRight);
                         }
                         PixiSquidRenderer.drawMantleChain(
                             target,
@@ -646,8 +673,10 @@
                 if (mLen > 0) {
                     PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, ox, oy, shadOffX, shadOffY, true, shadAlpha, sc);
                 }
-                if (squid.hasFin && mLen >= 4) {
-                    PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, ox, oy, shadOffX, shadOffY, true, shadAlpha, sc, false);
+                const _hasL = (squid.hasFinLeft !== undefined) ? Boolean(squid.hasFinLeft) : Boolean(squid.hasFin);
+                const _hasR = (squid.hasFinRight !== undefined) ? Boolean(squid.hasFinRight) : Boolean(squid.hasFin);
+                if ((_hasL || _hasR) && mLen >= 4) {
+                    PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, ox, oy, shadOffX, shadOffY, true, shadAlpha, sc, false, _hasL, _hasR);
                 }
             }
 
@@ -670,9 +699,11 @@
             // 3. MAIN BODY (HEAD) & 2 PROTRUDING EYES
             PixiSquidRenderer.drawSquidHead(g, squid.x, squid.y, squid.angle, squid.radius, pal, squid.eyes, false, mLen > 0, ox, oy, 0, 0, false, 1.0, sc, squid);
 
-            // 4. FIN (when intact on apex mantle portion 3)
-            if (squid.hasFin && mLen >= 4) {
-                PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, ox, oy, 0, 0, false, 1.0, sc, false);
+            // 4. FINS (left and right independently intact on apex mantle portion 3)
+            const hasFinL = (squid.hasFinLeft !== undefined) ? Boolean(squid.hasFinLeft) : Boolean(squid.hasFin);
+            const hasFinR = (squid.hasFinRight !== undefined) ? Boolean(squid.hasFinRight) : Boolean(squid.hasFin);
+            if ((hasFinL || hasFinR) && mLen >= 4) {
+                PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, ox, oy, 0, 0, false, 1.0, sc, false, hasFinL, hasFinR);
             }
 
             // 5. MANTLE (4 severable portions) + CHROMATOPHORE SPECKLES
@@ -984,12 +1015,14 @@
             const barAlpha = clampedFade * 0.90;
             const contentAlpha = clampedFade * 0.85;
             const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
+            const effMaxInk = (typeof ent.getEffectiveMaxInk === 'function') ? ent.getEffectiveMaxInk() : maxInk;
+            const effMaxRatio = Math.max(0.01, Math.min(1.0, effMaxInk / maxInk));
             const rawRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
             const ratio = (typeof ent._inkDisplayRatio === 'number')
                 ? Math.max(0, Math.min(1.0, ent._inkDisplayRatio))
                 : rawRatio;
 
-            const isRecharging = (ent.inkState === 'IDLE' && rawRatio < 0.999);
+            const isRecharging = (ent.inkState === 'IDLE' && rawRatio < effMaxRatio - 0.001);
             const isPriming = (ent.inkState === 'PRIMING');
             const isSpraying = (ent.inkState === 'SPRAYING');
             const phase = (typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : 0;
@@ -1093,6 +1126,84 @@
             hg.lineTo(posX + barW - 0.5 * sx, startY - 0.5 * sy);
             hg.moveTo(posX + 0.5 * sx, barBottomY - 3.6 * sy);
             hg.lineTo(posX + barW - 0.5 * sx, barBottomY - 3.6 * sy);
+
+            // 8. Mantle-damage glass cracks & 50% capacity cap marker (player squid only)
+            PixiSquidRenderer.drawSquidInkTankCracksHUD(hg, ent, posX, startY, barW, barH, barAlpha);
+            return true;
+        }
+
+        /**
+         * Renders animated glass cracks (forming on damage reveal, reverse-stitching on heal)
+         * and the 50% capacity limit line on the player squid's ink tank HUD.
+         */
+        static drawSquidInkTankCracksHUD(hg, ent, posX, startY, barW = 12.6, barH = 39.6, barAlpha = 0.9) {
+            if (!hg || !ent || !ent.isPlayer || ent.isDead || barAlpha <= 0.001) return false;
+            const crackState = ent._inkCrackState || 'NONE';
+            const crackP = Math.max(0, Math.min(1.0, ent._inkCrackProgress || 0));
+            const mantleDamaged = (typeof ent.isMantleDamaged === 'function')
+                ? ent.isMantleDamaged()
+                : Boolean(ent.mantleNodes && ent.mantleNodes.length < (ent.maxMantlePortions || 4));
+            if (!mantleDamaged && crackState !== 'FIXING' && crackP <= 0.001) return false;
+
+            const tScale = Math.min(barW / 16.0, barH / 54.0);
+            let drewAny = false;
+
+            // Subtle 50% capacity cap line while mantle is cut
+            if (mantleDamaged) {
+                const capY = startY + barH * 0.50;
+                hg.lineStyle(Math.max(0.6, 1.3 * tScale), 0xf87171, barAlpha * 0.85);
+                hg.moveTo(posX + 0.6, capY);
+                hg.lineTo(posX + barW - 0.6, capY);
+                drewAny = true;
+            }
+
+            if (crackState === 'NONE' || crackState === 'PENDING' || crackP <= 0.001) {
+                return drewAny;
+            }
+
+            const variantIdx = Math.abs((ent._inkCrackVariant || 0) | 0) % _SQUID_TANK_CRACK_PATTERNS.length;
+            const branches = _SQUID_TANK_CRACK_PATTERNS[variantIdx];
+            const isFixing = (crackState === 'FIXING');
+            const isCracking = (crackState === 'CRACKING');
+            const glowCol = isFixing ? 0x67e8f9 : 0xe9d5ff;
+
+            for (let b = 0; b < branches.length; b++) {
+                const pts = branches[b];
+                const segCount = pts.length - 1;
+                if (segCount <= 0) continue;
+                const drawSegs = crackP * segCount;
+                if (drawSegs <= 0.001) continue;
+
+                // Dark crack shadow + crisp frosted white/lavender glass fracture (or cyan mend glow)
+                for (let pass = 0; pass < 2; pass++) {
+                    if (pass === 0) {
+                        hg.lineStyle(Math.max(0.9, 2.0 * tScale), 0x020617, barAlpha * (isFixing ? 0.65 * crackP : 0.88));
+                    } else {
+                        hg.lineStyle(Math.max(0.5, 1.0 * tScale), pass === 1 && isFixing ? glowCol : 0xf8fafc, barAlpha * (isFixing ? 0.95 : 0.92));
+                    }
+                    let tipX = posX + pts[0][0] * barW;
+                    let tipY = startY + pts[0][1] * barH;
+                    hg.moveTo(tipX, tipY);
+                    for (let s = 0; s < segCount; s++) {
+                        const frac = Math.max(0, Math.min(1.0, drawSegs - s));
+                        if (frac <= 0.001) break;
+                        const x0 = posX + pts[s][0] * barW;
+                        const y0 = startY + pts[s][1] * barH;
+                        const x1 = posX + pts[s + 1][0] * barW;
+                        const y1 = startY + pts[s + 1][1] * barH;
+                        tipX = x0 + (x1 - x0) * frac;
+                        tipY = y0 + (y1 - y0) * frac;
+                        hg.lineTo(tipX, tipY);
+                        if (frac < 0.999) break;
+                    }
+                    if (pass === 1 && (isCracking || isFixing)) {
+                        hg.lineStyle(0);
+                        hg.beginFill(glowCol, barAlpha * 0.95);
+                        hg.drawCircle(tipX, tipY, Math.max(0.8, 1.7 * tScale));
+                        hg.endFill();
+                    }
+                }
+            }
             return true;
         }
 
@@ -1129,8 +1240,10 @@
                 if (mLen > 0) {
                     PixiSquidRenderer.drawMantleChain(g, mNodes, squid.mantleSegDist, pal, squid.chromatophoreSpots, 0, mLen, true, mLen === 4, 0, 0, shadOffX, shadOffY, true, shadAlpha, sc);
                 }
-                if (squid.hasFin && mLen >= 4) {
-                    PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, 0, 0, shadOffX, shadOffY, true, shadAlpha, sc, false);
+                const _hasLP = (squid.hasFinLeft !== undefined) ? Boolean(squid.hasFinLeft) : Boolean(squid.hasFin);
+                const _hasRP = (squid.hasFinRight !== undefined) ? Boolean(squid.hasFinRight) : Boolean(squid.hasFin);
+                if ((_hasLP || _hasRP) && mLen >= 4) {
+                    PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, 0, 0, shadOffX, shadOffY, true, shadAlpha, sc, false, _hasLP, _hasRP);
                 }
             }
 
@@ -1153,9 +1266,11 @@
             // 3. MAIN BODY (HEAD) & 2 PROTRUDING EYES
             PixiSquidRenderer.drawSquidHead(g, squid.x, squid.y, squid.angle, squid.radius, pal, squid.eyes, false, mLen > 0, 0, 0, 0, 0, false, 1.0, sc, squid);
 
-            // 4. FIN (when intact on apex mantle portion 3)
-            if (squid.hasFin && mLen >= 4) {
-                PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, 0, 0, 0, 0, false, 1.0, sc, false);
+            // 4. FINS (left and right independently intact on apex mantle portion 3)
+            const hasFinLP = (squid.hasFinLeft !== undefined) ? Boolean(squid.hasFinLeft) : Boolean(squid.hasFin);
+            const hasFinRP = (squid.hasFinRight !== undefined) ? Boolean(squid.hasFinRight) : Boolean(squid.hasFin);
+            if ((hasFinLP || hasFinRP) && mLen >= 4) {
+                PixiSquidRenderer.drawFinWings(g, mNodes[2], mNodes[3], squid.finSpan, pal, 0, 0, 0, 0, false, 1.0, sc, false, hasFinLP, hasFinRP);
             }
 
             // 5. MANTLE (4 severable portions) + CHROMATOPHORE SPECKLES

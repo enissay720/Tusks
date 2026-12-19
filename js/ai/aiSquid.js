@@ -21,6 +21,7 @@
     const ACTIONS = {
         PATROL: 'PATROL',
         HUNT_AMBUSH: 'HUNT_AMBUSH',
+        COLLECT_XP: 'COLLECT_XP',
         FLEE_BOOST: 'FLEE_BOOST',
         HIDE_OBSTACLE: 'HIDE_OBSTACLE',
         INK_ESCAPE: 'INK_ESCAPE'
@@ -94,9 +95,11 @@
         if (typeof squid.aiInkBurstDuration !== 'number') squid.aiInkBurstDuration = 0.70;
         if (typeof squid.aiInkCooldown !== 'number') squid.aiInkCooldown = 0;
         if (typeof squid.aiBoostTimer !== 'number') squid.aiBoostTimer = 0;
+        if (typeof squid.aiHuntDashCooldown !== 'number') squid.aiHuntDashCooldown = 0;
         if (typeof squid.aiMoveAngle !== 'number') squid.aiMoveAngle = squid.angle || 0;
         if (typeof squid.aiScorePatrol !== 'number') squid.aiScorePatrol = PATROL_BASELINE;
         if (typeof squid.aiScoreHunt !== 'number') squid.aiScoreHunt = 0;
+        if (typeof squid.aiScoreXp !== 'number') squid.aiScoreXp = 0;
         if (typeof squid.aiScoreFlee !== 'number') squid.aiScoreFlee = 0;
         if (typeof squid.aiScoreHide !== 'number') squid.aiScoreHide = 0;
         if (typeof squid.aiScoreInk !== 'number') squid.aiScoreInk = 0;
@@ -241,9 +244,11 @@
         let pursuitFactor = 0;
         let whaleUrgency = 0;
         let leadDistanceFactor = 0;
+        let fleeRelevance = 0;
+        let inkRelevance = 0;
 
         if (threat) {
-            whaleThreat = Math.max(0, Math.min(1.0, 1.0 - (threatDist - 160) / 580));
+            whaleThreat = Math.max(0, Math.min(1.0, 1.0 - (threatDist - 160) / 520));
             const toSquidX = (bx - threat.x) / Math.max(1, threatDist);
             const toSquidY = (by - threat.y) / Math.max(1, threatDist);
             const wAngle = (typeof threat.angle === 'number') ? threat.angle : 0;
@@ -258,7 +263,10 @@
             } else {
                 pursuitFactor = 0.28;
             }
-            whaleUrgency = Math.max(0, Math.min(1.0, whaleThreat * (0.50 + 0.50 * pursuitFactor)));
+            // Scale urgency, flee, and ink desire by whether the whale is actually approaching/pursuing
+            fleeRelevance = 0.45 + 0.55 * pursuitFactor;
+            inkRelevance = 0.35 + 0.65 * pursuitFactor;
+            whaleUrgency = Math.max(0, Math.min(1.0, whaleThreat * (0.18 + 0.82 * pursuitFactor)));
             // Keep FLEE_BOOST viable even at close range (< 220px) so startled squids still boost away when approached
             leadDistanceFactor = Math.max(0.65, Math.min(1.0, 0.65 + 0.35 * ((threatDist - 150) / 260)));
         }
@@ -308,6 +316,31 @@
         const preyDist = bestPrey ? Math.sqrt(bestPreyDistSq) : Infinity;
         const preyProximity = bestPrey ? Math.max(0.25, Math.min(1.0, 1.0 - (preyDist / (700 * sc)))) : 0;
         const hasIntactArm = (typeof squid._hasIntactArm === 'function' && squid._hasIntactArm()) ? 1.0 : 0.0;
+
+        // 2b. Scan closest XP orb (so squids scoop up dropped orbs & orbs from prey they eat)
+        let bestOrb = null;
+        const scanXpR = 680 * sc;
+        let bestOrbDistSq = scanXpR * scanXpR;
+        if (typeof xpOrbs !== 'undefined' && xpOrbs && xpOrbs.length > 0) {
+            for (let i = 0; i < xpOrbs.length; i++) {
+                const orb = xpOrbs[i];
+                if (!orb || orb.life <= 0) continue;
+                const ox = orb.x;
+                const oy = orb.y;
+                if (ox < 0 || ox > maxArena || oy < 0 || oy > maxArena) continue;
+                const dx = ox - bx;
+                if (dx > scanXpR || dx < -scanXpR) continue;
+                const dy = oy - by;
+                if (dy > scanXpR || dy < -scanXpR) continue;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < bestOrbDistSq) {
+                    bestOrbDistSq = d2;
+                    bestOrb = orb;
+                }
+            }
+        }
+        const orbDist = bestOrb ? Math.sqrt(bestOrbDistSq) : Infinity;
+        const xpProximity = bestOrb ? Math.max(0.25, Math.min(1.0, 1.0 - (orbDist / (740 * sc)))) : 0;
 
         // 3. Scan nearest Cover Obstacle
         let bestObs = null;
@@ -365,20 +398,36 @@
         const inkDone = (prevAction === ACTIONS.INK_ESCAPE && (squid._aiInkSprayedThisBurst && squid.aiInkBurstTimer <= 0));
         const inkActiveCommit = (prevAction === ACTIONS.INK_ESCAPE && !inkDone && inkReady && threat && threatDist <= inkRangeLimit + 80);
 
+        const isThreatChargingClose = Boolean(
+            threat &&
+            (threat.isDashing || threat.isBoosting || (threat.dashWindupTimer || 0) > 0) &&
+            threatDist < 420 &&
+            pursuitFactor >= 0.99
+        );
+        const safeStrikeBonus = (bestPrey && hasIntactArm > 0 && threatDist > 260 && !isThreatChargingClose && preyDist < 240 * sc)
+            ? Math.max(0, Math.min(0.18, (1.0 - preyDist / (240 * sc)) * 0.18))
+            : 0;
+        const safeXpBonus = (bestOrb && threatDist > 240 && !isThreatChargingClose && orbDist < 280 * sc)
+            ? Math.max(0, Math.min(0.22, (1.0 - orbDist / (280 * sc)) * 0.22))
+            : 0;
+
         const sPatrol = PATROL_BASELINE;
-        const sHunt = bestPrey ? Math.max(0, Math.min(1.0, preyProximity * (1.0 - whaleUrgency) * hasIntactArm)) : 0;
-        const sFlee = threat ? Math.max(0, Math.min(1.0, whaleThreat * leadDistanceFactor * hasBoostCharge)) : 0;
+        const sHunt = bestPrey ? Math.max(0, Math.min(1.0, (preyProximity * (1.0 - whaleUrgency) + safeStrikeBonus) * hasIntactArm)) : 0;
+        const sCollectXp = bestOrb ? Math.max(0, Math.min(1.0, Math.min(1.0, xpProximity + 0.12) * (1.0 - whaleUrgency) + safeXpBonus)) : 0;
+        const sFlee = threat ? Math.max(0, Math.min(1.0, whaleThreat * leadDistanceFactor * hasBoostCharge * fleeRelevance)) : 0;
         const sHide = threat ? Math.max(0, Math.min(1.0, whaleThreat * pursuitFactor * coverAvailability)) : 0;
-        const sInk = (threat && !inkDone) ? Math.max(0, Math.min(1.0, whaleThreat * inInkRange * hasInk)) : 0;
+        const sInk = (threat && !inkDone) ? Math.max(0, Math.min(1.0, whaleThreat * inInkRange * hasInk * inkRelevance)) : 0;
 
         squid.aiScorePatrol = sPatrol;
         squid.aiScoreHunt = sHunt;
+        squid.aiScoreXp = sCollectXp;
         squid.aiScoreFlee = sFlee;
         squid.aiScoreHide = sHide;
         squid.aiScoreInk = sInk;
 
         const ePatrol = sPatrol + (prevAction === ACTIONS.PATROL ? INERTIA_BONUS : 0);
         const eHunt = sHunt + (prevAction === ACTIONS.HUNT_AMBUSH ? INERTIA_BONUS : 0);
+        const eXp = sCollectXp + (prevAction === ACTIONS.COLLECT_XP ? INERTIA_BONUS : 0);
         const eFlee = sFlee + (prevAction === ACTIONS.FLEE_BOOST ? (squid.isReorienting ? 0.30 : INERTIA_BONUS) : 0);
         const eHide = sHide + (prevAction === ACTIONS.HIDE_OBSTACLE ? INERTIA_BONUS : 0);
         const eInk = sInk + (inkActiveCommit ? 0.32 : 0);
@@ -387,6 +436,7 @@
         let bestScore = ePatrol;
 
         if (eHunt > bestScore) { bestScore = eHunt; chosen = ACTIONS.HUNT_AMBUSH; }
+        if (eXp > bestScore) { bestScore = eXp; chosen = ACTIONS.COLLECT_XP; }
         if (eFlee > bestScore) { bestScore = eFlee; chosen = ACTIONS.FLEE_BOOST; }
         if (eHide > bestScore) { bestScore = eHide; chosen = ACTIONS.HIDE_OBSTACLE; }
         if (eInk > bestScore) { bestScore = eInk; chosen = ACTIONS.INK_ESCAPE; }
@@ -398,6 +448,11 @@
             squid.aiTarget = bestPrey;
             squid.aiTargetX = (bestPrey.spine && bestPrey.spine[0]) ? bestPrey.spine[0].x : bestPrey.x;
             squid.aiTargetY = (bestPrey.spine && bestPrey.spine[0]) ? bestPrey.spine[0].y : bestPrey.y;
+            squid.aiCoverObstacle = bestObs;
+        } else if (chosen === ACTIONS.COLLECT_XP && bestOrb) {
+            squid.aiTarget = bestOrb;
+            squid.aiTargetX = bestOrb.x;
+            squid.aiTargetY = bestOrb.y;
             squid.aiCoverObstacle = bestObs;
         } else if (chosen === ACTIONS.HIDE_OBSTACLE) {
             squid.aiTarget = threat;
@@ -442,6 +497,9 @@
         if (squid.aiInkCooldown > 0) {
             squid.aiInkCooldown = Math.max(0, squid.aiInkCooldown - stepDt);
         }
+        if (squid.aiHuntDashCooldown > 0) {
+            squid.aiHuntDashCooldown = Math.max(0, squid.aiHuntDashCooldown - stepDt);
+        }
 
         // Check if current action needs immediate re-scoring (player turned invisible, finished ink burst, or target vanished)
         let forceRescore = false;
@@ -466,6 +524,11 @@
         } else if (squid.aiState === ACTIONS.HUNT_AMBUSH) {
             const t = squid.aiTarget;
             if (!t || t.isDead || (t._grabbedBySquid && t._grabbedBySquid !== squid)) {
+                forceRescore = true;
+            }
+        } else if (squid.aiState === ACTIONS.COLLECT_XP) {
+            const orb = squid.aiTarget;
+            if (!orb || orb.life <= 0) {
                 forceRescore = true;
             }
         } else if ((squid.aiState === ACTIONS.FLEE_BOOST || squid.aiState === ACTIONS.HIDE_OBSTACLE) && (!squid.aiTarget || squid.aiTarget.isDead)) {
@@ -571,14 +634,41 @@
             }
 
             const grabReach = 68 * sc;
-            if (!losBlocked && dPrey > grabReach * 1.15 && dPrey < 320 * sc && !squid.isBoostLocked && !squid.isBoosting && !squid._flippedForDash && squid.fuel >= squid.maxFuel * 0.45) {
-                if (typeof squid.dash === 'function') squid.dash(0.80);
+            const isGrabbingOrEating = Boolean(squid._grabState && squid._grabState.active);
+            if (isGrabbingOrEating) {
+                // Hold oral-first while pulling/consuming so the squid doesn't flip away from its own meal & XP orbs
+                squid.wantsBoost = false;
+                squid.aiBoostTimer = 0;
+            } else if (!losBlocked && dPrey > grabReach * 1.15 && dPrey < 320 * sc && (squid.aiHuntDashCooldown || 0) <= 0 && !squid.isBoostLocked && !squid.isBoosting && !squid._flippedForDash && squid.fuel >= squid.maxFuel * 0.45) {
+                if (typeof squid.dash === 'function' && squid.dash(1.05)) {
+                    squid.aiHuntDashCooldown = 1.65;
+                }
             } else if (dPrey <= grabReach * 1.15 || losBlocked) {
                 squid.wantsBoost = false;
                 squid.aiBoostTimer = 0;
             }
 
             const steered = steerAroundObstacles(squid, aimAng, obsList, null, maxArena);
+            squid.aiMoveAngle = steered;
+            if (!squid.isBoosting && !squid.isReorienting) {
+                squid.targetAngle = steered;
+            }
+            return;
+        }
+
+        if (action === ACTIONS.COLLECT_XP) {
+            if (squid.isHiding && typeof squid.exitHideState === 'function') squid.exitHideState();
+            squid.wantsInk = false;
+            squid.wantsBoost = false;
+            squid.aiBoostTimer = 0;
+
+            const orb = squid.aiTarget;
+            if (!orb || orb.life <= 0) return;
+            squid.aiTargetX = orb.x;
+            squid.aiTargetY = orb.y;
+
+            const rawAng = Math.atan2(orb.y - squid.y, orb.x - squid.x);
+            const steered = steerAroundObstacles(squid, rawAng, obsList, null, maxArena);
             squid.aiMoveAngle = steered;
             if (!squid.isBoosting && !squid.isReorienting) {
                 squid.targetAngle = steered;

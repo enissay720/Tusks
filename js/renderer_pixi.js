@@ -676,16 +676,18 @@
                 this.overlayManager.updateScreenOverlay(width, height, dt, pScreenX, pScreenY);
 
                 if (typeof this.overlayManager.updateDazeBlur === 'function') {
-                    const dazeStrength = (typeof this.overlayManager.getActiveDazeStrength === 'function')
-                        ? this.overlayManager.getActiveDazeStrength()
-                        : 0.0;
+                    const blurStrength = (typeof this.overlayManager.getActiveUnfocusedBlurStrength === 'function')
+                        ? this.overlayManager.getActiveUnfocusedBlurStrength()
+                        : ((typeof this.overlayManager.getActiveDazeStrength === 'function')
+                            ? this.overlayManager.getActiveDazeStrength()
+                            : 0.0);
                     this.overlayManager.updateDazeBlur(
                         this.movingObjectsLayer,
                         width,
                         height,
                         pScreenX,
                         pScreenY,
-                        dazeStrength,
+                        blurStrength,
                         this.app ? this.app.screen : null
                     );
                 }
