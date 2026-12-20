@@ -66,8 +66,8 @@ window.addEventListener('mousemove', (e) => {
 });
 window.addEventListener('mouseup', () => { isDraggingSettings = false; });
 
-// Unified 10-Tab Navigation (including Sound, FX & Shaders, and Performance)
-const allTabIds = ['Physics', 'Ragdolls', 'Particles', 'Spawn', 'Combat', 'Cosmetics', 'Modes', 'Sound', 'FxShaders', 'Performance'];
+// Unified 11-Tab Navigation (including Movement, Sound, FX & Shaders, and Performance)
+const allTabIds = ['Physics', 'Movement', 'Ragdolls', 'Particles', 'Spawn', 'Combat', 'Cosmetics', 'Modes', 'Sound', 'FxShaders', 'Performance'];
 function activateSettingsTab(tabId) {
     const btn = document.getElementById('tabBtn' + tabId);
     const content = document.getElementById('tabContent' + tabId);
@@ -210,6 +210,31 @@ if (elCbLeftStickArrow) {
         leftStickArrowEnabled = Boolean(e.target.checked);
     });
 }
+const elCbCustomMouseCursor = document.getElementById('cbCustomMouseCursor');
+if (elCbCustomMouseCursor) {
+    elCbCustomMouseCursor.addEventListener('change', (e) => {
+        customMouseCursorEnabled = Boolean(e.target.checked);
+    });
+}
+bindAdvSlider('slMouseAimIdleTimeout', 'valMouseAimIdleTimeout', v => mouseAimIdleTimeout = v, v => v.toFixed(3) + 's');
+bindAdvSlider('slMouseAimIdleTimeoutDb', 'valMouseAimIdleTimeoutDb', v => mouseAimIdleTimeoutDodgeball = v, _fSec2);
+bindAdvSlider('slMouseIdleDelay', 'valMouseIdleDelay', v => mouseIdleDelaySec = v, _fSec2);
+bindAdvSlider('slMouseFadeOut', 'valMouseFadeOut', v => mouseFadeOutSec = v, _fSec2);
+bindAdvSlider('slMouseFadeIn', 'valMouseFadeIn', v => mouseFadeInSec = v, _fSec2);
+bindAdvSlider('slMouseClickDarken', 'valMouseClickDarken', v => mouseClickDarkenFactor = v, _fX2);
+bindAdvSlider('slWasdSmoothRate', 'valWasdSmoothRate', v => wasdSmoothRate = v, v => v.toFixed(1) + '/s');
+bindAdvSlider('slGamepadMoveDz', 'valGamepadMoveDz', v => {
+    gamepadMoveDeadzone = v;
+    if (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.setDeadzones === 'function') {
+        InputManager.setDeadzones(gamepadMoveDeadzone, gamepadAimDeadzone);
+    }
+}, _f2);
+bindAdvSlider('slGamepadAimDz', 'valGamepadAimDz', v => {
+    gamepadAimDeadzone = v;
+    if (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.setDeadzones === 'function') {
+        InputManager.setDeadzones(gamepadMoveDeadzone, gamepadAimDeadzone);
+    }
+}, _f2);
 
 // Tab 1 Advanced Sliders
 bindAdvSlider('slAdvCruise', 'valAdvCruise', v => advCruiseSpeed = v, _fInt);

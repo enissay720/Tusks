@@ -21,10 +21,15 @@
     const MOUSE_IDLE_DELAY_SEC = 0.5;
     const MOUSE_FADE_OUT_SEC = 0.5;
     const MOUSE_FADE_IN_SEC = 0.1;
-    const MOUSE_AIM_IDLE_TIMEOUT_SEC = 0.1;
+    const MOUSE_AIM_IDLE_TIMEOUT_SEC = 0.355;
     const MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC = 2.0;
     const WASD_SMOOTH_RATE = 16.0;
     const WASD_SNAP_EPS = 0.01;
+
+    function _cfgNum(val, fallback, minVal) {
+        const n = (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+        return n < minVal ? minVal : n;
+    }
 
     // Single pre-allocated output state updated in place every frame (zero GC).
     const InputState = {
@@ -435,20 +440,24 @@
             _mouseIdleTimer += dt;
         }
 
+        const idleDelaySec = (typeof mouseIdleDelaySec !== 'undefined') ? _cfgNum(mouseIdleDelaySec, MOUSE_IDLE_DELAY_SEC, 0) : MOUSE_IDLE_DELAY_SEC;
+        const fadeOutSec = (typeof mouseFadeOutSec !== 'undefined') ? _cfgNum(mouseFadeOutSec, MOUSE_FADE_OUT_SEC, 0.01) : MOUSE_FADE_OUT_SEC;
+        const fadeInSec = (typeof mouseFadeInSec !== 'undefined') ? _cfgNum(mouseFadeInSec, MOUSE_FADE_IN_SEC, 0.01) : MOUSE_FADE_IN_SEC;
+
         if (_mouseFadingIn) {
             if (dt > 0) {
-                _cursorAlpha = Math.min(1.0, _cursorAlpha + dt / MOUSE_FADE_IN_SEC);
+                _cursorAlpha = Math.min(1.0, _cursorAlpha + dt / fadeInSec);
             }
             if (_cursorAlpha >= 1.0 - 1e-6) {
                 _cursorAlpha = 1.0;
                 _mouseFadingIn = false;
             }
-        } else if (hasKbmMove && _mouseIdleTimer >= MOUSE_IDLE_DELAY_SEC && dt > 0) {
+        } else if (hasKbmMove && _mouseIdleTimer >= idleDelaySec && dt > 0) {
             const prevTimer = _mouseIdleTimer - dt;
-            const effectiveFadeStart = prevTimer > MOUSE_IDLE_DELAY_SEC ? prevTimer : MOUSE_IDLE_DELAY_SEC;
+            const effectiveFadeStart = prevTimer > idleDelaySec ? prevTimer : idleDelaySec;
             const fadeDt = _mouseIdleTimer - effectiveFadeStart;
             if (fadeDt > 0) {
-                _cursorAlpha = Math.max(0.0, _cursorAlpha - fadeDt / MOUSE_FADE_OUT_SEC);
+                _cursorAlpha = Math.max(0.0, _cursorAlpha - fadeDt / fadeOutSec);
                 if (_cursorAlpha <= 1e-6) _cursorAlpha = 0.0;
             }
         }
@@ -492,7 +501,8 @@
             _smoothKeyMag = 0;
         } else {
             if (isAdvMode) {
-                const alpha = (dt > 0) ? (1 - Math.exp(-WASD_SMOOTH_RATE * dt)) : 1.0;
+                const smoothRate = (typeof wasdSmoothRate !== 'undefined') ? _cfgNum(wasdSmoothRate, WASD_SMOOTH_RATE, 1) : WASD_SMOOTH_RATE;
+                const alpha = (dt > 0) ? (1 - Math.exp(-smoothRate * dt)) : 1.0;
                 if (hasKbmMove) {
                     const targetAngle = Math.atan2(kbmMoveY, kbmMoveX);
                     if (_smoothKeyMag <= WASD_SNAP_EPS) {
@@ -561,10 +571,12 @@
         if (!_mouseAimActive) return false;
         const holdingDodgeball = Boolean(typeof player !== 'undefined' && player && player.isPlayer && !player.isDead && player.heldDodgeball);
         if (holdingDodgeball) {
-            return _mouseIdleTimer < MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC - 1e-9;
+            const dbTimeout = (typeof mouseAimIdleTimeoutDodgeball !== 'undefined') ? _cfgNum(mouseAimIdleTimeoutDodgeball, MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC, 0) : MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC;
+            return _mouseIdleTimer < dbTimeout - 1e-9;
         }
         if (_cursorAlpha <= 0.0) return false;
-        if (_mouseIdleTimer >= MOUSE_AIM_IDLE_TIMEOUT_SEC - 1e-9) return false;
+        const idleTimeout = (typeof mouseAimIdleTimeout !== 'undefined') ? _cfgNum(mouseAimIdleTimeout, MOUSE_AIM_IDLE_TIMEOUT_SEC, 0) : MOUSE_AIM_IDLE_TIMEOUT_SEC;
+        if (_mouseIdleTimer >= idleTimeout - 1e-9) return false;
         return true;
     }
 

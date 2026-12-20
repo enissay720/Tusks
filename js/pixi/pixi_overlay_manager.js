@@ -2215,11 +2215,14 @@
                 : ((inp.mouseY !== null && Number.isFinite(inp.mouseY)) ? inp.mouseY : NaN);
             const hasMouseCoords = Number.isFinite(mx) && Number.isFinite(my);
 
+            const customCursorEn = (typeof customMouseCursorEnabled === 'undefined') ? true : Boolean(customMouseCursorEnabled);
+            const clickDarkenFac = (typeof mouseClickDarkenFactor === 'number' && Number.isFinite(mouseClickDarkenFactor)) ? mouseClickDarkenFactor : 0.80;
+
             res.mouseCursorBaseColorHex = baseWhaleColor;
             res.mouseCursorDarkened = Boolean(inp.mouseDown);
-            res.mouseCursorTint = res.mouseCursorDarkened ? this._darkenHexColor(baseWhaleColor, 0.80) : baseWhaleColor;
-            res.mouseCursorHideSystem = Boolean(!isCustomMouseBlocked);
-            if (!isCustomMouseBlocked && usingKbmOrMouse && hasMouseCoords && effectiveMouseAlpha > 0.005) {
+            res.mouseCursorTint = res.mouseCursorDarkened ? this._darkenHexColor(baseWhaleColor, clickDarkenFac) : baseWhaleColor;
+            res.mouseCursorHideSystem = Boolean(customCursorEn && !isCustomMouseBlocked);
+            if (customCursorEn && !isCustomMouseBlocked && usingKbmOrMouse && hasMouseCoords && effectiveMouseAlpha > 0.005) {
                 res.mouseCursorVisible = true;
                 res.mouseCursorX = mx;
                 res.mouseCursorY = my;

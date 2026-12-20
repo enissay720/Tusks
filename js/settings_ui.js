@@ -80,29 +80,6 @@ ${_r("Base Speed Multiplier", "valSpeed", "1.0", "id=\"slSpeed\" min=\"0.5\" max
 ${_r("Inertia (Friction Drag)", "valFriction", "0.05", "id=\"slFriction\" min=\"0.01\" max=\"0.20\" step=\"0.01\" value=\"0.05\" class=\"w-full cursor-pointer\"")}
 <!-- Tusk Clash Bounce -->
 ${_r("Tusk Clash Bounce", "valBounce", "1.0", "id=\"slBounce\" min=\"0.2\" max=\"3.0\" step=\"0.1\" value=\"1.0\" class=\"w-full cursor-pointer\"")}
-<!-- Player Control Mode -->
-<div class="bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200 space-y-2">
-<div class="flex items-center justify-between gap-2">
-<label for="selControlMode" class="text-[11px] font-black uppercase tracking-wider text-emerald-950">Player Controls</label>
-<select id="selControlMode" data-config="controlMode" class="text-xs font-bold bg-white border border-emerald-300 rounded-lg px-2 py-1 text-emerald-900 cursor-pointer">
-<option value="simple">Simple (Classic)</option>
-<option value="advanced">Advanced (Twin-Stick)</option>
-</select>
-</div>
-<p class="text-[10px] text-emerald-900/80 leading-snug">Simple keeps classic perpetual forward swim. Advanced enables on-demand Left Stick / WASD travel, Right Stick aim, strafing, and reverse dash (AI bots stay on legacy steering).</p>
-<div class="grid grid-cols-2 gap-2 pt-1 border-t border-emerald-200/70">
-${_r("Strafe Swim", "valAdvSwimStrafe", "0.72x", "id=\"slAdvSwimStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.72\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
-${_r("Reverse Swim", "valAdvSwimBacktrack", "0.48x", "id=\"slAdvSwimBacktrack\" min=\"0.2\" max=\"0.9\" step=\"0.02\" value=\"0.48\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
-</div>
-<div class="grid grid-cols-2 gap-2">
-${_r("Strafe Dash", "valAdvDashStrafe", "0.68x", "id=\"slAdvDashStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.68\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
-${_r("Reverse Dash", "valAdvDashBacktrack", "1.00x", "id=\"slAdvDashBacktrack\" min=\"0.2\" max=\"1.0\" step=\"0.02\" value=\"1.00\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
-</div>
-<div class="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
-${_c("Terraria-Style Melee Controller Cursor", "id=\"cbControllerCursor\" data-config=\"controllerCursorEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-emerald-950\"")}
-${_c("Left Stick Direction Arrow", "id=\"cbLeftStickArrow\" data-config=\"leftStickArrowEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-emerald-950\"")}
-</div>
-</div>
 <!-- Advanced Movement & Hydrodynamics -->
 ${_ds("Advanced: Movement &amp; Hydrodynamics")}
 <div class="mt-3 pt-2.5 border-t border-slate-200 space-y-2.5">
@@ -1128,6 +1105,56 @@ ${_c("Electric Spark Arcs", "id=\"cbElectricSparksEnabled\" data-config=\"electr
 <span class="font-black block text-[11px] uppercase tracking-wider">Framerate Parity Architecture</span>
 <p class="text-[10.5px] stone-muted leading-snug">Velocity drag, particle decay, emitter rates, and spine kinematics are time-normalized against <code>dt</code>, with automatic physics substepping below 60 Hz so 30 FPS feels identical to 120+ FPS.</p>
 <p class="text-[10.5px] stone-muted leading-snug">Render backbuffer stays locked at 1.0x resolution with single-pass loop pacing (Pixi ticker disabled) for consistent low-latency frames.</p>
+</div>
+</div>
+<!-- Tab 11: Movement (Advanced Controls, Mouse Cursor, WASD Smoothing & Controller) -->
+<div id="tabContentMovement" class="space-y-3.5 hidden">
+<div class="bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200 space-y-2">
+<div class="flex items-center justify-between gap-2">
+<label for="selControlMode" class="text-[11px] font-black uppercase tracking-wider text-emerald-950">Player Controls</label>
+<select id="selControlMode" data-config="controlMode" class="text-xs font-bold bg-white border border-emerald-300 rounded-lg px-2 py-1 text-emerald-900 cursor-pointer">
+<option value="simple">Simple (Classic)</option>
+<option value="advanced">Advanced (Twin-Stick)</option>
+</select>
+</div>
+<p class="text-[10px] text-emerald-900/80 leading-snug">Simple keeps classic perpetual forward swim. Advanced enables on-demand Left Stick / WASD travel, Right Stick / mouse aim, strafing, and reverse dash (AI bots stay on legacy steering).</p>
+<div class="grid grid-cols-2 gap-2 pt-1 border-t border-emerald-200/70">
+${_r("Strafe Swim", "valAdvSwimStrafe", "0.72x", "id=\"slAdvSwimStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.72\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Reverse Swim", "valAdvSwimBacktrack", "0.48x", "id=\"slAdvSwimBacktrack\" min=\"0.2\" max=\"0.9\" step=\"0.02\" value=\"0.48\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<div class="grid grid-cols-2 gap-2">
+${_r("Strafe Dash", "valAdvDashStrafe", "0.68x", "id=\"slAdvDashStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.68\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Reverse Dash", "valAdvDashBacktrack", "1.00x", "id=\"slAdvDashBacktrack\" min=\"0.2\" max=\"1.0\" step=\"0.02\" value=\"1.00\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+</div>
+<div class="stone-card p-3 space-y-2.5">
+<span class="font-black block text-[11px] uppercase tracking-wider">Advanced Mouse Aim &amp; Cursor</span>
+${_c("Custom In-Game Mouse Cursor", "id=\"cbCustomMouseCursor\" data-config=\"customMouseCursorEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-gray-800\"")}
+<div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-400/35">
+${_r("Ignore Mouse After", "valMouseAimIdleTimeout", "0.355s", "id=\"slMouseAimIdleTimeout\" min=\"0.05\" max=\"2.00\" step=\"0.005\" value=\"0.355\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Ignore (Dodgeball)", "valMouseAimIdleTimeoutDb", "2.00s", "id=\"slMouseAimIdleTimeoutDb\" min=\"0.10\" max=\"5.00\" step=\"0.05\" value=\"2.00\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<div class="grid grid-cols-2 gap-2">
+${_r("Cursor Idle Delay", "valMouseIdleDelay", "0.50s", "id=\"slMouseIdleDelay\" min=\"0.00\" max=\"3.00\" step=\"0.05\" value=\"0.50\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Cursor Fade Out", "valMouseFadeOut", "0.50s", "id=\"slMouseFadeOut\" min=\"0.05\" max=\"2.00\" step=\"0.05\" value=\"0.50\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<div class="grid grid-cols-2 gap-2">
+${_r("Cursor Fade In", "valMouseFadeIn", "0.10s", "id=\"slMouseFadeIn\" min=\"0.02\" max=\"1.00\" step=\"0.02\" value=\"0.10\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Click Darken Tint", "valMouseClickDarken", "0.80x", "id=\"slMouseClickDarken\" min=\"0.50\" max=\"1.00\" step=\"0.02\" value=\"0.80\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<p class="text-[10px] stone-muted leading-snug">After the ignore timeout with no mouse movement, the whale steers strictly with WASD (matching controller Left Stick only). Custom mouse fades out automatically when a dodgeball or harpoon reticle is shown.</p>
+</div>
+<div class="stone-card p-3 space-y-2.5">
+<span class="font-black block text-[11px] uppercase tracking-wider">Keyboard &amp; Controller</span>
+${_r("WASD Smoothing Rate", "valWasdSmoothRate", "16.0/s", "id=\"slWasdSmoothRate\" min=\"4.0\" max=\"40.0\" step=\"0.5\" value=\"16.0\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+<div class="grid grid-cols-2 gap-2">
+${_r("Left Stick Deadzone", "valGamepadMoveDz", "0.16", "id=\"slGamepadMoveDz\" min=\"0.00\" max=\"0.50\" step=\"0.01\" value=\"0.16\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Right Stick Deadzone", "valGamepadAimDz", "0.18", "id=\"slGamepadAimDz\" min=\"0.00\" max=\"0.50\" step=\"0.01\" value=\"0.18\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<div class="pt-1.5 border-t border-slate-400/35 space-y-1.5">
+${_c("Terraria-Style Melee Controller Cursor", "id=\"cbControllerCursor\" data-config=\"controllerCursorEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-gray-800\"")}
+${_c("Left Stick Direction Arrow", "id=\"cbLeftStickArrow\" data-config=\"leftStickArrowEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-gray-800\"")}
+</div>
 </div>
 </div>
 </div>`;

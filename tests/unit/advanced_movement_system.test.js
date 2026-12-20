@@ -868,13 +868,14 @@ function registerTests(ctx) {
             InputManager.poll(0.016);
             testAssert(InputManager.isMouseAimActive() === true && InputManager.state.cursorAlpha === 1.0, 'Mouse move activates mouse aim with cursorAlpha = 1.0');
 
-            // Hold W with no mouse movement: whale ignores mouse after 0.1s while cursor stays opaque until 0.5s
+            // Hold W with no mouse movement: whale ignores mouse after default 0.355s while cursor stays opaque until 0.5s
             emit('keydown', { code: 'KeyW' });
-            for (let i = 0; i < 9; i++) InputManager.poll(0.01);
-            testAssert(InputManager.isMouseAimActive() === true && InputManager.state.cursorAlpha === 1.0, 'Mouse aim remains active before 0.1s idle');
-            InputManager.poll(0.01);
-            testAssert(InputManager.isMouseAimActive() === false && InputManager.state.cursorAlpha === 1.0, 'Whale ignores mouse after 0.1s idle while cursor stays opaque (1.0)');
-            for (let i = 0; i < 39; i++) InputManager.poll(0.01);
+            for (let i = 0; i < 35; i++) InputManager.poll(0.01);
+            testAssert(InputManager.isMouseAimActive() === true && InputManager.state.cursorAlpha === 1.0, 'Mouse aim remains active at 0.35s idle (before 0.355s default)');
+            InputManager.poll(0.005);
+            testAssert(InputManager.isMouseAimActive() === false && InputManager.state.cursorAlpha === 1.0, 'Whale ignores mouse after 0.355s default idle while cursor stays opaque (1.0)');
+            InputManager.poll(0.005);
+            for (let i = 0; i < 13; i++) InputManager.poll(0.01);
             testAssert(InputManager.state.cursorAlpha === 1.0, 'Cursor remains fully opaque (1.0) after 0.49s of W with idle mouse');
 
             // Advance to 0.75s total -> cursorAlpha ~= 0.5
@@ -1119,6 +1120,35 @@ function registerTests(ctx) {
             emit('keyup', { code: 'KeyW' });
             for (let i = 0; i < 25; i++) InputManager.poll(0.016);
             testAssert(InputManager.state.moveMag === 0 && InputManager.state.moveX === 0 && InputManager.state.moveY === 0, 'Releasing WASD snaps smoothed magnitude cleanly to 0');
+
+            // 5. Movement tab UI & dynamic config integration
+            const htmlTabs = (typeof renderSettingsTabsHtml === 'function') ? renderSettingsTabsHtml() : '';
+            testAssert(
+                Array.isArray(allTabIds) && allTabIds.includes('Movement')
+                && htmlTabs.includes('id="tabContentMovement"')
+                && htmlTabs.includes('id="slMouseAimIdleTimeout"')
+                && htmlTabs.includes('value="0.355"')
+                && htmlTabs.includes('id="slMouseAimIdleTimeoutDb"')
+                && htmlTabs.includes('id="cbCustomMouseCursor"')
+                && htmlTabs.includes('id="slMouseIdleDelay"')
+                && htmlTabs.includes('id="slMouseFadeOut"')
+                && htmlTabs.includes('id="slMouseFadeIn"')
+                && htmlTabs.includes('id="slMouseClickDarken"')
+                && htmlTabs.includes('id="slWasdSmoothRate"')
+                && htmlTabs.includes('id="slGamepadMoveDz"')
+                && htmlTabs.includes('id="slGamepadAimDz"'),
+                'Movement tab registers all Advanced Movement configurable controls with 0.355s default mouse ignore timeout'
+            );
+            const prevTimeout = mouseAimIdleTimeout;
+            player = null;
+            mouseAimIdleTimeout = 0.12;
+            emit('mousemove', { clientX: 610, clientY: 305 });
+            InputManager.poll(0.01);
+            for (let i = 0; i < 11; i++) InputManager.poll(0.01);
+            testAssert(InputManager.isMouseAimActive() === true, 'Configured mouseAimIdleTimeout keeps aim active before threshold');
+            InputManager.poll(0.01);
+            testAssert(InputManager.isMouseAimActive() === false, 'Configured mouseAimIdleTimeout ignores mouse immediately at threshold');
+            mouseAimIdleTimeout = prevTimeout;
         } finally {
             window.addEventListener = prevAdd;
             window.removeEventListener = prevRem;

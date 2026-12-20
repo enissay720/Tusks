@@ -304,6 +304,16 @@ let advDashStrafeMulti = 0.68;
 let advDashBacktrackMulti = 1.0;
 let controllerCursorEnabled = true;
 let leftStickArrowEnabled = true;
+let customMouseCursorEnabled = true;
+let mouseAimIdleTimeout = 0.355;
+let mouseAimIdleTimeoutDodgeball = 2.0;
+let mouseIdleDelaySec = 0.5;
+let mouseFadeOutSec = 0.5;
+let mouseFadeInSec = 0.1;
+let mouseClickDarkenFactor = 0.80;
+let wasdSmoothRate = 16.0;
+let gamepadMoveDeadzone = 0.16;
+let gamepadAimDeadzone = 0.18;
 
 // Advanced AI, Difficulty & Hotline
 let aiDifficulty = 'advanced'; // 'advanced', 'simple'
@@ -1304,6 +1314,9 @@ window.ConfigRegistry = {
                 if (typeof cosmeticsPlayerCape !== 'undefined') player.visualVariant.capeType = cosmeticsPlayerCape;
             }
             if (typeof advMothershipActiveCap !== 'undefined') advMothershipDronePool = advMothershipActiveCap;
+            if (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.setDeadzones === 'function') {
+                InputManager.setDeadzones(gamepadMoveDeadzone, gamepadAimDeadzone);
+            }
             if (typeof refreshAllLiveEntitiesStats === 'function') refreshAllLiveEntitiesStats();
         } catch (e) {}
 
@@ -1425,6 +1438,16 @@ R.register('advDashStrafeMulti', 'slAdvDashStrafe', 0.68, 'float');
 R.register('advDashBacktrackMulti', 'slAdvDashBacktrack', 1.0, 'float');
 R.register('controllerCursorEnabled', 'cbControllerCursor', true, 'bool');
 R.register('leftStickArrowEnabled', 'cbLeftStickArrow', true, 'bool');
+R.register('customMouseCursorEnabled', 'cbCustomMouseCursor', true, 'bool');
+R.register('mouseAimIdleTimeout', 'slMouseAimIdleTimeout', 0.355, 'float');
+R.register('mouseAimIdleTimeoutDodgeball', 'slMouseAimIdleTimeoutDb', 2.0, 'float');
+R.register('mouseIdleDelaySec', 'slMouseIdleDelay', 0.5, 'float');
+R.register('mouseFadeOutSec', 'slMouseFadeOut', 0.5, 'float');
+R.register('mouseFadeInSec', 'slMouseFadeIn', 0.1, 'float');
+R.register('mouseClickDarkenFactor', 'slMouseClickDarken', 0.80, 'float');
+R.register('wasdSmoothRate', 'slWasdSmoothRate', 16.0, 'float');
+R.register('gamepadMoveDeadzone', 'slGamepadMoveDz', 0.16, 'float');
+R.register('gamepadAimDeadzone', 'slGamepadAimDz', 0.18, 'float');
 R.register('advAggroLimit', 'slAdvAggro', 3, 'int');
 R.register('advVisionDist', 'slAdvVisDist', 820, 'float');
 R.register('advVisionCone', 'slAdvVisCone', 360, 'float');
