@@ -226,7 +226,7 @@ let globalBaseSpeed = 1.0;
 let globalFriction = 0.05;
 let globalBounce = 1.0;
 let ragdollCollisionsOn = false;
-let ragdollLifetimeSetting = 3.0;
+let ragdollLifetimeSetting = 1.0;
 let ragdollSpinSetting = 1.0;
 let cheatInvincible = false;
 let cheatInfiniteDashes = false;
@@ -295,6 +295,15 @@ let advTurnSpeedNormal = 5.4;
 let advTurnSpeedDash = 7.2;
 let advSpeedCap = 680;
 let advMaxSpineBend = 0.42;
+
+// Player Control Mode & Twin-Stick Alignment Multipliers
+let controlMode = 'simple'; // 'simple' | 'advanced'
+let advSwimStrafeMulti = 0.72;
+let advSwimBacktrackMulti = 0.48;
+let advDashStrafeMulti = 0.68;
+let advDashBacktrackMulti = 1.0;
+let controllerCursorEnabled = true;
+let leftStickArrowEnabled = true;
 
 // Advanced AI, Difficulty & Hotline
 let aiDifficulty = 'advanced'; // 'advanced', 'simple'
@@ -499,6 +508,8 @@ let waterWarpEnabled = true;         // Light Warp / Refraction enabled by defau
 let waterWarpStrength = 0.50;        // 50% default (re-scaled: 50% equals original 10% distortion)
 let waterWarpSpeed = 1.0;
 let waterWarpFrequency = 1.0;
+let entityBlurAmount = 0.0;         // Steady soft blur on moving entities (0% default; configurable in FX & Shaders)
+let environmentBlurAmount = 0.0;    // Steady soft blur on terrain, props & foliage (0% default; configurable in FX & Shaders)
 
 // Bioluminescent Lighting & Bloom (pixi-filters GlowFilter)
 let pointLightBloomStrength = 0.85; // Light bloom multiplier
@@ -554,7 +565,435 @@ function rollWeightedArchetype() {
 // Universal Dynamic Config Engine (Clean Integrated Registry)
 window.ConfigRegistry = {
     version: '1.4.4',
+    AUTO_CONFIG_KEY: 'narwhale_auto_config_v1',
+    SCHEMA_VERSION: 1,
+    SAVE_DEBOUNCE_MS: 180,
     bindings: new Map(),
+    _isHydrating: false,
+    _saveTimer: null,
+    _savePending: false,
+    _lifecycleBound: false,
+    _hydrated: false,
+    autoState: null,
+
+    _getStorage() {
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage) return localStorage;
+            if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+        } catch (e) {}
+        return null;
+    },
+
+    _parseBool(val) {
+        if (typeof val === 'boolean') return val;
+        if (typeof val === 'string') {
+            const s = val.trim().toLowerCase();
+            if (s === 'false' || s === '0' || s === '' || s === 'off' || s === 'no' || s === 'null' || s === 'undefined') {
+                return false;
+            }
+            return true;
+        }
+        return Boolean(val);
+    },
+
+    _isButtonElement(el) {
+        if (!el) return false;
+        const tag = (typeof el.tagName === 'string') ? el.tagName.toUpperCase() : '';
+        if (tag === 'BUTTON') return true;
+        const t = (typeof el.type === 'string') ? el.type.toLowerCase() : '';
+        return t === 'button' || t === 'submit' || t === 'reset';
+    },
+
+    _syncCheatToggleButtons() {
+        const readVar = (name) => {
+            try {
+                if (typeof window !== 'undefined' && typeof window.eval === 'function') {
+                    return Boolean(window.eval(name));
+                }
+                return Boolean((1, eval)(name));
+            } catch (e) {
+                return Boolean(typeof window !== 'undefined' && window[name]);
+            }
+        };
+        if (typeof document === 'undefined' || !document.getElementById) return;
+        const invBtn = document.getElementById('btnCheatInvincible');
+        if (invBtn) {
+            const on = readVar('cheatInvincible');
+            invBtn.innerText = `God Mode: ${on ? 'ON' : 'OFF'}`;
+            invBtn.className = on
+                ? 'stone-btn-amber w-full py-1.5 px-2 text-center'
+                : 'stone-btn w-full py-1.5 px-2 text-center';
+        }
+        const infBtn = document.getElementById('btnCheatInfDash');
+        if (infBtn) {
+            const on = readVar('cheatInfiniteDashes');
+            infBtn.innerText = `Infinite Dashes: ${on ? 'ON' : 'OFF'}`;
+            infBtn.className = on
+                ? 'stone-btn-amber w-full py-1.5 px-2 text-center'
+                : 'stone-btn w-full py-1.5 px-2 text-center';
+        }
+    },
+
+    _mapSizeToLabel(size) {
+        if (size === 'small' || size === 'medium' || size === 'large') return size;
+        const n = Number(size);
+        if (n === 2200) return 'small';
+        if (n === 4800) return 'large';
+        return 'medium';
+    },
+
+    _labelToMapSize(label) {
+        if (typeof label === 'number' && !Number.isNaN(label) && label > 0) return label;
+        if (label === 'small') return 2200;
+        if (label === 'large') return 4800;
+        return 3400;
+    },
+
+    _normalizeGroundChoice(theme) {
+        if (theme === 'sand' || theme === 'sand_light') return 'sand';
+        if (theme === 'blank' || theme === 'default') return 'blank';
+        return theme || 'sand';
+    },
+
+    getDefaultPayload() {
+        const defaultPayload = {
+            version: this.version,
+            timestamp: new Date().toISOString(),
+            variables: {},
+            domControls: {}
+        };
+
+        for (const [varName, meta] of this.bindings.entries()) {
+            defaultPayload.variables[varName] = meta.defaultValue;
+            defaultPayload[varName] = meta.defaultValue;
+            if (meta.elementId) {
+                const uiVal = (meta.transform && meta.transform.toUI) ? meta.transform.toUI(meta.defaultValue) : meta.defaultValue;
+                defaultPayload.domControls[meta.elementId] = uiVal;
+            }
+        }
+
+        // Non-primary mirror controls (all primary defaults are derived from R.register above)
+        defaultPayload.domControls['mmSelAiDifficulty'] = 'advanced';
+        return defaultPayload;
+    },
+
+    getDefaultAutoState() {
+        const getDef = (k, fallback) => this.bindings.has(k) ? this.bindings.get(k).defaultValue : fallback;
+        return {
+            schemaVersion: this.SCHEMA_VERSION,
+            updatedAt: 0,
+            bootupCompleted: false,
+            bootupChoices: {
+                uiTheme: getDef('uiTheme', 'pretty'),
+                menuBgTheme: getDef('menuBgTheme', 'light'),
+                groundTheme: this._normalizeGroundChoice(getDef('arenaTheme', 'sand_light')),
+                effectsEnabled: Boolean(getDef('siltDisturbanceEnabled', true) && getDef('dashBubblesEnabled', true)),
+                controlMode: getDef('controlMode', 'simple')
+            },
+            modeState: {
+                currentMode: getDef('currentMode', 'HARVEST'),
+                mapSize: this._mapSizeToLabel(getDef('ARENA_SIZE', 3400)),
+                aiByMode: {
+                    ffa: { bots: getDef('targetCountFFA', 9) },
+                    tdm: { friendly: getDef('targetFriendlyTDM', 4), enemy: getDef('targetEnemyTDM', 5) },
+                    dodgeball: { friendly: 3, enemy: 3 },
+                    harvest: { bots: 6 },
+                    infection: { bots: 8 }
+                }
+            },
+            registrySnapshot: {
+                variables: {},
+                domControls: {}
+            }
+        };
+    },
+
+    ensureAutoState() {
+        if (!this.autoState || typeof this.autoState !== 'object') {
+            this.autoState = this.getDefaultAutoState();
+        }
+        if (!this.autoState.bootupChoices) {
+            this.autoState.bootupChoices = this.getDefaultAutoState().bootupChoices;
+        }
+        if (!this.autoState.modeState) {
+            this.autoState.modeState = this.getDefaultAutoState().modeState;
+        }
+        if (!this.autoState.modeState.aiByMode) {
+            this.autoState.modeState.aiByMode = this.getDefaultAutoState().modeState.aiByMode;
+        }
+        return this.autoState;
+    },
+
+    bindAutoSaveLifecycle() {
+        if (this._lifecycleBound) return;
+        this._lifecycleBound = true;
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('beforeunload', () => {
+                if (this._savePending) this.flushAutoConfigSave();
+            });
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden && this._savePending) this.flushAutoConfigSave();
+            });
+        }
+    },
+
+    loadAutoConfigRaw() {
+        const storage = this._getStorage();
+        if (!storage) return null;
+        try {
+            const raw = storage.getItem(this.AUTO_CONFIG_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+            if (parsed.schemaVersion !== this.SCHEMA_VERSION) return null;
+            return parsed;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    buildAutoConfigPayload() {
+        const state = this.ensureAutoState();
+        const snapshot = this.exportAll();
+        const aiCopy = {};
+        const srcAi = state.modeState.aiByMode || {};
+        const aiKeys = Object.keys(srcAi);
+        for (let i = 0; i < aiKeys.length; i++) {
+            const k = aiKeys[i];
+            if (srcAi[k] && typeof srcAi[k] === 'object') {
+                aiCopy[k] = Object.assign({}, srcAi[k]);
+            }
+        }
+        return {
+            schemaVersion: this.SCHEMA_VERSION,
+            updatedAt: Date.now(),
+            bootupCompleted: Boolean(state.bootupCompleted),
+            bootupChoices: Object.assign({}, state.bootupChoices),
+            modeState: {
+                currentMode: state.modeState.currentMode,
+                mapSize: state.modeState.mapSize,
+                aiByMode: aiCopy
+            },
+            registrySnapshot: {
+                variables: snapshot.variables || {},
+                domControls: snapshot.domControls || {}
+            }
+        };
+    },
+
+    flushAutoConfigSave() {
+        if (this._saveTimer !== null) {
+            if (typeof clearTimeout === 'function') {
+                clearTimeout(this._saveTimer);
+            }
+            this._saveTimer = null;
+        }
+        this._savePending = false;
+        const storage = this._getStorage();
+        if (!storage) return null;
+        try {
+            const payload = this.buildAutoConfigPayload();
+            this.autoState.updatedAt = payload.updatedAt;
+            this.autoState.registrySnapshot = payload.registrySnapshot;
+            storage.setItem(this.AUTO_CONFIG_KEY, JSON.stringify(payload));
+            return payload;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    saveAutoConfig(opts) {
+        if (this._isHydrating && !(opts && opts.force)) return false;
+        this.bindAutoSaveLifecycle();
+        this._savePending = true;
+        if (opts && opts.immediate) {
+            this.flushAutoConfigSave();
+            return true;
+        }
+        if (this._saveTimer !== null && typeof clearTimeout === 'function') {
+            clearTimeout(this._saveTimer);
+            this._saveTimer = null;
+        }
+        if (typeof setTimeout === 'function') {
+            this._saveTimer = setTimeout(() => {
+                this._saveTimer = null;
+                this.flushAutoConfigSave();
+            }, this.SAVE_DEBOUNCE_MS);
+        }
+        return true;
+    },
+
+    updateBootupChoice(key, value, immediate = true) {
+        if (this._isHydrating) return;
+        const state = this.ensureAutoState();
+        state.bootupChoices[key] = value;
+        this.saveAutoConfig({ immediate: Boolean(immediate) });
+    },
+
+    setBootupCompleted(completed, immediate = true) {
+        if (this._isHydrating) return;
+        const state = this.ensureAutoState();
+        state.bootupCompleted = Boolean(completed);
+        this.saveAutoConfig({ immediate: Boolean(immediate) });
+    },
+
+    updateModeAiCount(mode, counts, immediate = false) {
+        if (this._isHydrating || !counts || typeof counts !== 'object') return;
+        const state = this.ensureAutoState();
+        const modeKey = String(mode || 'ffa').toLowerCase();
+        if (!state.modeState.aiByMode[modeKey] || typeof state.modeState.aiByMode[modeKey] !== 'object') {
+            state.modeState.aiByMode[modeKey] = {};
+        }
+        const target = state.modeState.aiByMode[modeKey];
+        const keys = Object.keys(counts);
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            const n = Number(counts[k]);
+            if (!Number.isNaN(n)) target[k] = Math.round(n);
+        }
+        this.saveAutoConfig({ immediate: Boolean(immediate) });
+    },
+
+    getModeAiCounts(mode) {
+        const state = this.ensureAutoState();
+        const modeKey = String(mode || '').toLowerCase();
+        const entry = state.modeState.aiByMode[modeKey];
+        return (entry && typeof entry === 'object') ? entry : null;
+    },
+
+    updateModeState(patch, immediate = true) {
+        if (this._isHydrating || !patch || typeof patch !== 'object') return;
+        const state = this.ensureAutoState();
+        if (patch.currentMode !== undefined && patch.currentMode !== null) {
+            state.modeState.currentMode = String(patch.currentMode);
+        }
+        if (patch.mapSize !== undefined && patch.mapSize !== null) {
+            state.modeState.mapSize = this._mapSizeToLabel(patch.mapSize);
+        }
+        this.saveAutoConfig({ immediate: Boolean(immediate) });
+    },
+
+    applySavedBootupChoices() {
+        const state = this.ensureAutoState();
+        const c = state.bootupChoices;
+        if (!c) return;
+        if (typeof applyUITheme === 'function' && c.uiTheme !== undefined) {
+            applyUITheme(c.uiTheme);
+        }
+        if (typeof applyMenuBgTheme === 'function' && c.menuBgTheme !== undefined) {
+            applyMenuBgTheme(c.menuBgTheme);
+        }
+        if (typeof applyGroundTheme === 'function' && c.groundTheme !== undefined) {
+            applyGroundTheme(c.groundTheme);
+        }
+        if (typeof applyEffectsTheme === 'function' && c.effectsEnabled !== undefined) {
+            applyEffectsTheme(Boolean(c.effectsEnabled));
+        }
+        if (typeof applyControlMode === 'function' && c.controlMode !== undefined) {
+            applyControlMode(c.controlMode);
+        }
+    },
+
+    hydrateAutoConfig() {
+        this.bindAutoSaveLifecycle();
+        const defaults = this.getDefaultPayload();
+        const defaultState = this.getDefaultAutoState();
+        const saved = this.loadAutoConfigRaw();
+
+        if (!saved) {
+            this.autoState = defaultState;
+            this._hydrated = true;
+            return { restored: false, state: this.autoState };
+        }
+
+        const mergedState = defaultState;
+        const mergedPayload = {
+            version: defaults.version,
+            timestamp: defaults.timestamp,
+            variables: Object.assign({}, defaults.variables),
+            domControls: Object.assign({}, defaults.domControls)
+        };
+
+        mergedState.updatedAt = Number(saved.updatedAt) || 0;
+        mergedState.bootupCompleted = Boolean(saved.bootupCompleted);
+        if (saved.bootupChoices && typeof saved.bootupChoices === 'object') {
+            Object.assign(mergedState.bootupChoices, saved.bootupChoices);
+        }
+        if (saved.modeState && typeof saved.modeState === 'object') {
+            if (typeof saved.modeState.currentMode === 'string' && saved.modeState.currentMode) {
+                mergedState.modeState.currentMode = saved.modeState.currentMode;
+            }
+            if (saved.modeState.mapSize !== undefined && saved.modeState.mapSize !== null) {
+                mergedState.modeState.mapSize = this._mapSizeToLabel(saved.modeState.mapSize);
+            }
+            if (saved.modeState.aiByMode && typeof saved.modeState.aiByMode === 'object') {
+                const aiKeys = Object.keys(saved.modeState.aiByMode);
+                for (let i = 0; i < aiKeys.length; i++) {
+                    const k = aiKeys[i];
+                    const val = saved.modeState.aiByMode[k];
+                    if (val && typeof val === 'object') {
+                        mergedState.modeState.aiByMode[k] = Object.assign({}, mergedState.modeState.aiByMode[k], val);
+                    }
+                }
+            }
+        }
+        if (saved.registrySnapshot && typeof saved.registrySnapshot === 'object') {
+            if (saved.registrySnapshot.variables && typeof saved.registrySnapshot.variables === 'object') {
+                Object.assign(mergedPayload.variables, saved.registrySnapshot.variables);
+            }
+            if (saved.registrySnapshot.domControls && typeof saved.registrySnapshot.domControls === 'object') {
+                Object.assign(mergedPayload.domControls, saved.registrySnapshot.domControls);
+            }
+            mergedState.registrySnapshot = {
+                variables: Object.assign({}, mergedPayload.variables),
+                domControls: Object.assign({}, mergedPayload.domControls)
+            };
+        }
+
+        // Prevent default domControls entries from clobbering bound variables synced in Loop 1 of importAll()
+        for (const [, meta] of this.bindings.entries()) {
+            if (meta.elementId && mergedPayload.variables[meta.varName] !== undefined) {
+                const savedDom = saved && saved.registrySnapshot && saved.registrySnapshot.domControls;
+                if (!savedDom || savedDom[meta.elementId] === undefined) {
+                    delete mergedPayload.domControls[meta.elementId];
+                }
+            }
+        }
+
+        // Heal older auto-configs where <button>.value = false coerced to "false" -> Boolean("false") === true
+        // and never auto-enable player cheats across reloads/updates.
+        mergedPayload.variables.cheatInvincible = false;
+        mergedPayload.variables.cheatInfiniteDashes = false;
+        mergedPayload.cheatInvincible = false;
+        mergedPayload.cheatInfiniteDashes = false;
+        delete mergedPayload.domControls.btnCheatInvincible;
+        delete mergedPayload.domControls.btnCheatInfDash;
+        if (mergedState.registrySnapshot && mergedState.registrySnapshot.variables) {
+            mergedState.registrySnapshot.variables.cheatInvincible = false;
+            mergedState.registrySnapshot.variables.cheatInfiniteDashes = false;
+        }
+        if (mergedState.registrySnapshot && mergedState.registrySnapshot.domControls) {
+            delete mergedState.registrySnapshot.domControls.btnCheatInvincible;
+            delete mergedState.registrySnapshot.domControls.btnCheatInfDash;
+        }
+
+        const prevHydrating = this._isHydrating;
+        this._isHydrating = true;
+        try {
+            this.autoState = mergedState;
+            this.importAll(mergedPayload);
+            if (saved && saved.bootupChoices) {
+                this.applySavedBootupChoices();
+            }
+            this._hydrated = true;
+        } finally {
+            this._isHydrating = prevHydrating;
+        }
+
+        return { restored: true, state: this.autoState };
+    },
 
     register(varName, elementId, defaultValue, type = 'float', transform = null) {
         this.bindings.set(varName, { varName, elementId, defaultValue, type, transform });
@@ -597,7 +1036,7 @@ window.ConfigRegistry = {
             let currentVal;
             if (meta.elementId) {
                 const el = document.getElementById(meta.elementId);
-                if (el) {
+                if (el && !this._isButtonElement(el)) {
                     const rawUI = el.type === 'checkbox' ? Boolean(el.checked) : (el.type === 'range' || el.type === 'number' ? parseFloat(el.value) : el.value);
                     if (rawUI !== undefined && rawUI !== null && !Number.isNaN(rawUI)) {
                         currentVal = (meta.transform && meta.transform.fromUI) ? meta.transform.fromUI(rawUI) : rawUI;
@@ -616,6 +1055,16 @@ window.ConfigRegistry = {
                 }
             }
             if (currentVal === undefined) currentVal = meta.defaultValue;
+            if (currentVal !== undefined && currentVal !== null) {
+                if (meta.type === 'bool') currentVal = this._parseBool(currentVal);
+                else if (meta.type === 'int') {
+                    const n = Number(currentVal);
+                    if (!Number.isNaN(n)) currentVal = Math.round(n);
+                } else if (meta.type === 'float') {
+                    const n = Number(currentVal);
+                    if (!Number.isNaN(n)) currentVal = n;
+                } else if (meta.type === 'string') currentVal = String(currentVal);
+            }
             payload[varName] = currentVal;
             payload.variables[varName] = currentVal;
         }
@@ -658,8 +1107,9 @@ window.ConfigRegistry = {
 
         const syncElement = (el, uiValue) => {
             if (!el || uiValue === undefined || uiValue === null) return;
+            if (this._isButtonElement(el)) return;
             if (el.type === 'checkbox') {
-                el.checked = Boolean(uiValue);
+                el.checked = this._parseBool(uiValue);
                 dispatchDomEvent(el, 'input');
                 dispatchDomEvent(el, 'change');
             } else {
@@ -677,7 +1127,7 @@ window.ConfigRegistry = {
             }
             if (incomingVal === undefined) continue;
 
-            if (meta.type === 'bool') incomingVal = Boolean(incomingVal);
+            if (meta.type === 'bool') incomingVal = this._parseBool(incomingVal);
             else if (meta.type === 'int') incomingVal = Math.round(Number(incomingVal));
             else if (meta.type === 'float') incomingVal = Number(incomingVal);
             else if (meta.type === 'string') incomingVal = String(incomingVal);
@@ -728,43 +1178,50 @@ window.ConfigRegistry = {
         if (typeof updatePerfCapReadout === 'function') {
             updatePerfCapReadout();
         }
+        this._syncCheatToggleButtons();
 
         // UI & Ground Theme synchronization (Cobblestone & Sea UI is universal)
-        const activeUITheme = varsSource.uiTheme !== undefined ? varsSource.uiTheme : (domSource.selUITheme || 'pretty');
-        if (typeof applyUITheme === 'function') {
-            applyUITheme(activeUITheme);
-        } else if (typeof document !== 'undefined' && document.body) {
-            document.body.classList.add('ui-theme-pretty');
-            document.body.classList.remove('ui-theme-classic');
-        }
-
-        const activeMenuBgTheme = varsSource.menuBgTheme !== undefined ? varsSource.menuBgTheme : (domSource.selMenuBgTheme || 'light');
-        if (typeof applyMenuBgTheme === 'function') {
-            applyMenuBgTheme(activeMenuBgTheme);
-        } else if (typeof document !== 'undefined' && document.body) {
-            if (activeMenuBgTheme === 'dark') {
-                document.body.classList.add('menu-bg-dark');
-                document.body.classList.remove('menu-bg-light');
-            } else {
-                document.body.classList.add('menu-bg-light');
-                document.body.classList.remove('menu-bg-dark');
+        if (varsSource.uiTheme !== undefined || domSource.selUITheme !== undefined) {
+            const activeUITheme = varsSource.uiTheme !== undefined ? varsSource.uiTheme : domSource.selUITheme;
+            if (typeof applyUITheme === 'function') {
+                applyUITheme(activeUITheme);
+            } else if (typeof document !== 'undefined' && document.body) {
+                document.body.classList.add('ui-theme-pretty');
+                document.body.classList.remove('ui-theme-classic');
             }
         }
 
-        const activeArenaTheme = varsSource.arenaTheme !== undefined ? varsSource.arenaTheme : (domSource.selArenaTheme || 'sand_light');
-        if (typeof applyGroundTheme === 'function') {
-            applyGroundTheme(activeArenaTheme);
-        } else {
-            try {
-                if (typeof window !== 'undefined' && typeof window.eval === 'function') {
-                    window.eval(`arenaTheme = ${JSON.stringify(activeArenaTheme)}`);
+        if (varsSource.menuBgTheme !== undefined || domSource.selMenuBgTheme !== undefined) {
+            const activeMenuBgTheme = varsSource.menuBgTheme !== undefined ? varsSource.menuBgTheme : domSource.selMenuBgTheme;
+            if (typeof applyMenuBgTheme === 'function') {
+                applyMenuBgTheme(activeMenuBgTheme);
+            } else if (typeof document !== 'undefined' && document.body) {
+                if (activeMenuBgTheme === 'dark') {
+                    document.body.classList.add('menu-bg-dark');
+                    document.body.classList.remove('menu-bg-light');
                 } else {
-                    (1, eval)(`arenaTheme = ${JSON.stringify(activeArenaTheme)}`);
+                    document.body.classList.add('menu-bg-light');
+                    document.body.classList.remove('menu-bg-dark');
                 }
-            } catch (e) {
-                if (typeof window !== 'undefined') window.arenaTheme = activeArenaTheme;
             }
-            if (typeof rebuildDecorSpatialIndex === 'function') rebuildDecorSpatialIndex();
+        }
+
+        if (varsSource.arenaTheme !== undefined || domSource.selArenaTheme !== undefined) {
+            const activeArenaTheme = varsSource.arenaTheme !== undefined ? varsSource.arenaTheme : domSource.selArenaTheme;
+            if (typeof applyGroundTheme === 'function') {
+                applyGroundTheme(activeArenaTheme);
+            } else {
+                try {
+                    if (typeof window !== 'undefined' && typeof window.eval === 'function') {
+                        window.eval(`arenaTheme = ${JSON.stringify(activeArenaTheme)}`);
+                    } else {
+                        (1, eval)(`arenaTheme = ${JSON.stringify(activeArenaTheme)}`);
+                    }
+                } catch (e) {
+                    if (typeof window !== 'undefined') window.arenaTheme = activeArenaTheme;
+                }
+                if (typeof rebuildDecorSpatialIndex === 'function') rebuildDecorSpatialIndex();
+            }
         }
 
         if (varsSource.aiDifficulty !== undefined || domSource.selAiDifficulty !== undefined || domSource.mmSelAiDifficulty !== undefined) {
@@ -854,40 +1311,59 @@ window.ConfigRegistry = {
     },
 
     resetToDefaults() {
-        const defaultPayload = {
-            version: this.version,
-            timestamp: new Date().toISOString(),
-            variables: {},
-            domControls: {}
-        };
+        if (this._saveTimer !== null) {
+            if (typeof clearTimeout === 'function') clearTimeout(this._saveTimer);
+            this._saveTimer = null;
+        }
+        this._savePending = false;
 
-        for (const [varName, meta] of this.bindings.entries()) {
-            defaultPayload.variables[varName] = meta.defaultValue;
-            defaultPayload[varName] = meta.defaultValue;
-            if (meta.elementId) {
-                const uiVal = (meta.transform && meta.transform.toUI) ? meta.transform.toUI(meta.defaultValue) : meta.defaultValue;
-                defaultPayload.domControls[meta.elementId] = uiVal;
-            }
+        const defaultPayload = this.getDefaultPayload();
+        const prevHydrating = this._isHydrating;
+        this._isHydrating = true;
+        try {
+            this.importAll(defaultPayload);
+            this.autoState = this.getDefaultAutoState();
+            this._hydrated = true;
+        } finally {
+            this._isHydrating = prevHydrating;
         }
 
-        // Non-primary mirror controls (all primary defaults are derived from R.register above)
-        defaultPayload.domControls['mmSelAiDifficulty'] = 'advanced';
-
-        this.importAll(defaultPayload);
-
-        try {
-            if (typeof localStorage !== 'undefined') {
-                localStorage.setItem('narwhal_config', JSON.stringify(defaultPayload));
-                localStorage.setItem('narwhale_ui_theme', 'classic');
-                localStorage.setItem('narwhale_menu_bg_theme', 'dark');
-                localStorage.setItem('narwhale_arena_theme', 'sand_light');
-                localStorage.setItem('narwhale_effects_enabled', 'true');
-            }
-        } catch (e) {}
+        const storage = this._getStorage();
+        if (storage) {
+            try {
+                if (typeof storage.removeItem === 'function') {
+                    storage.removeItem(this.AUTO_CONFIG_KEY);
+                }
+                storage.setItem('narwhal_config', JSON.stringify(defaultPayload));
+                storage.setItem('narwhale_ui_theme', 'pretty');
+                storage.setItem('narwhale_menu_bg_theme', 'light');
+                storage.setItem('narwhale_arena_theme', 'sand_light');
+                storage.setItem('narwhale_effects_enabled', 'true');
+                storage.setItem('narwhale_control_mode', 'simple');
+            } catch (e) {}
+        }
 
         return defaultPayload;
     }
 };
+
+function saveAutoConfig(opts) {
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    return reg ? reg.saveAutoConfig(opts) : false;
+}
+function flushAutoConfigSave() {
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    return reg ? reg.flushAutoConfigSave() : null;
+}
+function hydrateAutoConfig() {
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    return reg ? reg.hydrateAutoConfig() : null;
+}
+if (typeof window !== 'undefined') {
+    window.saveAutoConfig = saveAutoConfig;
+    window.flushAutoConfigSave = flushAutoConfigSave;
+    window.hydrateAutoConfig = hydrateAutoConfig;
+}
 
 // Register all engine variables with the ConfigRegistry
 const R = window.ConfigRegistry;
@@ -913,7 +1389,7 @@ R.register('globalBaseSpeed', 'slSpeed', 1.0, 'float');
 R.register('globalFriction', 'slFriction', 0.05, 'float');
 R.register('globalBounce', 'slBounce', 1.0, 'float');
 R.register('ragdollCollisionsOn', 'cbRagdoll', false, 'bool');
-R.register('ragdollLifetimeSetting', 'slRagdollLife', 3.0, 'float');
+R.register('ragdollLifetimeSetting', 'slRagdollLife', 1.0, 'float');
 R.register('ragdollSpinSetting', 'slRagdollSpin', 1.0, 'float');
 R.register('cheatInvincible', 'btnCheatInvincible', false, 'bool');
 R.register('cheatInfiniteDashes', 'btnCheatInfDash', false, 'bool');
@@ -942,6 +1418,13 @@ R.register('advTurnSpeedNormal', 'slAdvTurnNorm', 5.4, 'float');
 R.register('advTurnSpeedDash', 'slAdvTurnDash', 7.2, 'float');
 R.register('advSpeedCap', 'slAdvSpeedCap', 680, 'float');
 R.register('advMaxSpineBend', 'slAdvSpineBend', 0.42, 'float');
+R.register('controlMode', 'selControlMode', 'simple', 'string');
+R.register('advSwimStrafeMulti', 'slAdvSwimStrafe', 0.72, 'float');
+R.register('advSwimBacktrackMulti', 'slAdvSwimBacktrack', 0.48, 'float');
+R.register('advDashStrafeMulti', 'slAdvDashStrafe', 0.68, 'float');
+R.register('advDashBacktrackMulti', 'slAdvDashBacktrack', 1.0, 'float');
+R.register('controllerCursorEnabled', 'cbControllerCursor', true, 'bool');
+R.register('leftStickArrowEnabled', 'cbLeftStickArrow', true, 'bool');
 R.register('advAggroLimit', 'slAdvAggro', 3, 'int');
 R.register('advVisionDist', 'slAdvVisDist', 820, 'float');
 R.register('advVisionCone', 'slAdvVisCone', 360, 'float');
@@ -1204,6 +1687,8 @@ R.register('cameraShakeEnabled', 'cbCameraShakeEnabled', false, 'bool');
 R.register('cameraShakeIntensity', 'slCameraShakeIntensity', 1.0, 'float');
 R.register('waterFiltersEnabled', 'cbWaterFiltersEnabled', true, 'bool');
 R.register('waterShockwavesEnabled', 'cbWaterShockwavesEnabled', false, 'bool');
+R.register('entityBlurAmount', 'slEntityBlurAmount', 0.0, 'float');
+R.register('environmentBlurAmount', 'slEnvironmentBlurAmount', 0.0, 'float');
 R.register('pointLightBloomStrength', 'slPointLightBloomStrength', 0.85, 'float');
 R.register('anglerBulbGlowEnabled', 'cbAnglerBulbGlowEnabled', true, 'bool');
 R.register('roboBeaconGlowEnabled', 'cbRoboBeaconGlowEnabled', true, 'bool');
@@ -1274,6 +1759,9 @@ if (btnImport && fileInput) {
                     try {
                         if (typeof localStorage !== 'undefined') {
                             localStorage.setItem('narwhal_config', JSON.stringify(parsed));
+                        }
+                        if (typeof window.ConfigRegistry.saveAutoConfig === 'function') {
+                            window.ConfigRegistry.saveAutoConfig({ immediate: true });
                         }
                     } catch (err) {}
                     if (btnImport) {

@@ -576,3 +576,63 @@ body.menu-bg-dark .bootup-choice-card:hover {
     filter: none !important;
     animation: dodgeball-prompt-flash 0.7s infinite;
 }
+
+/* Dodgeball Gamepad "A" Button Prompt (Mossy Carved-Stone Glossy Disc, 1.0s cycle / 0.5s held down) */
+@keyframes dodgeball-pad-a-press {
+    0%, 44% {
+        transform: translateY(0px) scale(1);
+        filter: brightness(1) drop-shadow(0 3px 0 #052e16) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5));
+    }
+    48%, 98% {
+        transform: translateY(3px) scale(0.92);
+        filter: brightness(0.76) drop-shadow(0 0.5px 0 #052e16) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+    }
+    100% {
+        transform: translateY(0px) scale(1);
+        filter: brightness(1) drop-shadow(0 3px 0 #052e16) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5));
+    }
+}
+
+.dodgeball-control-prompt-pad {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    animation: none !important;
+}
+
+.dodgeball-control-prompt-pad.hidden {
+    display: none;
+}
+
+.dodgeball-prompt-flash-text {
+    color: #ffffff !important;
+    -webkit-text-stroke: 1.5px #000000;
+    text-stroke: 1.5px #000000;
+    paint-order: stroke fill;
+    text-shadow: none !important;
+    filter: none !important;
+    animation: dodgeball-prompt-flash 0.7s infinite;
+}
+
+.dodgeball-pad-a-socket {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    flex-shrink: 0;
+}
+
+.dodgeball-pad-a-btn {
+    width: 34px;
+    height: 34px;
+    display: block;
+    overflow: visible;
+    transform-origin: center center;
+    will-change: transform, filter;
+    animation: dodgeball-pad-a-press 1.0s ease-in-out infinite;
+}

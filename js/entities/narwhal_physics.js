@@ -1,4 +1,15 @@
 // Narwhal Tick Physics Update, Antenna & Spine Kinematics
+const _advIntentScratch = {
+    active: false,
+    moveX: 0, moveY: 0, moveMag: 0, moveAngle: 0,
+    hasMove: false, hasAim: false, aimAngle: 0,
+    alignDot: 1, swimAlignMulti: 1, dashAlignMulti: 1,
+    shouldRotateInPlace: false, shouldRealignToMove: false,
+    isStrafing: false, isBacktracking: false, isPivoting: false, isClassicSteer: false,
+    dashPressed: false, dashJustPressed: false,
+    primaryPressed: false, secondaryPressed: false
+};
+
 Narwhal.prototype.update = function(dt) {
     this.updateTick = (this.updateTick || 0) + 1;
     if (this.isRobo && (typeof this.fuel !== 'number' || typeof this.maxFuel !== 'number')) {
@@ -119,10 +130,31 @@ Narwhal.prototype.update = function(dt) {
             }
         }
 
-        // Dynamic Pupil Tracking: Cursor for Player, Closest Whale for AI
+        // Dynamic Pupil Tracking: Twin-stick (RS overrides LS) in Advanced Gamepad Mode, Cursor for KB/M, Closest Whale for AI
         let targetX = 0, targetY = 0, hasTarget = false;
         if (this.isPlayer) {
-            if (typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+            const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+            const isAdvMode = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.isAdvancedControlMode === 'function')
+                ? MovementSystem.isAdvancedControlMode()
+                : (typeof controlMode !== 'undefined' && controlMode === 'advanced');
+            const useAdvMoveLook = Boolean(
+                isAdvMode && inp && (
+                    inp.activeDevice === 'gamepad'
+                    || (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && !InputManager.isMouseAimActive())
+                    || (!this.heldDodgeball && inp.cursorAlpha !== undefined && inp.cursorAlpha <= 0.0)
+                )
+            );
+            if (useAdvMoveLook) {
+                if ((inp.aimMag || 0) > 0.001) {
+                    targetX = this.x + inp.aimX * 200;
+                    targetY = this.y + inp.aimY * 200;
+                    hasTarget = true;
+                } else if ((inp.moveMag || 0) > 0.001) {
+                    targetX = this.x + inp.moveX * 200;
+                    targetY = this.y + inp.moveY * 200;
+                    hasTarget = true;
+                }
+            } else if (typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
                 targetX = mouse.x + camera.x;
                 targetY = mouse.y + camera.y;
                 hasTarget = true;
@@ -268,8 +300,18 @@ Narwhal.prototype.update = function(dt) {
         const angularSpeed = dt > 0 ? (dAng / dt) : 0;
         this.lastDodgeballAngle = this.angle;
 
+        // In Advanced Mode, Right Stick or active mouse aiming charges the held dodgeball (Left Stick / WASD-only turning does not).
+        const _dbAdvInp = (this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode() && typeof InputManager !== 'undefined' && InputManager)
+            ? InputManager.state
+            : null;
+        const _dbMouseAimCharging = Boolean(
+            _dbAdvInp && _dbAdvInp.activeDevice === 'kbm'
+            && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive()
+        );
+        const _canSpinCharge = _dbAdvInp ? ((_dbAdvInp.aimMag || 0) > 0.001 || _dbMouseAimCharging) : true;
+
         // Tight fast spinning threshold
-        if (angularSpeed >= 1.8) {
+        if (_canSpinCharge && angularSpeed >= 1.8) {
             const spinIntensity = Math.min(1.0, (angularSpeed - 1.8) / 4.2);
             this.heldDodgeball.spinCharge = Math.min(1.0, this.heldDodgeball.spinCharge + (0.35 + 0.65 * spinIntensity) * dt * 0.85);
             this.dodgeballBarFade = Math.min(1.0, (this.dodgeballBarFade || 0) + dt / 0.35);
@@ -305,6 +347,10 @@ Narwhal.prototype.update = function(dt) {
                 }
             }
         }
+        // Mark active fast spin for Dodgeball.stepHeldTrail() (world-space curved trail once charge > 0.50)
+        const isSpinningFastForDb = Boolean(angularSpeed >= 1.8);
+        this.heldDodgeball._dbIsSpinningFast = isSpinningFastForDb;
+        this.heldDodgeball._heldTrailEmitting = Boolean(this.heldDodgeball.spinCharge > 0.50 && isSpinningFastForDb);
         this._lastTrackedDbCharge = this.heldDodgeball.spinCharge || 0;
     } else if (this.dodgeballBarFade > 0) {
         // After firing or releasing: energy bar follows thrown ball and fades out 30% faster (2.6/s vs 2.0/s)
@@ -615,6 +661,7 @@ Narwhal.prototype.update = function(dt) {
         if (this.retractTimer <= 0) {
             this.isRetracting = false;
             this.isRmbDashing = false;
+            this._hasAdvDashVector = false;
             this.retractSettleTimer = (typeof advRetractSettleDuration !== 'undefined' ? advRetractSettleDuration : 0.28);
             this.postDashBubbleTimer = postDashBubbleDuration;
             if (siltDisturbanceEnabled && siltTriggerDashEnd) {
@@ -637,14 +684,126 @@ Narwhal.prototype.update = function(dt) {
     }
 
     if (this.isPlayer) {
-        const worldMouseX = mouse.x + camera.x;
-        const worldMouseY = mouse.y + camera.y;
-        this.targetAngle = angleBetween(this.x, this.y, worldMouseX, worldMouseY);
+        const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+        const advIntent = (typeof MovementSystem !== 'undefined' && MovementSystem)
+            ? MovementSystem.resolvePlayerMovementIntent(this, inp, _advIntentScratch)
+            : null;
+        const isAdvPlayer = Boolean(advIntent && advIntent.active);
 
-        if (this.isHarpoonWhale) {
+        if (isAdvPlayer) {
+            this._advMoveActive = true;
+            this._advMoveMag = advIntent.moveMag;
+            this._advMoveX = advIntent.moveX;
+            this._advMoveY = advIntent.moveY;
+            this._advMoveAngle = advIntent.moveAngle;
+            this._advAlignDot = advIntent.alignDot;
+            this._advSwimAlignMulti = advIntent.swimAlignMulti;
+            this._advDashAlignMulti = advIntent.dashAlignMulti;
+            this._advIsPivoting = advIntent.isPivoting;
+            this._advIsStrafing = advIntent.isStrafing;
+            this._advIsBacktracking = advIntent.isBacktracking;
+            this._advIsClassicSteer = advIntent.isClassicSteer;
+
+            if (advIntent.hasAim) {
+                this.targetAngle = advIntent.aimAngle;
+            } else if (inp && inp.activeDevice === 'kbm' && typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive() && (Boolean(this.heldDodgeball) || inp.cursorAlpha === undefined || inp.cursorAlpha > 0.0) && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+                this.targetAngle = angleBetween(this.x, this.y, mouse.x + camera.x, mouse.y + camera.y);
+            } else if (advIntent.hasMove) {
+                // Smoothly realign head and body to Left Stick when Right Stick is released
+                this.targetAngle = advIntent.moveAngle;
+            } else {
+                // Both sticks neutral: hold current heading while drifting to a stop
+                this.targetAngle = this.angle;
+            }
+        } else {
+            this._advMoveActive = false;
+            this._advMoveMag = 1.0;
+            this._advAlignDot = 1.0;
+            this._advSwimAlignMulti = 1.0;
+            this._advDashAlignMulti = 1.0;
+            this._advIsPivoting = false;
+            this._advIsStrafing = false;
+            this._advIsBacktracking = false;
+            this._advIsClassicSteer = false;
+            this._hasAdvDashVector = false;
+
+            const worldMouseX = mouse.x + camera.x;
+            const worldMouseY = mouse.y + camera.y;
+            this.targetAngle = angleBetween(this.x, this.y, worldMouseX, worldMouseY);
+        }
+
+        const isAdvGamepad = Boolean(isAdvPlayer && inp && inp.activeDevice === 'gamepad');
+        const effectiveDashPressed = isAdvPlayer ? Boolean(isInputDashing || advIntent.dashPressed) : Boolean(isInputDashing); // LT / Space / LMB = Boost / Dash
+        const effectiveUsePressed = isAdvPlayer ? Boolean(advIntent.primaryPressed) : false; // RT = Use / Shoot
+        const effectiveRetractPressed = isAdvPlayer ? Boolean(isInputRetracting || advIntent.secondaryPressed) : Boolean(isInputRetracting);
+
+        if (this.isHarpoonWhale && isAdvGamepad) {
+            // Advanced Gamepad Harpoon Controls: RT = Shoot / Retract Harpoon, LT = Boost Thrusters (no mode toggle needed)
+            const rtPressed = effectiveUsePressed;
+            if (rtPressed && !this._prevRtDown && !this.isDead && this.disorientTimer <= 0) {
+                if (this.harpoon) {
+                    if (this.harpoon.isDocked) {
+                        this.harpoon.fire();
+                    } else if (typeof this.harpoon.canRetract === 'function' ? this.harpoon.canRetract() : true) {
+                        this.harpoon.retract();
+                    }
+                }
+            }
+            this._prevRtDown = rtPressed;
+            this._prevRmbDown = effectiveRetractPressed;
+            this._prevLmbDown = effectiveDashPressed;
+
+            const wantsBoost = Boolean(effectiveDashPressed && this.rmbDashBufferTimer <= 0);
+            if (wantsBoost && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0) && ((this.isPlayer && cheatInfiniteDashes) || this.fuel > 0)) {
+                this.isBoosting = true;
+                this.isDashing = true;
+                this.isRetroBoosting = false;
+                this.isRoboProtecting = false;
+
+                const healingPenalty = this.getDynamicHealingMultiplier();
+                const thrust = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * this.speedMulti * globalBaseSpeed * healingPenalty;
+                this.vx += Math.cos(this.angle) * thrust * dt;
+                this.vy += Math.sin(this.angle) * thrust * dt;
+
+                const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
+                const curSpd = Math.hypot(this.vx, this.vy);
+                if (curSpd > maxSpd) {
+                    const s = maxSpd / curSpd;
+                    this.vx *= s;
+                    this.vy *= s;
+                }
+
+                if (!(this.isPlayer && cheatInfiniteDashes)) {
+                    this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    if (this.fuel <= 0) {
+                        this.fuel = 0;
+                        this.boostLockoutTimer = 2.0;
+                        this.isBoosting = false;
+                        this.isDashing = false;
+                    }
+                }
+
+                if (typeof sfx !== 'undefined' && sfx && typeof sfx.playRoboBoost === 'function') {
+                    sfx.playRoboBoost();
+                }
+            } else {
+                this.isBoosting = false;
+                this.isDashing = false;
+                this.isRoboProtecting = false;
+                if (this.fuel < this.maxFuel) {
+                    const dynamicHealingMulti = this.getDynamicHealingMultiplier();
+                    const factionRegenMulti = this.getFactionRegenMultiplier();
+                    const dazedRegenMulti = this.getDazedDashRegenMultiplier();
+                    const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
+                    this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
+                    this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                }
+            }
+        } else if (this.isHarpoonWhale) {
             // Harpoon Whale Controls:
             // RMB: switches between 'BOOST' and 'SHOOT' mode
-            const rmbPressed = Boolean(isInputRetracting);
+            const rmbPressed = effectiveRetractPressed;
             if (rmbPressed && !this._prevRmbDown && !this.isDead) {
                 this.harpoonMode = (this.harpoonMode === 'SHOOT' ? 'BOOST' : 'SHOOT');
                 if (typeof sfx !== 'undefined' && sfx && typeof sfx.playTuskLock === 'function') {
@@ -655,12 +814,12 @@ Narwhal.prototype.update = function(dt) {
 
             if (this.harpoonMode === 'SHOOT') {
                 // Shoot Mode:
-                // LMB click: fires harpoon if docked; retracts harpoon if away!
+                // LMB click / primary: fires harpoon if docked; retracts harpoon if away!
                 this.isBoosting = false;
                 this.isDashing = false;
                 this.isRoboProtecting = false;
 
-                const lmbPressed = Boolean(isInputDashing);
+                const lmbPressed = effectiveDashPressed;
                 if (lmbPressed && !this._prevLmbDown && !this.isDead && this.disorientTimer <= 0) {
                     if (this.harpoon) {
                         if (this.harpoon.isDocked) {
@@ -683,12 +842,12 @@ Narwhal.prototype.update = function(dt) {
                 }
             } else {
                 // Boost Mode:
-                // LMB triggers Robo boost thrusters! Harpoon stays docked as active tusk.
-                this._prevLmbDown = Boolean(isInputDashing);
-                const wantsBoost = Boolean(isInputDashing && this.rmbDashBufferTimer <= 0);
+                // LMB / Dash triggers Robo boost thrusters! Harpoon stays docked as active tusk.
+                this._prevLmbDown = effectiveDashPressed;
+                const wantsBoost = Boolean(effectiveDashPressed && this.rmbDashBufferTimer <= 0);
 
                 // If harpoon was away when switching to boost mode, clicking LMB also retracts it (if ready)
-                if (isInputDashing && this.harpoon && !this.harpoon.isDocked && (typeof this.harpoon.canRetract === 'function' ? this.harpoon.canRetract() : true)) {
+                if (effectiveDashPressed && this.harpoon && !this.harpoon.isDocked && (typeof this.harpoon.canRetract === 'function' ? this.harpoon.canRetract() : true)) {
                     this.harpoon.retract();
                 }
 
@@ -740,8 +899,8 @@ Narwhal.prototype.update = function(dt) {
                 }
             }
         } else if (this.isRobo) {
-            const wantsBoost = Boolean(isInputDashing && this.rmbDashBufferTimer <= 0);
-            const wantsRetro = Boolean(isInputRetracting && this.lmbDashBufferTimer <= 0);
+            const wantsBoost = Boolean(effectiveDashPressed && this.rmbDashBufferTimer <= 0);
+            const wantsRetro = Boolean(effectiveRetractPressed && this.lmbDashBufferTimer <= 0);
 
             if (wantsBoost && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0) && ((this.isPlayer && cheatInfiniteDashes) || this.fuel > 0)) {
                 this.isBoosting = true;
@@ -817,12 +976,42 @@ Narwhal.prototype.update = function(dt) {
                 }
             }
         } else {
-            if (isInputDashing && this.rmbDashBufferTimer <= 0) this.dash();
-            if (isInputRetracting && this.lmbDashBufferTimer <= 0) this.retract();
+            if (isAdvGamepad && this.heldDodgeball) {
+                // Dodgeball on Gamepad: RT shoots/throws ball, LT boosts/dashes without throwing!
+                if (effectiveUsePressed && !this._prevRtDown && !this.isDead) {
+                    this.throwHeldDodgeball();
+                }
+                this._prevRtDown = effectiveUsePressed;
+                if (effectiveDashPressed && this.rmbDashBufferTimer <= 0) {
+                    this.dash(true);
+                }
+            } else {
+                if (isAdvPlayer && this.heldDodgeball && effectiveUsePressed && !this._prevRtDown && !this.isDead) {
+                    this.throwHeldDodgeball();
+                }
+                this._prevRtDown = effectiveUsePressed;
+                if (effectiveDashPressed && this.rmbDashBufferTimer <= 0) {
+                    this.dash(Boolean(isAdvGamepad && this.heldDodgeball));
+                }
+            }
+            if (effectiveRetractPressed && this.lmbDashBufferTimer <= 0) {
+                if (isAdvPlayer && !isAdvGamepad && this.heldDodgeball) {
+                    // Advanced KB/M holding a dodgeball: RMB performs a normal directional dash (which becomes a reverse dash when moving opposite aim) without throwing the ball.
+                    this.dash(true);
+                } else {
+                    this.retract();
+                }
+            }
         }
 
         const factionTurnMulti = this.getFactionTurnSpeedMultiplier();
-        const dashTurnMulti = this.getDashTurnMultiplier();
+        let dashTurnMulti = this.getDashTurnMultiplier();
+        if (this.isDashing && this._advIsClassicSteer && this._hasAdvDashVector && dashTurnMulti < 1.0) {
+            const dashAngle = Math.atan2(this._dashDirY || 0, this._dashDirX !== undefined ? this._dashDirX : 1);
+            if (Math.abs(normalizeAngle(dashAngle - this.angle)) > 0.15) {
+                dashTurnMulti = 1.0;
+            }
+        }
         const dazedTurnMulti = this.getDazedTurnMultiplier();
         const dynamicSpeedMulti = this.getDynamicSpeedTurnMultiplier();
 
@@ -840,6 +1029,11 @@ Narwhal.prototype.update = function(dt) {
             }
         }
     } else {
+        this._advMoveActive = false;
+        this._advIsPivoting = false;
+        this._advIsStrafing = false;
+        this._advIsBacktracking = false;
+        this._hasAdvDashVector = false;
         this.updateAI(dt);
 
         if (!this._isEvacuatingMine && (this.isRobo || (this.archetype && (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER')))) {
@@ -1028,8 +1222,40 @@ Narwhal.prototype.update = function(dt) {
         this.vy = 0;
         this.isDashing = false;
         this.dashWindupTimer = 0;
+    } else if (this.isPlayer && this._advMoveActive && this.isRetracting && this._hasAdvDashVector && !isPlayerRoboProtecting) {
+        const revMulti = (this._dashAlignMulti !== undefined) ? this._dashAlignMulti : 1.0;
+        const revDashThrust = advDashThrust * factionDashMulti * revMulti * this.speedMulti * globalBaseSpeed * dynamicHealingMulti * factionAccelMulti * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti;
+        this.vx += (this._dashDirX || -Math.cos(this.angle)) * revDashThrust * dt;
+        this.vy += (this._dashDirY || -Math.sin(this.angle)) * revDashThrust * dt;
     } else if (!this.isRetracting && !this.isNoAI && !isPlayerRoboProtecting) {
-        if (this.isDashing || curSpeed < cruiseMaxSpeed) {
+        if (this.isPlayer && this._advMoveActive) {
+            if (this.isDashing) {
+                const useClassicFwd = !this._hasAdvDashVector;
+                const ddx = useClassicFwd ? Math.cos(this.angle) : (this._dashDirX !== undefined ? this._dashDirX : Math.cos(this.angle));
+                const ddy = useClassicFwd ? Math.sin(this.angle) : (this._dashDirY !== undefined ? this._dashDirY : Math.sin(this.angle));
+                const dMulti = useClassicFwd ? 1.0 : (this._dashAlignMulti !== undefined ? this._dashAlignMulti : 1.0);
+                this.vx += ddx * forwardThrust * dMulti * dt;
+                this.vy += ddy * forwardThrust * dMulti * dt;
+            } else if (this._advMoveMag > 0.001) {
+                if (this._advIsClassicSteer) {
+                    // Left Stick only: behave strictly like classic forward steering along this.angle (zero strafing)
+                    const advMaxSpeed = cruiseMaxSpeed * this._advMoveMag;
+                    if (curSpeed < advMaxSpeed) {
+                        const moveThrust = forwardThrust * this._advMoveMag;
+                        this.vx += Math.cos(this.angle) * moveThrust * dt;
+                        this.vy += Math.sin(this.angle) * moveThrust * dt;
+                    }
+                } else {
+                    const advMaxSpeed = cruiseMaxSpeed * this._advMoveMag * (this._advSwimAlignMulti || 1.0);
+                    if (curSpeed < advMaxSpeed) {
+                        const moveThrust = forwardThrust * this._advMoveMag * (this._advSwimAlignMulti || 1.0);
+                        this.vx += this._advMoveX * moveThrust * dt;
+                        this.vy += this._advMoveY * moveThrust * dt;
+                    }
+                }
+            }
+            // When neutral in Advanced Mode, apply zero propulsion thrust so waterDrag glides whale to idle drift.
+        } else if (this.isDashing || curSpeed < cruiseMaxSpeed) {
             this.vx += Math.cos(this.angle) * forwardThrust * dt;
             this.vy += Math.sin(this.angle) * forwardThrust * dt;
         }
@@ -1193,7 +1419,16 @@ Narwhal.prototype.updateSpine = function(dt) {
     this.nodes[0].angle = this.angle;
 
     const currentSpeed = Math.hypot(this.vx, this.vy);
-    if (dt > 0) this.swimPhase += dt * (currentSpeed * 0.04 + 3.0);
+    const isAdvAnim = Boolean(this.isPlayer && this._advMoveActive);
+    const advMoveMag = isAdvAnim ? Math.max(0, Math.min(1, this._advMoveMag || 0)) : 1.0;
+    const advAlign = isAdvAnim ? (this._advAlignDot !== undefined ? this._advAlignDot : 1.0) : 1.0;
+    const waveDir = (isAdvAnim && advAlign < -0.15) ? -0.65 : 1.0;
+    if (dt > 0) {
+        const phaseRate = isAdvAnim
+            ? (currentSpeed * 0.04 + 0.8 + advMoveMag * 2.2) * waveDir
+            : (currentSpeed * 0.04 + 3.0);
+        this.swimPhase += dt * phaseRate;
+    }
     const maxBend = this.isMothership ? 0.35 : advMaxSpineBend;
 
     for (let i = 1; i < this.nodes.length; i++) {
@@ -1216,8 +1451,13 @@ Narwhal.prototype.updateSpine = function(dt) {
 
         if (dt > 0 && i >= 2) {
             const swayRatio = (i - 1) / Math.max(1, this.nodes.length - 1);
-            const swayMag = swayRatio * (currentSpeed > 40 ? 1.5 : 0.5);
-            let sway = Math.sin(this.swimPhase - i * 0.45) * swayMag;
+            let swayMag = swayRatio * (currentSpeed > 40 ? 1.5 : 0.5);
+            if (isAdvAnim) {
+                const activity = Math.max(advMoveMag, Math.min(1, currentSpeed / 220));
+                swayMag = swayRatio * (0.18 + activity * 1.32) * (advAlign < -0.15 ? 0.78 : 1.0);
+            }
+            const phaseOffset = (isAdvAnim && advAlign < -0.15) ? -i * 0.45 : i * 0.45;
+            let sway = Math.sin(this.swimPhase - phaseOffset) * swayMag;
 
             // Harpoon Thrashing Panic Animation (active for 2.0s when speared)
             // Smooth harmonic traveling undulation down the spine (less violent, natural distress wave)

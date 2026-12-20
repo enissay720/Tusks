@@ -539,11 +539,16 @@ HarpoonProjectile.prototype.getReticleState = function(camera) {
 
     // The reticle only goes as far as the max range from the player (stops following mouse past max range)
     const maxRange = this.maxRange || HARPOON_DEFAULT_MAX_RANGE;
-    const targetWorldDist = Math.min(worldDist, maxRange);
+    const _advInp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+    const _useAdvAim = Boolean(
+        typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode()
+        && _advInp && (_advInp.aimMag || 0) > 0.001
+    );
+    const targetWorldDist = _useAdvAim ? (maxRange * Math.max(0.25, Math.min(1.0, _advInp.aimMag))) : Math.min(worldDist, maxRange);
 
-    // Reticle position is along the current facing angle of the whale at cursor distance (clamped to max range),
+    // Reticle position is along the current facing angle (or Right Stick aimAngle in Advanced mode),
     // clamped so it doesn't go past an obstacle, whale, or fauna that the harpoon can collide with.
-    const facingAngle = this.shooter.angle;
+    const facingAngle = _useAdvAim ? _advInp.aimAngle : this.shooter.angle;
     const dirX = Math.cos(facingAngle);
     const dirY = Math.sin(facingAngle);
 

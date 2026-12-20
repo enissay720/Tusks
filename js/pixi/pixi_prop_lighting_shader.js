@@ -28,6 +28,8 @@
         uniform sampler2D uSampler;
         uniform vec2 uResolution;
         uniform vec3 uSunDir;
+        uniform vec3 uSunDirNorm;
+        uniform vec3 uHalfVecNorm;
         uniform vec3 uSunColor;
         uniform vec3 uAmbientColor;
         uniform vec3 uSeaFloorColor;
@@ -75,10 +77,9 @@
             float nz = sqrt(max(0.06, 1.0 - clamp(rSq, 0.0, 0.94)));
             vec3 N = normalize(vec3(nx, ny, nz));
 
-            // Directional oceanic sunlight & Half-vector
-            vec3 L = normalize(uSunDir);
-            vec3 V = vec3(0.0, 0.0, 1.0);
-            vec3 H = normalize(L + V);
+            // Pre-normalized directional oceanic sunlight & Blinn-Phong half-vector (computed once/frame on CPU)
+            vec3 L = uSunDirNorm;
+            vec3 H = uHalfVecNorm;
 
             // Half-Lambert diffuse scattering
             float NdotL = dot(N, L);
@@ -113,6 +114,11 @@
             this.filterArray = null;
 
             this._sunDir = [0.35, -0.65, 0.67];
+            const sLen = Math.hypot(0.35, -0.65, 0.67) || 1.0;
+            const snx = 0.35 / sLen, sny = -0.65 / sLen, snz = 0.67 / sLen;
+            const hLen = Math.hypot(snx, sny, snz + 1.0) || 1.0;
+            this._sunDirNorm = [snx, sny, snz];
+            this._halfVecNorm = [snx / hLen, sny / hLen, (snz + 1.0) / hLen];
             this._sunColor = [1.0, 0.98, 0.88];
             this._ambientColor = [0.22, 0.62, 0.78];
             this._seaFloorColor = [0.08, 0.20, 0.32];
@@ -128,6 +134,8 @@
                 const uniforms = {
                     uResolution: new Float32Array(this._resolution),
                     uSunDir: new Float32Array(this._sunDir),
+                    uSunDirNorm: new Float32Array(this._sunDirNorm),
+                    uHalfVecNorm: new Float32Array(this._halfVecNorm),
                     uSunColor: new Float32Array(this._sunColor),
                     uAmbientColor: new Float32Array(this._ambientColor),
                     uSeaFloorColor: new Float32Array(this._seaFloorColor),
@@ -161,9 +169,28 @@
             const driftX = (camX - arenaCenter) * 0.00015;
             const driftY = (camY - arenaCenter) * 0.00015;
 
-            u.uSunDir[0] = 0.35 + driftX;
-            u.uSunDir[1] = -0.65 + driftY;
-            u.uSunDir[2] = 0.67;
+            const sdx = 0.35 + driftX;
+            const sdy = -0.65 + driftY;
+            const sdz = 0.67;
+            u.uSunDir[0] = sdx;
+            u.uSunDir[1] = sdy;
+            u.uSunDir[2] = sdz;
+            const sLen = Math.hypot(sdx, sdy, sdz) || 1.0;
+            const snx = sdx / sLen;
+            const sny = sdy / sLen;
+            const snz = sdz / sLen;
+            if (u.uSunDirNorm) {
+                u.uSunDirNorm[0] = snx;
+                u.uSunDirNorm[1] = sny;
+                u.uSunDirNorm[2] = snz;
+            }
+            if (u.uHalfVecNorm) {
+                const hz = snz + 1.0;
+                const hLen = Math.hypot(snx, sny, hz) || 1.0;
+                u.uHalfVecNorm[0] = snx / hLen;
+                u.uHalfVecNorm[1] = sny / hLen;
+                u.uHalfVecNorm[2] = hz / hLen;
+            }
 
             u.uTime = timeSec;
             u.uReliefStrength = 1.25 * reliefStrength;

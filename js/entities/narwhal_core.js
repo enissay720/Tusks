@@ -348,7 +348,21 @@ class Narwhal {
 
         const curSpd = Math.hypot(this.vx, this.vy);
         const paddleSpeedMulti = (typeof finPaddleSpeed !== 'undefined') ? finPaddleSpeed : 1.0;
-        const baseFreq = (this.isDashing ? 10 : (2.6 + Math.min(4.5, curSpd * 0.014))) * paddleSpeedMulti;
+        const isAdvFin = Boolean(this.isPlayer && this._advMoveActive);
+        const advMoveMag = isAdvFin ? Math.max(0, Math.min(1, this._advMoveMag || 0)) : 1.0;
+        const advAlign = isAdvFin ? (this._advAlignDot !== undefined ? this._advAlignDot : 1.0) : 1.0;
+        const advIsPivoting = Boolean(isAdvFin && this._advIsPivoting);
+        const advIsBacktrack = Boolean(isAdvFin && advMoveMag > 0.01 && advAlign < -0.2);
+        const advIsStrafe = Boolean(isAdvFin && advMoveMag > 0.01 && Math.abs(advAlign) <= 0.65);
+
+        let baseFreq = (this.isDashing ? 10 : (2.6 + Math.min(4.5, curSpd * 0.014))) * paddleSpeedMulti;
+        if (isAdvFin && !this.isDashing) {
+            const activity = Math.max(advMoveMag, Math.min(1.0, curSpd / 280));
+            baseFreq = (1.1 + activity * 2.2 + Math.min(3.8, curSpd * 0.012)) * paddleSpeedMulti;
+            if (advIsPivoting) {
+                baseFreq = Math.max(baseFreq, 4.4 * paddleSpeedMulti);
+            }
+        }
 
         // Turning dynamics:
         // When turning LEFT -> RIGHT flipper paddles violently forwards and backwards; LEFT flipper acts as pivot/drag brake
@@ -432,8 +446,8 @@ class Narwhal {
             }
 
             // Dynamic violent back-and-forth stroke: active power sweep backward and forward recovery reach
-            const paddleSweepL = Math.sin(this.finPhaseLeft) * ampL - (0.24 * speedRatio);
-            const paddleSweepR = Math.sin(this.finPhaseRight) * ampR - (0.24 * speedRatio);
+            let paddleSweepL = Math.sin(this.finPhaseLeft) * ampL - (0.24 * speedRatio);
+            let paddleSweepR = Math.sin(this.finPhaseRight) * ampR - (0.24 * speedRatio);
 
             // Hydrodynamic steering drag: inside flipper tucks backward towards flank, outside flipper pushes out
             const turnDrag = useFluidDrag
@@ -442,6 +456,38 @@ class Narwhal {
 
             targetL = swimBaseAngle + paddleSweepL + turnDrag;
             targetR = swimBaseAngle + paddleSweepR - turnDrag;
+
+            if (isAdvFin) {
+                if (advIsPivoting) {
+                    // Pivot in place (Right Stick only): opposite-phase rowing between left and right flippers
+                    const pivotAmp = (0.34 + 0.24 * Math.abs(normTurn)) * paddleAmpMulti;
+                    const pivotWave = Math.sin(this.finPhaseLeft);
+                    targetL = 1.57 + pivotWave * pivotAmp + turnDrag;
+                    targetR = 1.57 - pivotWave * pivotAmp - turnDrag;
+                } else if (advIsBacktrack) {
+                    // Backtracking: reverse sculling angle angled forward to push water against travel
+                    const backBlend = Math.min(1.0, Math.max(0.0, (-advAlign - 0.15) / 0.85)) * advMoveMag;
+                    const scullBase = swimBaseAngle + (Math.min(retractAngleRad, 2.20) - swimBaseAngle) * (0.68 * backBlend);
+                    const scullSweep = Math.sin(this.finPhaseLeft) * (ampL * 1.15);
+                    targetL = scullBase + scullSweep + turnDrag;
+                    targetR = scullBase + Math.sin(this.finPhaseRight) * (ampR * 1.15) - turnDrag;
+                } else if (advIsStrafe) {
+                    // Side strafe: asymmetric outer/inner flipper feathering and wider lateral sweep
+                    const fx = Math.cos(this.angle || 0);
+                    const fy = Math.sin(this.angle || 0);
+                    const latDot = (-fy) * (this._advMoveX || 0) + fx * (this._advMoveY || 0);
+                    const strafeWeight = (1.0 - Math.min(1.0, Math.abs(advAlign))) * advMoveMag;
+                    const widen = 0.28 * strafeWeight;
+                    const asym = latDot * 0.30 * strafeWeight;
+                    targetL = 1.57 + Math.sin(this.finPhaseLeft) * (ampL + widen) + asym + turnDrag;
+                    targetR = 1.57 + Math.sin(this.finPhaseRight) * (ampR + widen) - asym - turnDrag;
+                } else if (advMoveMag < 0.05 && curSpd < 40) {
+                    // Idle drift: gently relax close to neutral 90° with minimal breathing flutter
+                    const idleBreath = Math.sin(this.finPhaseLeft) * (0.06 * paddleAmpMulti);
+                    targetL = 1.57 + idleBreath;
+                    targetR = 1.57 + idleBreath;
+                }
+            }
         }
 
         // Physical spring-damper integration with substepping for numerical stability

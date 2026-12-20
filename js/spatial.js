@@ -71,6 +71,7 @@ const _nearbyObsResults = [];
 const _entitySearchBox = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 const _nearbyEntityResults = [];
 const _rbushItemPool = [];
+const _rbushActiveItems = [];
 
 /**
  * Queries obstacles within a 2D bounding radius using Flatbush.
@@ -119,8 +120,9 @@ function rebuildEntitySpatialIndex(aliveEntities) {
             } else if (typeof entityIndex.clear === 'function') {
                 entityIndex.clear();
             }
-            _rbushItemPool.length = aliveEntities.length;
-            for (let i = 0; i < aliveEntities.length; i++) {
+            const count = aliveEntities.length;
+            _rbushActiveItems.length = count;
+            for (let i = 0; i < count; i++) {
                 const e = aliveEntities[i];
                 const r = (e.baseWidth || 28) * 1.6 + 45;
                 let poolItem = _rbushItemPool[i];
@@ -133,8 +135,9 @@ function rebuildEntitySpatialIndex(aliveEntities) {
                 poolItem.maxX = e.x + r;
                 poolItem.maxY = e.y + r;
                 poolItem.entity = e;
+                _rbushActiveItems[i] = poolItem;
             }
-            entityIndex.load(_rbushItemPool);
+            entityIndex.load(_rbushActiveItems);
         } catch (err) {
             entityIndex = null;
         }

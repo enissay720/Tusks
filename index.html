@@ -17,13 +17,14 @@
         <div class="flex items-center justify-between border-b border-slate-400/40 pb-3 mb-4">
             <div>
                 <h2 class="text-base font-black tracking-tight" id="bootupStepTitle">Choose UI Variant</h2>
-                <p class="text-[11px] stone-muted font-medium" id="bootupStepSubtitle">Step 1 of 3: Light or Dark Cobblestone</p>
+                <p class="text-[11px] stone-muted font-medium" id="bootupStepSubtitle">Step 1 of 4: Light or Dark Cobblestone</p>
             </div>
             <!-- Progress Pills -->
             <div class="flex items-center gap-1.5" id="bootupProgressPills">
                 <div class="w-7 h-2 rounded-full bg-teal-600 transition-all duration-300" id="pillStep1"></div>
                 <div class="w-2.5 h-2 rounded-full bg-slate-300 transition-all duration-300" id="pillStep2"></div>
                 <div class="w-2.5 h-2 rounded-full bg-slate-300 transition-all duration-300" id="pillStep3"></div>
+                <div class="w-2.5 h-2 rounded-full bg-slate-300 transition-all duration-300" id="pillStep4"></div>
             </div>
         </div>
 
@@ -115,6 +116,39 @@
                             <span class="font-black text-sm">No Effects</span>
                         </div>
                         <p class="text-xs stone-muted leading-snug">Clean mode with silt disturbance and bubble clouds disabled.</p>
+                    </div>
+                </button>
+            </div>
+        </div>
+
+        <!-- Step 4: Control Mode (Simple vs Advanced Twin-Stick) -->
+        <div id="bootupStepControls" class="space-y-4 hidden">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- Simple (Classic) Controls Box -->
+                <button type="button" id="optControlSimple" class="bootup-choice-card group text-left p-3 flex flex-col justify-between">
+                    <div>
+                        <div class="w-full aspect-[5/4] rounded-lg overflow-hidden border border-slate-400/50 mb-2.5 relative flex flex-col items-center justify-center bg-gradient-to-br from-sky-100 to-cyan-200 text-sky-900 p-4 text-center">
+                            <div class="text-3xl font-black tracking-tight mb-1">CLASSIC</div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider opacity-80">Perpetual Swim</div>
+                        </div>
+                        <div class="mb-1">
+                            <span class="font-black text-sm">Simple Controls</span>
+                        </div>
+                        <p class="text-xs stone-muted leading-snug">Classic mouse steering with continuous forward swimming and click-to-dash.</p>
+                    </div>
+                </button>
+
+                <!-- Advanced (Twin-Stick) Controls Box -->
+                <button type="button" id="optControlAdvanced" class="bootup-choice-card group text-left p-3 flex flex-col justify-between">
+                    <div>
+                        <div class="w-full aspect-[5/4] rounded-lg overflow-hidden border border-slate-400/50 mb-2.5 relative flex flex-col items-center justify-center bg-gradient-to-br from-emerald-900 to-teal-700 text-emerald-100 p-4 text-center">
+                            <div class="text-3xl font-black tracking-tight mb-1">TWIN-STICK</div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider opacity-80">Gamepad / WASD</div>
+                        </div>
+                        <div class="mb-1">
+                            <span class="font-black text-sm">Advanced Controls</span>
+                        </div>
+                        <p class="text-xs stone-muted leading-snug">On-demand propulsion, independent aim &amp; travel, strafing, and reverse dash.</p>
                     </div>
                 </button>
             </div>
@@ -705,6 +739,8 @@
 <script src="js/lib/simplex-noise.min.js"></script>
 <script src="js/spatial.js"></script>
 <script src="js/event_bus.js"></script>
+<script src="js/input.js"></script>
+<script src="js/movement.js"></script>
 <script src="js/sfx/sfx_core.js"></script>
 <script src="js/sfx/sfx_combat.js"></script>
 <script src="js/sfx/sfx_ambient_factions.js"></script>

@@ -9,7 +9,13 @@ const _fSecInt = v => Math.round(v) + "s";
 const _fX2 = v => v.toFixed(2) + "x";
 const _fX1 = v => v.toFixed(1) + "x";
 const _fPx = v => Math.round(v) + "px";
-const _bindCheck = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("change", e => fn(e.target.checked)); };
+const _bindCheck = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", e => {
+        fn(e.target.checked);
+        if (typeof saveAutoConfig === 'function') saveAutoConfig();
+    });
+};
 const _bindChecks = (pairs) => { for (let i = 0; i < pairs.length; i++) _bindCheck(pairs[i][0], pairs[i][1]); };
 
 let isDraggingSettings = false;
@@ -109,6 +115,7 @@ function bindAdvSlider(id, valId, setter, formatter) {
         const v = parseFloat(e.target.value);
         setter(v);
         vEl.innerText = formatter(v);
+        if (typeof saveAutoConfig === 'function') saveAutoConfig();
     });
 }
 
@@ -172,6 +179,37 @@ document.getElementById('btnCheatReinforce').addEventListener('click', () => {
 bindAdvSlider('slSpeed', 'valSpeed', v => globalBaseSpeed = v, _f1);
 bindAdvSlider('slFriction', 'valFriction', v => globalFriction = v, _f2);
 bindAdvSlider('slBounce', 'valBounce', v => globalBounce = v, _f1);
+
+const elSelControlMode = document.getElementById('selControlMode');
+if (elSelControlMode) {
+    elSelControlMode.addEventListener('change', (e) => {
+        if (typeof applyControlMode === 'function') {
+            applyControlMode(e.target.value);
+        } else {
+            controlMode = (e.target.value === 'advanced') ? 'advanced' : 'simple';
+            try {
+                if (typeof localStorage !== 'undefined') localStorage.setItem('narwhale_control_mode', controlMode);
+            } catch (err) {}
+        }
+    });
+}
+bindAdvSlider('slAdvSwimStrafe', 'valAdvSwimStrafe', v => advSwimStrafeMulti = v, _fX2);
+bindAdvSlider('slAdvSwimBacktrack', 'valAdvSwimBacktrack', v => advSwimBacktrackMulti = v, _fX2);
+bindAdvSlider('slAdvDashStrafe', 'valAdvDashStrafe', v => advDashStrafeMulti = v, _fX2);
+bindAdvSlider('slAdvDashBacktrack', 'valAdvDashBacktrack', v => advDashBacktrackMulti = v, _fX2);
+
+const elCbControllerCursor = document.getElementById('cbControllerCursor');
+if (elCbControllerCursor) {
+    elCbControllerCursor.addEventListener('change', (e) => {
+        controllerCursorEnabled = Boolean(e.target.checked);
+    });
+}
+const elCbLeftStickArrow = document.getElementById('cbLeftStickArrow');
+if (elCbLeftStickArrow) {
+    elCbLeftStickArrow.addEventListener('change', (e) => {
+        leftStickArrowEnabled = Boolean(e.target.checked);
+    });
+}
 
 // Tab 1 Advanced Sliders
 bindAdvSlider('slAdvCruise', 'valAdvCruise', v => advCruiseSpeed = v, _fInt);
@@ -296,6 +334,10 @@ const elCbWaterShock = document.getElementById('cbWaterShockwavesEnabled');
 if (elCbWaterShock) elCbWaterShock.addEventListener('change', (e) => waterShockwavesEnabled = e.target.checked);
 const elCbWaterFilters = document.getElementById('cbWaterFiltersEnabled');
 if (elCbWaterFilters) elCbWaterFilters.addEventListener('change', (e) => waterFiltersEnabled = e.target.checked);
+
+// Layer Depth Blur (Single-Pass GLSL)
+bindAdvSlider('slEntityBlurAmount', 'valEntityBlurAmount', v => entityBlurAmount = v, _fPct);
+bindAdvSlider('slEnvironmentBlurAmount', 'valEnvironmentBlurAmount', v => environmentBlurAmount = v, _fPct);
 
 // Bioluminescent Lighting & Bloom (pixi-filters GlowFilter)
 bindAdvSlider('slPointLightBloomStrength', 'valPointLightBloomStrength', v => pointLightBloomStrength = v, _fX2);
@@ -626,6 +668,7 @@ function updateAiDifficulty(val) {
     if (typeof window !== 'undefined') window.aiDifficulty = val;
     if (selAiDiffEl && selAiDiffEl.value !== val) selAiDiffEl.value = val;
     if (mmSelAiDiffEl && mmSelAiDiffEl.value !== val) mmSelAiDiffEl.value = val;
+    if (typeof saveAutoConfig === 'function') saveAutoConfig();
 }
 if (typeof window !== 'undefined') window.updateAiDifficulty = updateAiDifficulty;
 

@@ -1861,7 +1861,13 @@
             if (typeof inkParticles === 'undefined' || !Array.isArray(inkParticles)) return null;
 
             const sock = this.prepareInkSiphonTransform();
-            const baseAng = (opts && typeof opts.angle === 'number') ? opts.angle : sock.angle;
+            let baseAng = (opts && typeof opts.angle === 'number') ? opts.angle : sock.angle;
+            if ((!opts || typeof opts.angle !== 'number') && this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode()) {
+                const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+                if (inp && (inp.aimMag || 0) > 0.001 && Number.isFinite(inp.aimAngle)) {
+                    baseAng = inp.aimAngle;
+                }
+            }
             const coneSpread = (opts && typeof opts.spread === 'number') ? opts.spread : 0.46;
             const sc = this.scale || 1.0;
 
@@ -2644,16 +2650,33 @@
                 }
             }
 
+            const _sqInp = (this.isPlayer && typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+            const _sqAdvMode = Boolean(this.isPlayer && _sqInp && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
+
             let cursorAngle = (this.hasAI && !this.isPlayer && typeof this.aiMoveAngle === 'number') ? this.aiMoveAngle : this.targetAngle;
-            if (this.isPlayer && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+            if (_sqAdvMode) {
+                if ((_sqInp.aimMag || 0) > 0.001) {
+                    cursorAngle = _sqInp.aimAngle;
+                } else if ((_sqInp.moveMag || 0) > 0.001) {
+                    cursorAngle = _sqInp.moveAngle;
+                } else {
+                    cursorAngle = this.angle;
+                }
+            } else if (this.isPlayer && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
                 const worldMouseX = mouse.x + camera.x;
                 const worldMouseY = mouse.y + camera.y;
                 cursorAngle = Math.atan2(worldMouseY - this.y, worldMouseX - this.x);
             }
 
-            // Player LMB hold boost & AI boost + 0.5s mantle-first reorientation
-            const holdingLmb = Boolean(this.isPlayer && typeof isInputDashing !== 'undefined' && isInputDashing);
-            const holdingRmb = Boolean(!isCountdownFrozen && ((this.isPlayer && typeof isInputRetracting !== 'undefined' && isInputRetracting) || this.wantsInk));
+            // Player LT / LMB hold boost & RT / RMB shoot ink + AI boost + 0.5s mantle-first reorientation
+            const holdingLmb = _sqAdvMode
+                ? Boolean((typeof isInputDashing !== 'undefined' && isInputDashing) || _sqInp.dashPressed)
+                : Boolean(this.isPlayer && typeof isInputDashing !== 'undefined' && isInputDashing);
+            const holdingRmb = Boolean(!isCountdownFrozen && (
+                (_sqAdvMode && (_sqInp.primaryPressed || _sqInp.secondaryPressed)) ||
+                (this.isPlayer && typeof isInputRetracting !== 'undefined' && isInputRetracting) ||
+                this.wantsInk
+            ));
             const aiWantsBoost = Boolean(!this.isPlayer && this.hasAI && (this.wantsBoost || (this.aiBoostTimer || 0) > 0));
             const wantsBoost = Boolean(
                 !isCountdownFrozen &&
@@ -2924,6 +2947,26 @@
                     const hideDamp = Math.exp(-5.0 * stepDt);
                     this.vx *= hideDamp;
                     this.vy *= hideDamp;
+                } else if (_sqAdvMode) {
+                    // Advanced Mode squid locomotion: on-demand drift; Left Stick only steers forward classically (no strafe)
+                    if ((_sqInp.moveMag || 0) > 0.001) {
+                        const mvMag = Math.max(0, Math.min(1, _sqInp.moveMag));
+                        const hasSqAim = Boolean((_sqInp.aimMag || 0) > 0.001);
+                        const dirX = hasSqAim ? _sqInp.moveX : Math.cos(this.angle);
+                        const dirY = hasSqAim ? _sqInp.moveY : Math.sin(this.angle);
+                        const alignMulti = hasSqAim
+                            ? MovementSystem.getSwimSpeedMultiplier(MovementSystem.computeAlignmentDot(_sqInp.moveX, _sqInp.moveY, this.angle))
+                            : 1.0;
+                        const normalSlowAccel = prof.normalSlowCruiseSpeed * prof.dragRate * dazedMoveMulti * mvMag * alignMulti;
+                        this.vx += dirX * normalSlowAccel * stepDt;
+                        this.vy += dirY * normalSlowAccel * stepDt;
+                        if (dNormF > 0) {
+                            const normPulseVel = prof.normalPulseDeltaV * dazedMoveMulti * dNormF * mvMag * alignMulti;
+                            this.vx += dirX * normPulseVel;
+                            this.vy += dirY * normPulseVel;
+                        }
+                    }
+                    // When moveMag == 0, apply zero swim thrust so water drag brings the squid smoothly to idle drift
                 } else {
                     // Normal squid locomotion: very subtle rhythmic wakes, same 0.70x whale average speed
                     const cosA = Math.cos(this.angle);

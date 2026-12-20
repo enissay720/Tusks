@@ -228,9 +228,13 @@ Narwhal.prototype.updateAI = function(dt) {
     if (this.isMothership) {
         let threat = null;
         let minD = advMothershipAlertRad;
-        for (let other of entities) {
+        for (let i = 0; i < entities.length; i++) {
+            const other = entities[i];
             if (other !== this && !other.isDead && other.team !== 3) {
-                const d = dist(this.x, this.y, other.x, other.y);
+                const dx = other.x - this.x;
+                const dy = other.y - this.y;
+                if (dx > minD || dx < -minD || dy > minD || dy < -minD) continue;
+                const d = Math.hypot(dx, dy);
                 if (d < minD) { minD = d; threat = other; }
             }
         }
@@ -241,9 +245,13 @@ Narwhal.prototype.updateAI = function(dt) {
         } else if (mineralDeposits && mineralDeposits.length > 0) {
             let closestDep = null;
             let minDDep = harvestScanRadius;
-            for (let dep of mineralDeposits) {
+            for (let i = 0; i < mineralDeposits.length; i++) {
+                const dep = mineralDeposits[i];
                 if (!dep.isDead) {
-                    const d = dist(this.x, this.y, dep.x, dep.y);
+                    const dx = dep.x - this.x;
+                    const dy = dep.y - this.y;
+                    if (dx > minDDep || dx < -minDDep || dy > minDDep || dy < -minDDep) continue;
+                    const d = Math.hypot(dx, dy);
                     if (d < minDDep) { minDDep = d; closestDep = dep; }
                 }
             }
@@ -421,9 +429,13 @@ Narwhal.prototype.updateAI = function(dt) {
             let closestZombie = null;
             let minDistZombie = 480;
 
-            for (let other of entities) {
+            for (let i = 0; i < entities.length; i++) {
+                const other = entities[i];
                 if (!other.isDead && (other.isZombie || other.isTransforming)) {
-                    const d = dist(this.x, this.y, other.x, other.y);
+                    const dx = other.x - this.x;
+                    const dy = other.y - this.y;
+                    if (dx > minDistZombie || dx < -minDistZombie || dy > minDistZombie || dy < -minDistZombie) continue;
+                    const d = Math.hypot(dx, dy);
                     if (d < minDistZombie) {
                         minDistZombie = d;
                         closestZombie = other;
@@ -467,9 +479,15 @@ Narwhal.prototype.updateAI = function(dt) {
             let interceptTarget = null;
             let closestDistToMother = 550;
 
-            for (let other of entities) {
+            const msX = this.targetMothership.x;
+            const msY = this.targetMothership.y;
+            for (let i = 0; i < entities.length; i++) {
+                const other = entities[i];
                 if (other !== this && !other.isDead && other.invulnTimer <= 0 && other.team !== 3) {
-                    const dMother = dist(other.x, other.y, this.targetMothership.x, this.targetMothership.y);
+                    const dx = other.x - msX;
+                    const dy = other.y - msY;
+                    if (dx > closestDistToMother || dx < -closestDistToMother || dy > closestDistToMother || dy < -closestDistToMother) continue;
+                    const dMother = Math.hypot(dx, dy);
                     if (dMother < closestDistToMother) {
                         closestDistToMother = dMother;
                         interceptTarget = other;
@@ -622,9 +640,13 @@ Narwhal.prototype.updateAI = function(dt) {
             let nearbyDep = null;
             let minD = harvestScanRadius;
             if (mineralDeposits) {
-                for (let dep of mineralDeposits) {
+                for (let i = 0; i < mineralDeposits.length; i++) {
+                    const dep = mineralDeposits[i];
                     if (!dep.isDead) {
-                        const d = dist(this.x, this.y, dep.x, dep.y);
+                        const dx = dep.x - this.x;
+                        const dy = dep.y - this.y;
+                        if (dx > minD || dx < -minD || dy > minD || dy < -minD) continue;
+                        const d = Math.hypot(dx, dy);
                         if (d < minD) { minD = d; nearbyDep = dep; }
                     }
                 }
@@ -632,9 +654,13 @@ Narwhal.prototype.updateAI = function(dt) {
 
             let enemyThreat = null;
             let minThreatDist = 450;
-            for (let other of entities) {
+            for (let i = 0; i < entities.length; i++) {
+                const other = entities[i];
                 if (other !== this && !other.isDead && other.team !== this.team && other.invulnTimer <= 0) {
-                    const distToSelf = dist(this.x, this.y, other.x, other.y);
+                    const dxSelf = other.x - this.x;
+                    const dySelf = other.y - this.y;
+                    if (dxSelf > minThreatDist || dxSelf < -minThreatDist || dySelf > minThreatDist || dySelf < -minThreatDist) continue;
+                    const distToSelf = Math.hypot(dxSelf, dySelf);
                     const distToDep = nearbyDep ? dist(nearbyDep.x, nearbyDep.y, other.x, other.y) : 9999;
                     if (distToDep < 450 || distToSelf < 320) {
                         if (distToSelf < minThreatDist) {

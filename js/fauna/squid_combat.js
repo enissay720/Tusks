@@ -228,7 +228,7 @@
             part.mouthBubbleTimer = 0;
             part.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.4;
             part.xpOrbCount = 1;
-            part.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+            part.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
             ragdollPieces.push(part);
         }
 
@@ -349,7 +349,7 @@
             part.mouthBubbleTimer = 0;
             part.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.6;
             part.xpOrbCount = Math.max(1, severedNodes.length + Math.floor(((squid.level || 1) - 1) * 0.15));
-            part.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+            part.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
             ragdollPieces.push(part);
         }
 
@@ -454,7 +454,7 @@
             part.mouthBubbleTimer = 0;
             part.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.35;
             part.xpOrbCount = hadClub ? 1 : (severedSegs.length >= 3 ? 1 : 0);
-            part.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+            part.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
             ragdollPieces.push(part);
         }
 
@@ -593,7 +593,7 @@
             bodyPart.mouthBubbleTimer = 0;
             bodyPart.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.7;
             bodyPart.xpOrbCount = totalXp;
-            bodyPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+            bodyPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
             ragdollPieces.push(bodyPart);
             if (squid.isPlayer && typeof playerHeadRagdoll !== 'undefined') {
                 playerHeadRagdoll = bodyPart;

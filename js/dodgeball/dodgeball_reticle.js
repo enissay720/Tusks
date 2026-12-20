@@ -14,7 +14,8 @@ var _dbCursorHiddenState = false;
  * Restores the system cursor immediately on throw, death, menu open, or mode exit.
  */
 function syncDodgeballSystemCursor(shouldHide) {
-    const hide = Boolean(shouldHide);
+    const keepHiddenForCustomCursor = Boolean(typeof globalThis !== 'undefined' && globalThis._advCustomCursorActive);
+    const hide = Boolean(shouldHide || keepHiddenForCustomCursor);
     if (_dbCursorHiddenState === hide) return;
     _dbCursorHiddenState = hide;
 
@@ -392,7 +393,7 @@ function _sampleDodgeballTrajectoryDashes(startX, startY, aimAngle, charge, reti
  * Compute reticle & deflected dashed trajectory telemetry for player whale holding a dodgeball.
  * Also maintains OS system cursor hiding while holding a ball and restores immediately on throw.
  */
-function getDodgeballReticleState(camera, ballOrWhale) {
+function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeight) {
     let shooter = null;
     let ball = null;
 
@@ -448,9 +449,17 @@ function getDodgeballReticleState(camera, ballOrWhale) {
     const startX = tusk ? tusk.tipX : (shooter.x + Math.cos(shooter.angle) * (shooter.baseWidth || 28));
     const startY = tusk ? tusk.tipY : (shooter.y + Math.sin(shooter.angle) * (shooter.baseWidth || 28));
 
+    const _advInp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+    const _isAdvMode = Boolean(typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode() && _advInp);
+    const _useAdvStickAim = Boolean(_isAdvMode && (_advInp.aimMag || 0) > 0.001);
+    const _isAdvGamepad = Boolean(_isAdvMode && _advInp.activeDevice === 'gamepad');
+
+    // Trajectory line ALWAYS stays strictly locked to the angle the whale's head/ball are facing — never wiggles.
     const facingAngle = shooter.angle;
+    const trajectoryAngle = shooter.angle;
     const rockAngle = (typeof heldBall.getAimRockAngle === 'function') ? heldBall.getAimRockAngle() : 0.0;
     const aimAngle = facingAngle + rockAngle;
+    const stickAimAngle = _useAdvStickAim ? _advInp.aimAngle : shooter.angle;
 
     const animElapsed = (heldBall.reticleAnimElapsed !== undefined)
         ? heldBall.reticleAnimElapsed
@@ -469,13 +478,107 @@ function getDodgeballReticleState(camera, ballOrWhale) {
     }
 
     const safeZoom = Math.max(0.01, zoom);
-    const reticleWorldX = camX + (mouse.x + jx) / safeZoom;
-    const reticleWorldY = camY + (mouse.y + jy) / safeZoom;
-    const reticleRadiusWorld = 16.5 / safeZoom;
+    const playerScreenX = (shooter.x - camX) * safeZoom;
+    const playerScreenY = (shooter.y - camY) * safeZoom;
+    const startScreenX = (startX - camX) * safeZoom;
+    const startScreenY = (startY - camY) * safeZoom;
+
+    // Advance reticle snap-back & fade timer deterministically from animElapsed (zero allocation).
+    let retDt = 0.0;
+    if (shooter._dbAdvReticlePrevElapsed !== undefined && animElapsed >= shooter._dbAdvReticlePrevElapsed) {
+        retDt = Math.min(0.1, animElapsed - shooter._dbAdvReticlePrevElapsed);
+    }
+    shooter._dbAdvReticlePrevElapsed = animElapsed;
+
+    const _useAdvSnapFade = Boolean(
+        _isAdvMode && (_isAdvGamepad || (typeof InputManager.isMouseAimActive === 'function' && !InputManager.isMouseAimActive()))
+    );
+
+    let retScreenX = mouse.x;
+    let retScreenY = mouse.y;
+    let reticleOpacity = 0.90;
+
+    const viewW = (typeof optViewWidth === 'number' && optViewWidth > 0) ? optViewWidth
+        : (cam && typeof cam.width === 'number' && cam.width > 0) ? cam.width
+        : (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0) ? window.innerWidth
+        : (typeof width === 'number' && width > 0) ? width
+        : 0;
+    const viewH = (typeof optViewHeight === 'number' && optViewHeight > 0) ? optViewHeight
+        : (cam && typeof cam.height === 'number' && cam.height > 0) ? cam.height
+        : (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && window.innerHeight > 0) ? window.innerHeight
+        : (typeof height === 'number' && height > 0) ? height
+        : 0;
+    const reticleRadiusPx = 16.5;
+    const shouldClampController = Boolean(_isAdvMode && _isAdvGamepad && viewW > 0 && viewH > 0);
+    const clampMargin = Math.max(16, reticleRadiusPx);
+    const clampMinX = Math.min(clampMargin, viewW * 0.5);
+    const clampMaxX = Math.max(clampMinX, viewW - clampMargin);
+    const clampMinY = Math.min(clampMargin, viewH * 0.5);
+    const clampMaxY = Math.max(clampMinY, viewH - clampMargin);
+
+    if (_useAdvStickAim) {
+        const aimDistWorld = Math.max(120, (telem.flightRange || 340) * Math.min(1.0, _advInp.aimMag || 0.75));
+        const aimOffX = Math.cos(stickAimAngle) * aimDistWorld * safeZoom;
+        const aimOffY = Math.sin(stickAimAngle) * aimDistWorld * safeZoom;
+        retScreenX = startScreenX + aimOffX;
+        retScreenY = startScreenY + aimOffY;
+        if (shouldClampController) {
+            if (retScreenX < clampMinX) retScreenX = clampMinX;
+            else if (retScreenX > clampMaxX) retScreenX = clampMaxX;
+            if (retScreenY < clampMinY) retScreenY = clampMinY;
+            else if (retScreenY > clampMaxY) retScreenY = clampMaxY;
+        }
+        shooter._dbAdvReticleLastDx = retScreenX - playerScreenX;
+        shooter._dbAdvReticleLastDy = retScreenY - playerScreenY;
+        shooter._dbAdvReticleBlend = 1.0;
+        reticleOpacity = 0.90;
+    } else if (_useAdvSnapFade) {
+        // Right stick released (or no active mouse aim in Advanced Mode):
+        // snap reticle smoothly back into the player and fade away instead of freezing at the mouse cursor.
+        const fadeDur = 0.18;
+        const prevBlend = (shooter._dbAdvReticleBlend !== undefined) ? shooter._dbAdvReticleBlend : 0.0;
+        const step = (retDt > 0) ? (retDt / fadeDur) : (1.0 / 12.0);
+        const nextBlend = Math.max(0.0, prevBlend - step);
+        shooter._dbAdvReticleBlend = nextBlend;
+        const snapEase = nextBlend * nextBlend;
+        const lastDx = shooter._dbAdvReticleLastDx || 0.0;
+        const lastDy = shooter._dbAdvReticleLastDy || 0.0;
+        retScreenX = playerScreenX + lastDx * snapEase;
+        retScreenY = playerScreenY + lastDy * snapEase;
+        if (shouldClampController) {
+            if (retScreenX < clampMinX) retScreenX = clampMinX;
+            else if (retScreenX > clampMaxX) retScreenX = clampMaxX;
+            if (retScreenY < clampMinY) retScreenY = clampMinY;
+            else if (retScreenY > clampMaxY) retScreenY = clampMaxY;
+        }
+        reticleOpacity = 0.90 * nextBlend;
+        if (nextBlend <= 0.001) {
+            jx = 0.0;
+            jy = 0.0;
+        }
+    } else {
+        shooter._dbAdvReticleLastDx = mouse.x - playerScreenX;
+        shooter._dbAdvReticleLastDy = mouse.y - playerScreenY;
+        shooter._dbAdvReticleBlend = 1.0;
+    }
+
+    let finalCx = retScreenX + jx;
+    let finalCy = retScreenY + jy;
+    if (shouldClampController) {
+        if (finalCx < clampMinX) finalCx = clampMinX;
+        else if (finalCx > clampMaxX) finalCx = clampMaxX;
+        if (finalCy < clampMinY) finalCy = clampMinY;
+        else if (finalCy > clampMaxY) finalCy = clampMaxY;
+    }
+
+    // Use un-jiggled reticle position for trajectory clipping so the line never wiggles
+    const reticleWorldX = camX + retScreenX / safeZoom;
+    const reticleWorldY = camY + retScreenY / safeZoom;
+    const reticleRadiusWorld = reticleRadiusPx / safeZoom;
 
     const sampled = _sampleDodgeballTrajectoryDashes(
         startX, startY,
-        aimAngle,
+        trajectoryAngle,
         charge,
         reticleWorldX, reticleWorldY, reticleRadiusWorld,
         shooter, heldBall,
@@ -486,15 +589,17 @@ function getDodgeballReticleState(camera, ballOrWhale) {
     return {
         isHeld: true,
         hideSystemCursor: !isModalBlocking,
-        cx: mouse.x + jx,
-        cy: mouse.y + jy,
-        rawMouseX: mouse.x,
-        rawMouseY: mouse.y,
+        cx: finalCx,
+        cy: finalCy,
+        rawMouseX: retScreenX,
+        rawMouseY: retScreenY,
         jiggleX: jx,
         jiggleY: jy,
         jiggleAmplitude: telem.jiggleAmplitude,
         spinAngle,
         aimAngle,
+        trajectoryAngle,
+        stickAimAngle,
         rockAngle,
         charge: telem.charge,
         tier: telem.tier,
@@ -520,7 +625,7 @@ function getDodgeballReticleState(camera, ballOrWhale) {
         dashY2: _dbDashY2,
         dashCount: sampled.dashCount,
         trajectoryOpacity: 0.80,
-        opacity: 0.90
+        opacity: reticleOpacity
     };
 }
 
@@ -605,9 +710,9 @@ function _ensureDbReticleSpriteTextures() {
 /**
  * Render Dodgeball Rotating 2-Arc Cursor Reticle & Deflecting Dashed Trajectory in PixiJS WebGL
  */
-function renderPixiDodgeballReticle(graphics, camera) {
+function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeight) {
     if (!graphics) return;
-    const ret = getDodgeballReticleState(camera);
+    const ret = getDodgeballReticleState(camera, null, optViewWidth, optViewHeight);
     if (!ret) return;
 
     const alpha = ret.opacity;
@@ -638,22 +743,24 @@ function renderPixiDodgeballReticle(graphics, camera) {
             }
         }
 
-        const spin = ret.spinAngle || 0;
-        const sp0 = PixiUtils.acquirePooledSprite(pool, texPack.arc);
-        if (sp0) {
-            sp0.position.set(ret.cx, ret.cy);
-            sp0.rotation = spin;
-            sp0.scale.set(invAA, invAA);
-            sp0.tint = colorHex;
-            sp0.alpha = alpha;
-        }
-        const sp1 = PixiUtils.acquirePooledSprite(pool, texPack.arc);
-        if (sp1) {
-            sp1.position.set(ret.cx, ret.cy);
-            sp1.rotation = spin + Math.PI;
-            sp1.scale.set(invAA, invAA);
-            sp1.tint = colorHex;
-            sp1.alpha = alpha;
+        if (alpha > 0.001) {
+            const spin = ret.spinAngle || 0;
+            const sp0 = PixiUtils.acquirePooledSprite(pool, texPack.arc);
+            if (sp0) {
+                sp0.position.set(ret.cx, ret.cy);
+                sp0.rotation = spin;
+                sp0.scale.set(invAA, invAA);
+                sp0.tint = colorHex;
+                sp0.alpha = alpha;
+            }
+            const sp1 = PixiUtils.acquirePooledSprite(pool, texPack.arc);
+            if (sp1) {
+                sp1.position.set(ret.cx, ret.cy);
+                sp1.rotation = spin + Math.PI;
+                sp1.scale.set(invAA, invAA);
+                sp1.tint = colorHex;
+                sp1.alpha = alpha;
+            }
         }
         return;
     }
@@ -681,6 +788,7 @@ function renderPixiDodgeballReticle(graphics, camera) {
     }
 
     // 2. Rotating 2-Curved-Arc Cursor Reticle at (ret.cx, ret.cy) with thin black outline
+    if (alpha <= 0.001) return;
     const cx = ret.cx;
     const cy = ret.cy;
     const radius = 16.5;
@@ -738,16 +846,16 @@ function renderPixiDodgeballReticle(graphics, camera) {
 }
 
 // Attach reticle methods to Dodgeball prototype
-Dodgeball.prototype.getReticleState = function(camera) {
-    return getDodgeballReticleState(camera, this);
+Dodgeball.prototype.getReticleState = function(camera, optViewWidth, optViewHeight) {
+    return getDodgeballReticleState(camera, this, optViewWidth, optViewHeight);
 };
-Dodgeball.prototype.renderPixiReticle = function(graphics, camera) {
-    renderPixiDodgeballReticle(graphics, camera);
+Dodgeball.prototype.renderPixiReticle = function(graphics, camera, optViewWidth, optViewHeight) {
+    renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeight);
 };
 
 if (typeof Narwhal !== 'undefined' && Narwhal.prototype) {
-    Narwhal.prototype.getDodgeballReticleState = function(camera) {
-        return getDodgeballReticleState(camera, this);
+    Narwhal.prototype.getDodgeballReticleState = function(camera, optViewWidth, optViewHeight) {
+        return getDodgeballReticleState(camera, this, optViewWidth, optViewHeight);
     };
 }
 

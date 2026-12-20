@@ -188,6 +188,7 @@
 
             // Scene Graph Root and Order-Preserving Layers
             this.worldContainer = null;
+            this.environmentLayer = null;
             this.floorLayer = null;
             this.propShadowLayer = null;
             this.propLayer = null;
@@ -348,6 +349,7 @@
                 if (this.app && this.app.screen) {
                     this.worldContainer.filterArea = this.app.screen;
                 }
+                this.environmentLayer = new PIXI.Container();
                 this.floorLayer = new PIXI.Container();
                 this.propShadowLayer = new PIXI.Container();
                 this.propLayer = new PIXI.Container();
@@ -364,10 +366,11 @@
                 this.screenOverlayLayer = new PIXI.Container();
 
                 // Append layers to worldContainer matching strict painter's draw order
-                this.worldContainer.addChild(this.floorLayer);
-                this.worldContainer.addChild(this.propShadowLayer);
-                this.worldContainer.addChild(this.propLayer);
-                this.worldContainer.addChild(this.foliageLayer);
+                this.environmentLayer.addChild(this.floorLayer);
+                this.environmentLayer.addChild(this.propShadowLayer);
+                this.environmentLayer.addChild(this.propLayer);
+                this.environmentLayer.addChild(this.foliageLayer);
+                this.worldContainer.addChild(this.environmentLayer);
                 this.movingObjectsLayer.addChild(this.shadowLayer);
                 this.movingObjectsLayer.addChild(this.ambientLayer);
                 this.movingObjectsLayer.addChild(this.ragdollLayer);
@@ -681,6 +684,9 @@
                         : ((typeof this.overlayManager.getActiveDazeStrength === 'function')
                             ? this.overlayManager.getActiveDazeStrength()
                             : 0.0);
+                    const entityBlur = (typeof entityBlurAmount === 'number')
+                        ? entityBlurAmount
+                        : (this.overlayManager.entityBlurStrength !== undefined ? this.overlayManager.entityBlurStrength : 0.0);
                     this.overlayManager.updateDazeBlur(
                         this.movingObjectsLayer,
                         width,
@@ -688,8 +694,26 @@
                         pScreenX,
                         pScreenY,
                         blurStrength,
+                        this.app ? this.app.screen : null,
+                        entityBlur
+                    );
+                }
+                if (typeof this.overlayManager.updateEnvironmentBlur === 'function') {
+                    const envBlur = (typeof environmentBlurAmount === 'number')
+                        ? environmentBlurAmount
+                        : (this.overlayManager.environmentBlurStrength !== undefined ? this.overlayManager.environmentBlurStrength : 0.0);
+                    const hasFgFoliage = (typeof foliageEnabled === 'undefined' || foliageEnabled) &&
+                        this.foliageForegroundGraphics && this.foliageForegroundGraphics.visible !== false;
+                    this.overlayManager.updateEnvironmentBlur(
+                        this.environmentLayer,
+                        hasFgFoliage ? this.foliageForegroundLayer : null,
+                        envBlur,
                         this.app ? this.app.screen : null
                     );
+                    if (!hasFgFoliage && this.foliageForegroundLayer && this.foliageForegroundLayer.filters !== null) {
+                        this.foliageForegroundLayer.filters = null;
+                        this.foliageForegroundLayer.filterArea = null;
+                    }
                 }
 
                 // 8b. Modular Projectile Screen Reticle (Harpoon Whale & Dodgeball Aim Reticle)
@@ -700,6 +724,9 @@
                         projectileManager.renderPixiReticle(this.overlayGraphics, camera, width, height);
                     } else if (typeof renderPixiDodgeballReticle === 'function') {
                         renderPixiDodgeballReticle(this.overlayGraphics, camera, width, height);
+                    }
+                    if (this.overlayManager && typeof this.overlayManager.renderControllerIndicators === 'function') {
+                        this.overlayManager.renderControllerIndicators(this.overlayGraphics, camera, width, height);
                     }
                     if (retPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(retPool);
                 }
@@ -747,6 +774,15 @@
                 this.overlayGraphics._reticleSpritePool = null;
             }
 
+            if (this.environmentLayer) {
+                this.environmentLayer.filters = null;
+                this.environmentLayer.filterArea = null;
+                this.environmentLayer = null;
+            }
+            if (this.foliageForegroundLayer) {
+                this.foliageForegroundLayer.filters = null;
+                this.foliageForegroundLayer.filterArea = null;
+            }
             if (this.movingObjectsLayer) {
                 this.movingObjectsLayer.filters = null;
                 this.movingObjectsLayer.filterArea = null;

@@ -1,30 +1,35 @@
 // Narwhal Dash, Retract, Sensing, Kills & Death
-Narwhal.prototype.dash = function() {
+const _dashVecScratch = { dirX: 1, dirY: 0, alignDot: 1, multi: 1 };
+
+Narwhal.prototype.throwHeldDodgeball = function() {
+    if (!this.heldDodgeball) return false;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return false;
+    if (this.ballPickupTimer > 0) return false;
+    if (this.isPlayer && this.requireNewClickToThrow) return false;
+    if (typeof isWhaleInEnemyDodgeballSide === 'function' && isWhaleInEnemyDodgeballSide(this)) {
+        if (!this.dodgeballDenyShakeTimer || this.dodgeballDenyShakeTimer <= 0) {
+            this.dodgeballDenyShakeElapsed = 0.0;
+        }
+        this.dodgeballDenyShakeTimer = 0.7;
+        if (this.isPlayer) {
+            this.requireNewClickToThrow = true;
+        }
+        return false;
+    }
+    const ball = this.heldDodgeball;
+    this.heldDodgeball = null;
+    ball.launch();
+    return true;
+};
+
+Narwhal.prototype.dash = function(skipBallThrow = false) {
     if (this.isMothership) return;
     if (this.rmbDashBufferTimer > 0) return;
     if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
 
-    // Holding a dodgeball: firing the ball launches it with correlated dash
-    if (this.heldDodgeball) {
-        if (this.ballPickupTimer > 0) {
-            return;
-        }
-        if (this.isPlayer && this.requireNewClickToThrow) {
-            return;
-        }
-        if (typeof isWhaleInEnemyDodgeballSide === 'function' && isWhaleInEnemyDodgeballSide(this)) {
-            if (!this.dodgeballDenyShakeTimer || this.dodgeballDenyShakeTimer <= 0) {
-                this.dodgeballDenyShakeElapsed = 0.0;
-            }
-            this.dodgeballDenyShakeTimer = 0.7;
-            if (this.isPlayer) {
-                this.requireNewClickToThrow = true;
-            }
-            return;
-        }
-        const ball = this.heldDodgeball;
-        this.heldDodgeball = null;
-        ball.launch();
+    // Holding a dodgeball: classic/KB+M dash throws the ball; LT boost in Advanced Mode passes skipBallThrow = true
+    if (this.heldDodgeball && !skipBallThrow) {
+        this.throwHeldDodgeball();
         return;
     }
 
@@ -77,7 +82,7 @@ Narwhal.prototype.dash = function() {
     }
 
     const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
-    if (hasCharges && !this.isDashing && !this.isDead && this.disorientTimer <= 0) {
+    if (hasCharges && !this.isDashing && !this.isRetracting && !this.isDead && this.disorientTimer <= 0) {
         if (!(this.isPlayer && cheatInfiniteDashes)) {
             const availableCharges = Math.floor(this.chargeMeter);
             if (availableCharges <= 1) {
@@ -86,34 +91,75 @@ Narwhal.prototype.dash = function() {
                 this.chargeMeter = availableCharges - 1.0;
             }
         }
-        this.isDashing = true;
-        this.dashTimer = advDashDuration;
+        const isAdvPlayer = Boolean(this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
+        let dashDirX = Math.cos(this.angle);
+        let dashDirY = Math.sin(this.angle);
+        let dashAlignDot = 1.0;
+        let dashAlignMulti = 1.0;
+        if (isAdvPlayer) {
+            const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+            const dv = MovementSystem.getDashVector(this, inp, _dashVecScratch);
+            dashDirX = dv.dirX;
+            dashDirY = dv.dirY;
+            dashAlignDot = dv.alignDot;
+            dashAlignMulti = dv.multi;
+        }
+        const isAdvReverseDash = Boolean(isAdvPlayer && dashAlignDot < -0.25);
+
         this.dashWindupTimer = 0;
         this.retractWindupTimer = 0;
         this.dashSettleTimer = 0;
         this.retractSettleTimer = 0;
+        this._dashDirX = dashDirX;
+        this._dashDirY = dashDirY;
+        this._dashAlignMulti = dashAlignMulti;
+        this._hasAdvDashVector = isAdvPlayer;
 
         if (!this.hasHowledForDash) {
             this.emitStateSound('windup_dash');
         }
         this.hasHowledForDash = false;
 
-        // 0.50s buffer after LMB that prevents RMB reverse dash (AI bots have 15% longer buffer)
         const bufferMulti = (!this.isPlayer) ? (typeof aiDashBufferMultiplier !== 'undefined' ? aiDashBufferMultiplier : 1.15) : 1.0;
-        this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
-        if (this.isPlayer) {
-            isInputRetracting = false;
+
+        if (isAdvReverseDash) {
+            this.isDashing = false;
+            this.isRetracting = true;
+            this.isRmbDashing = true;
+            this.retractTimer = advDashDuration;
+            const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
+            this.protectionTimer = Math.max(this.protectionTimer || 0, protDur);
+            this.fastRechargePool = 1.0;
+            this.rmbDashBufferTimer = (typeof rmbDashBufferDuration !== 'undefined' ? rmbDashBufferDuration : 0.50) * bufferMulti;
+            if (this.isPlayer) {
+                isInputDashing = false;
+            }
+            // Cancel only velocity opposing the reverse dash direction so lateral glide is preserved
+            const projV = this.vx * dashDirX + this.vy * dashDirY;
+            if (projV < 0) {
+                this.vx -= dashDirX * projV;
+                this.vy -= dashDirY * projV;
+            }
+        } else {
+            this.isDashing = true;
+            this.dashTimer = advDashDuration;
+            // 0.50s buffer after LMB that prevents RMB reverse dash (AI bots have 15% longer buffer)
+            this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
+            if (this.isPlayer) {
+                isInputRetracting = false;
+            }
         }
 
         const healingPenalty = this.getDynamicHealingMultiplier();
         const factionDashMulti = this.getFactionDashSpeedMultiplier();
-        const dashImpulse = advDashImpulse * this.speedMulti * globalBaseSpeed * healingPenalty * factionDashMulti;
-        this.vx += Math.cos(this.angle) * dashImpulse;
-        this.vy += Math.sin(this.angle) * dashImpulse;
+        const dashImpulse = advDashImpulse * this.speedMulti * globalBaseSpeed * healingPenalty * factionDashMulti * dashAlignMulti;
+        this.vx += dashDirX * dashImpulse;
+        this.vy += dashDirY * dashImpulse;
 
         if (siltDisturbanceEnabled && siltTriggerDashStart) {
             const tailNode = (this.nodes && this.nodes.length > 0) ? this.nodes[this.nodes.length - 1] : { x: this.x, y: this.y };
-            spawnSiltBurst(tailNode.x, tailNode.y, siltAmount, this.angle + Math.PI, Math.PI * 0.85, 1.25, true, this.vx, this.vy);
+            const burstAngle = Math.atan2(-dashDirY, -dashDirX);
+            spawnSiltBurst(tailNode.x, tailNode.y, siltAmount, burstAngle, Math.PI * 0.85, 1.25, true, this.vx, this.vy);
         }
 
         if (this.isPlayer && typeof sfx !== 'undefined' && typeof sfx.playDash === 'function') {

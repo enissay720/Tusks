@@ -188,6 +188,28 @@ function updateDodgeballUIState(isDodgeball) {
 function setGameMode(mode) {
     if (mode === 'MOTHERSHIP' || mode === 'ROBO') mode = 'HARVEST';
     currentMode = mode;
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    if (reg && typeof reg.updateModeState === 'function') {
+        reg.updateModeState({ currentMode: mode }, true);
+    }
+    if (reg && typeof reg.getModeAiCounts === 'function') {
+        const savedAi = reg.getModeAiCounts(mode);
+        const modeKey = String(mode || '').toLowerCase();
+        if (savedAi) {
+            const prevHydrating = reg._isHydrating;
+            reg._isHydrating = true;
+            try {
+                if (modeKey === 'ffa' && typeof savedAi.bots === 'number') {
+                    syncBotsFFA(savedAi.bots);
+                } else if (modeKey === 'tdm') {
+                    if (typeof savedAi.friendly === 'number') syncFriendlyTDM(savedAi.friendly);
+                    if (typeof savedAi.enemy === 'number') syncEnemyTDM(savedAi.enemy);
+                }
+            } finally {
+                reg._isHydrating = prevHydrating;
+            }
+        }
+    }
     clearPlacementOverlay();
     const modeBtns = [btnModeFFA, btnModeTDM, btnModeRobo, btnModeHarvest, btnModeInfection, btnModeDodgeball].filter(Boolean);
     modeBtns.forEach(btn => {
@@ -396,11 +418,16 @@ function setMapSize(size, activeBtn, isForced = false) {
     ARENA_SIZE = size;
     ARENA_WIDTH = size;
     ARENA_HEIGHT = size;
-    [btnMapSmall, btnMapMedium, btnMapLarge].forEach(b => {
+    [btnMapSmall, btnMapMedium, btnMapLarge].filter(Boolean).forEach(b => {
         b.className = "stone-btn map-select-btn py-2 px-2 text-center";
     });
-    activeBtn.className = "stone-btn map-select-btn is-active py-2 px-2 text-center";
-    if (currentMode === 'ROBO') activeBtn.classList.add('opacity-100');
+    if (activeBtn) {
+        activeBtn.className = "stone-btn map-select-btn is-active py-2 px-2 text-center";
+        if (currentMode === 'ROBO') activeBtn.classList.add('opacity-100');
+    }
+    if (!isForced && typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateModeState === 'function') {
+        window.ConfigRegistry.updateModeState({ mapSize: size }, true);
+    }
 }
 
 btnMapSmall.addEventListener('click', () => setMapSize(2200, btnMapSmall));
@@ -412,11 +439,17 @@ const mmValBotsFFA = document.getElementById('mmValBotsFFA');
 const setSlBotsFFA = document.getElementById('setSlBotsFFA');
 const setValBotsFFA = document.getElementById('setValBotsFFA');
 function syncBotsFFA(val) {
-    targetCountFFA = parseInt(val, 10);
-    mmSlBotsFFA.value = targetCountFFA;
-    mmValBotsFFA.innerText = targetCountFFA;
-    setSlBotsFFA.value = targetCountFFA;
-    setValBotsFFA.innerText = targetCountFFA;
+    const parsed = parseInt(val, 10);
+    if (Number.isNaN(parsed)) return;
+    targetCountFFA = parsed;
+    if (mmSlBotsFFA) mmSlBotsFFA.value = targetCountFFA;
+    if (mmValBotsFFA) mmValBotsFFA.innerText = targetCountFFA;
+    if (setSlBotsFFA) setSlBotsFFA.value = targetCountFFA;
+    if (setValBotsFFA) setValBotsFFA.innerText = targetCountFFA;
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateModeAiCount === 'function') {
+        const modeKey = (typeof currentMode === 'string' && currentMode) ? currentMode.toLowerCase() : 'ffa';
+        window.ConfigRegistry.updateModeAiCount(modeKey, { bots: targetCountFFA });
+    }
 }
 mmSlBotsFFA.addEventListener('input', (e) => syncBotsFFA(e.target.value));
 setSlBotsFFA.addEventListener('input', (e) => syncBotsFFA(e.target.value));
@@ -426,11 +459,17 @@ const mmValFriendlyTDM = document.getElementById('mmValFriendlyTDM');
 const setSlFriendlyTDM = document.getElementById('setSlFriendlyTDM');
 const setValFriendlyTDM = document.getElementById('setValFriendlyTDM');
 function syncFriendlyTDM(val) {
-    targetFriendlyTDM = parseInt(val, 10);
-    mmSlFriendlyTDM.value = targetFriendlyTDM;
-    mmValFriendlyTDM.innerText = targetFriendlyTDM;
-    setSlFriendlyTDM.value = targetFriendlyTDM;
-    setValFriendlyTDM.innerText = targetFriendlyTDM;
+    const parsed = parseInt(val, 10);
+    if (Number.isNaN(parsed)) return;
+    targetFriendlyTDM = parsed;
+    if (mmSlFriendlyTDM) mmSlFriendlyTDM.value = targetFriendlyTDM;
+    if (mmValFriendlyTDM) mmValFriendlyTDM.innerText = targetFriendlyTDM;
+    if (setSlFriendlyTDM) setSlFriendlyTDM.value = targetFriendlyTDM;
+    if (setValFriendlyTDM) setValFriendlyTDM.innerText = targetFriendlyTDM;
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateModeAiCount === 'function') {
+        const modeKey = (typeof currentMode === 'string' && currentMode) ? currentMode.toLowerCase() : 'tdm';
+        window.ConfigRegistry.updateModeAiCount(modeKey, { friendly: targetFriendlyTDM });
+    }
 }
 mmSlFriendlyTDM.addEventListener('input', (e) => syncFriendlyTDM(e.target.value));
 setSlFriendlyTDM.addEventListener('input', (e) => syncFriendlyTDM(e.target.value));
@@ -440,11 +479,17 @@ const mmValEnemyTDM = document.getElementById('mmValEnemyTDM');
 const setSlEnemyTDM = document.getElementById('setSlEnemyTDM');
 const setValEnemyTDM = document.getElementById('setValEnemyTDM');
 function syncEnemyTDM(val) {
-    targetEnemyTDM = parseInt(val, 10);
-    mmSlEnemyTDM.value = targetEnemyTDM;
-    mmValEnemyTDM.innerText = targetEnemyTDM;
-    setSlEnemyTDM.value = targetEnemyTDM;
-    setValEnemyTDM.innerText = targetEnemyTDM;
+    const parsed = parseInt(val, 10);
+    if (Number.isNaN(parsed)) return;
+    targetEnemyTDM = parsed;
+    if (mmSlEnemyTDM) mmSlEnemyTDM.value = targetEnemyTDM;
+    if (mmValEnemyTDM) mmValEnemyTDM.innerText = targetEnemyTDM;
+    if (setSlEnemyTDM) setSlEnemyTDM.value = targetEnemyTDM;
+    if (setValEnemyTDM) setValEnemyTDM.innerText = targetEnemyTDM;
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateModeAiCount === 'function') {
+        const modeKey = (typeof currentMode === 'string' && currentMode) ? currentMode.toLowerCase() : 'tdm';
+        window.ConfigRegistry.updateModeAiCount(modeKey, { enemy: targetEnemyTDM });
+    }
 }
 mmSlEnemyTDM.addEventListener('input', (e) => syncEnemyTDM(e.target.value));
 setSlEnemyTDM.addEventListener('input', (e) => syncEnemyTDM(e.target.value));
@@ -453,6 +498,9 @@ selObstacles.addEventListener('change', (e) => {
     obstacleSetting = e.target.value;
     if (typeof generateDeepSeaObstacles === 'function') {
         generateDeepSeaObstacles();
+    }
+    if (typeof saveAutoConfig === 'function') {
+        saveAutoConfig({ immediate: true });
     }
 });
 

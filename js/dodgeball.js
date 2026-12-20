@@ -2,6 +2,8 @@
 var _DB_AFTERIMAGE_DISTS = [18, 38, 60, 86];
 var _DB_AFTERIMAGE_SCALES = [0.95, 0.88, 0.80, 0.71];
 var _DB_AFTERIMAGE_ALPHAS = [0.36, 0.24, 0.14, 0.07];
+var _DB_HELD_TRAIL_MAX_LIFE = 0.187;
+var _DB_HELD_TRAIL_SLOTS = 16;
 
 // Lazy GPU-baked sprite textures for Dodgeballs & SpeedBall afterimages (eliminates per-frame CPU tessellation)
 var _dbSpriteTextures = null;
@@ -122,6 +124,27 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
                         }
                     }
                 }
+            } else if (b.state === 'CARRIED' && b._heldTrailActive && b._heldTrailAge) {
+                const head = b._heldTrailHead || 0;
+                const ages = b._heldTrailAge;
+                const xs = b._heldTrailX;
+                const ys = b._heldTrailY;
+                for (let k = _DB_HELD_TRAIL_SLOTS - 1; k >= 0; k--) {
+                    const idx = (head - k + _DB_HELD_TRAIL_SLOTS) & 15;
+                    const age = ages[idx];
+                    if (age >= _DB_HELD_TRAIL_MAX_LIFE) continue;
+                    const hx = xs[idx];
+                    const hy = ys[idx];
+                    if (Math.abs(hx - b.x) < 1.5 && Math.abs(hy - b.y) < 1.5) continue;
+                    const life = 1.0 - age / _DB_HELD_TRAIL_MAX_LIFE;
+                    const gScale = 0.56 + 0.42 * life;
+                    const spG = PixiUtils.acquirePooledSprite(pool, texPack.shadow);
+                    if (spG) {
+                        spG.position.set(hx + shadOffX, hy + shadOffY);
+                        spG.scale.set(radX * gScale * invBaseR, radY * gScale * invBaseR);
+                        spG.alpha = alpha * 0.32 * life * life;
+                    }
+                }
             }
 
             const sp = PixiUtils.acquirePooledSprite(pool, texPack.shadow);
@@ -146,7 +169,7 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
         const radY = r * (0.62 + 0.32 * elev);
         const alpha = Math.max(0.12, 0.46 * (1.0 - 0.45 * elev));
 
-        // SpeedBall Shadow Trailing Afterimages (PixiJS WebGL)
+        // SpeedBall / Held World-Space Curved Shadow Afterimages (PixiJS WebGL)
         if (b.isSpeedBall || b.speedBall) {
             const spd = Math.hypot(b.vx || 0, b.vy || 0);
             if (spd > 15) {
@@ -167,6 +190,30 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
                     }
                     graphics.endFill();
                 }
+            }
+        } else if (b.state === 'CARRIED' && b._heldTrailActive && b._heldTrailAge) {
+            const head = b._heldTrailHead || 0;
+            const ages = b._heldTrailAge;
+            const xs = b._heldTrailX;
+            const ys = b._heldTrailY;
+            graphics.lineStyle(0);
+            for (let k = _DB_HELD_TRAIL_SLOTS - 1; k >= 0; k--) {
+                const idx = (head - k + _DB_HELD_TRAIL_SLOTS) & 15;
+                const age = ages[idx];
+                if (age >= _DB_HELD_TRAIL_MAX_LIFE) continue;
+                const hx = xs[idx];
+                const hy = ys[idx];
+                if (Math.abs(hx - b.x) < 1.5 && Math.abs(hy - b.y) < 1.5) continue;
+                const life = 1.0 - age / _DB_HELD_TRAIL_MAX_LIFE;
+                const gScale = 0.56 + 0.42 * life;
+                const ga = alpha * 0.32 * life * life;
+                graphics.beginFill(0x0f172a, ga);
+                if (typeof graphics.drawEllipse === 'function') {
+                    graphics.drawEllipse(hx + shadOffX, hy + shadOffY, radX * gScale, radY * gScale);
+                } else {
+                    graphics.drawCircle(hx + shadOffX, hy + shadOffY, radX * gScale * 0.85);
+                }
+                graphics.endFill();
             }
         }
 
@@ -236,6 +283,30 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                         }
                     }
                 }
+            } else if (b.state === 'CARRIED' && b._heldTrailActive && b._heldTrailAge) {
+                const head = b._heldTrailHead || 0;
+                const ages = b._heldTrailAge;
+                const xs = b._heldTrailX;
+                const ys = b._heldTrailY;
+                const offX = -4.0 * elev;
+                const offY = -8.0 * elev;
+                for (let k = _DB_HELD_TRAIL_SLOTS - 1; k >= 0; k--) {
+                    const idx = (head - k + _DB_HELD_TRAIL_SLOTS) & 15;
+                    const age = ages[idx];
+                    if (age >= _DB_HELD_TRAIL_MAX_LIFE) continue;
+                    const hx = xs[idx];
+                    const hy = ys[idx];
+                    if (Math.abs(hx - b.x) < 1.5 && Math.abs(hy - b.y) < 1.5) continue;
+                    const life = 1.0 - age / _DB_HELD_TRAIL_MAX_LIFE;
+                    const gScale = 0.56 + 0.42 * life;
+                    const spG = PixiUtils.acquirePooledSprite(pool, texPack.ghost);
+                    if (spG) {
+                        spG.position.set(hx + offX, hy + offY);
+                        spG.scale.set(scaleFactor * gScale, scaleFactor * gScale);
+                        spG.tint = fillHex;
+                        spG.alpha = 0.36 * life * life;
+                    }
+                }
             }
 
             const spBall = PixiUtils.acquirePooledSprite(pool, ballTex);
@@ -275,7 +346,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
             seamHex = 0x991b1b;
         }
 
-        // 0. SpeedBall Trailing Afterimages (PixiJS WebGL)
+        // 0. SpeedBall / Held World-Space Curved Afterimages (PixiJS WebGL)
         if (b.isSpeedBall || b.speedBall) {
             const spd = Math.hypot(b.vx || 0, b.vy || 0);
             if (spd > 15) {
@@ -294,6 +365,30 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                     graphics.drawCircle(gx, gy, gr);
                     graphics.endFill();
                 }
+            }
+        } else if (b.state === 'CARRIED' && b._heldTrailActive && b._heldTrailAge) {
+            const head = b._heldTrailHead || 0;
+            const ages = b._heldTrailAge;
+            const xs = b._heldTrailX;
+            const ys = b._heldTrailY;
+            const offX = -4.0 * elev;
+            const offY = -8.0 * elev;
+            for (let k = _DB_HELD_TRAIL_SLOTS - 1; k >= 0; k--) {
+                const idx = (head - k + _DB_HELD_TRAIL_SLOTS) & 15;
+                const age = ages[idx];
+                if (age >= _DB_HELD_TRAIL_MAX_LIFE) continue;
+                const hx = xs[idx];
+                const hy = ys[idx];
+                if (Math.abs(hx - b.x) < 1.5 && Math.abs(hy - b.y) < 1.5) continue;
+                const life = 1.0 - age / _DB_HELD_TRAIL_MAX_LIFE;
+                const gScale = 0.56 + 0.42 * life;
+                const gr = r * gScale;
+                const ga = 0.36 * life * life;
+
+                graphics.lineStyle(1.4 * renderScale * gScale, 0x111827, ga * 0.65);
+                graphics.beginFill(fillHex, ga);
+                graphics.drawCircle(hx + offX, hy + offY, gr);
+                graphics.endFill();
             }
         }
 

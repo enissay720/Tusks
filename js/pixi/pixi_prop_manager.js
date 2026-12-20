@@ -830,12 +830,13 @@
                 if (showGrass) {
                     for (let i = 0; i < curGrassRef.length; i++) {
                         const grass = curGrassRef[i];
-                        const isOverWhales = Boolean(this.foliageFgContainer && foliageRatio > 0.001 && (((i * 17 + 11) % 100) / 100 < foliageRatio));
-                        const entry = this._getOrBakeGrassSprite(grass, isOverWhales);
                         if (grass.x < viewL || grass.x > viewR || grass.y < viewT || grass.y > viewB) {
-                            entry.container.visible = false;
+                            const cached = this._grassSpriteCache.get(grass);
+                            if (cached) cached.container.visible = false;
                             continue;
                         }
+                        const isOverWhales = Boolean(this.foliageFgContainer && foliageRatio > 0.001 && (((i * 17 + 11) % 100) / 100 < foliageRatio));
+                        const entry = this._getOrBakeGrassSprite(grass, isOverWhales);
                         entry.container.visible = true;
                         const b0 = grass.blades[0];
                         if (b0) {
@@ -855,13 +856,16 @@
                     for (let i = 0; i < curKelpRef.length; i++) {
                         const kelp = curKelpRef[i];
                         const baseNode = kelp.nodes[0];
-                        const isOverWhales = Boolean(this.foliageFgContainer && foliageRatio > 0.001 && (((i * 31 + 13) % 100) / 100 < foliageRatio));
-                        const entry = this._getOrCreateKelpEntry(kelp, isOverWhales);
                         if (baseNode.x < viewL || baseNode.x > viewR || baseNode.y - 320 > viewB || baseNode.y + 80 < viewT) {
-                            entry.container.visible = false;
-                            if (entry.canopyShadow) entry.canopyShadow.visible = false;
+                            const cached = this._kelpSpriteCache.get(kelp);
+                            if (cached) {
+                                cached.container.visible = false;
+                                if (cached.canopyShadow) cached.canopyShadow.visible = false;
+                            }
                             continue;
                         }
+                        const isOverWhales = Boolean(this.foliageFgContainer && foliageRatio > 0.001 && (((i * 31 + 13) % 100) / 100 < foliageRatio));
+                        const entry = this._getOrCreateKelpEntry(kelp, isOverWhales);
                         entry.container.visible = true;
 
                         const nodeCount = kelp.nodes.length;

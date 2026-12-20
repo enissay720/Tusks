@@ -678,6 +678,72 @@ function registerTests(ctx) {
         // ================================================================
         // [Test 21AG: Dodgeball Speedball Afterimage & Gray Brush/Scrape Collision FX]
         // ================================================================
+
+        // ================================================================
+        // [Test 21AH: Controller Dodgeball Reticle Viewport Screen Clamping]
+        // ================================================================
+        vm.runInContext(`
+        (() => {
+            const prevControlMode = controlMode;
+            const prevPlayer = player;
+            const prevEntities = entities;
+            const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+            const viewW = 1280;
+            const viewH = 720;
+            const margin = 16.5;
+            try {
+                controlMode = 'advanced';
+                const p = new Narwhal(true, 0, 0, 'ClampTest', 'DEFAULT', false, 1);
+                p.isPlayer = true;
+                p.isDead = false;
+                player = p;
+                entities = [p];
+                const b = new Dodgeball(p.x, p.y);
+                b.attachTo(p);
+                b.spinCharge = 0.90; // Include Red-tier jiggle to confirm even jiggle stays clamped
+                b.reticleAnimElapsed = 0.35;
+
+                const cam = { x: 0, y: 0, zoom: 1.0, width: viewW, height: viewH };
+                const cases = [
+                    { label: 'left',   px: 15,        py: viewH * 0.5, ax: -1, ay: 0 },
+                    { label: 'right',  px: viewW - 15, py: viewH * 0.5, ax:  1, ay: 0 },
+                    { label: 'top',    px: viewW * 0.5, py: 15,        ax:  0, ay: -1 },
+                    { label: 'bottom', px: viewW * 0.5, py: viewH - 15, ax:  0, ay:  1 }
+                ];
+
+                for (let i = 0; i < cases.length; i++) {
+                    const c = cases[i];
+                    p.x = c.px;
+                    p.y = c.py;
+                    p.angle = Math.atan2(c.ay, c.ax);
+                    Object.defineProperty(globalThis, 'navigator', {
+                        value: { getGamepads: () => [{ index: 0, connected: true, axes: [0, 0, c.ax, c.ay], buttons: [] }] },
+                        configurable: true
+                    });
+                    InputManager.poll(0.016);
+                    const ret = getDodgeballReticleState(cam, b, viewW, viewH);
+                    testAssert(
+                        ret !== null
+                        && ret.rawMouseX >= margin && ret.rawMouseX <= viewW - margin
+                        && ret.rawMouseY >= margin && ret.rawMouseY <= viewH - margin,
+                        'Controller reticle anchor clamped within viewport bounds near ' + c.label + ' edge'
+                    );
+                    testAssert(
+                        ret !== null
+                        && ret.cx >= margin && ret.cx <= viewW - margin
+                        && ret.cy >= margin && ret.cy <= viewH - margin,
+                        'Controller reticle final rendered (cx, cy) clamped within viewport bounds near ' + c.label + ' edge (even with jiggle)'
+                    );
+                }
+            } finally {
+                InputManager.reset();
+                controlMode = prevControlMode;
+                player = prevPlayer;
+                entities = prevEntities;
+                if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+            }
+        })();
+        `, sandbox);
 }
 
 module.exports = registerTests;

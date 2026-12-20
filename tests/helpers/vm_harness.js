@@ -276,7 +276,7 @@ function createRegressionSandbox(opts = {}) {
             innerWidth: 1920,
             innerHeight: 1080,
             localStorage: {
-                _data: {},
+                _data: opts.localStorageData ? Object.assign({}, opts.localStorageData) : {},
                 getItem(k) { return this._data[k] !== undefined ? this._data[k] : null; },
                 setItem(k, v) { this._data[k] = String(v); },
                 removeItem(k) { delete this._data[k]; },
@@ -303,6 +303,7 @@ function createRegressionSandbox(opts = {}) {
         performance: { now: () => Date.now() },
         console,
         setTimeout: () => {},
+        clearTimeout: () => {},
         setInterval: () => {},
         requestAnimationFrame: () => {},
         addEventListener: () => {},
@@ -317,6 +318,7 @@ function createRegressionSandbox(opts = {}) {
         mockCtx,
         canvasCalls
     };
+    sandbox.localStorage = sandbox.window.localStorage;
     sandbox.global = sandbox;
     sandbox.self = sandbox;
     sandbox.window.document = sandbox.document;

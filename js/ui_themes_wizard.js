@@ -287,6 +287,9 @@ function applyUITheme(theme) {
             localStorage.setItem('narwhale_ui_theme', uiTheme);
         }
     } catch (e) {}
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateBootupChoice === 'function') {
+        window.ConfigRegistry.updateBootupChoice('uiTheme', uiTheme, true);
+    }
 }
 
 function applyMenuBgTheme(theme) {
@@ -309,6 +312,9 @@ function applyMenuBgTheme(theme) {
             localStorage.setItem('narwhale_menu_bg_theme', menuBgTheme);
         }
     } catch (e) {}
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateBootupChoice === 'function') {
+        window.ConfigRegistry.updateBootupChoice('menuBgTheme', menuBgTheme, true);
+    }
 }
 
 function applyGroundTheme(theme) {
@@ -329,6 +335,14 @@ function applyGroundTheme(theme) {
             localStorage.setItem('narwhale_arena_theme', arenaTheme);
         }
     } catch (e) {}
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateBootupChoice === 'function') {
+        const groundChoice = (theme === 'sand' || theme === 'blank')
+            ? theme
+            : (typeof window.ConfigRegistry._normalizeGroundChoice === 'function'
+                ? window.ConfigRegistry._normalizeGroundChoice(arenaTheme)
+                : arenaTheme);
+        window.ConfigRegistry.updateBootupChoice('groundTheme', groundChoice, true);
+    }
 }
 
 function applyEffectsTheme(enabled) {
@@ -354,6 +368,32 @@ function applyEffectsTheme(enabled) {
             localStorage.setItem('narwhale_effects_enabled', isEnabled ? 'true' : 'false');
         }
     } catch (e) {}
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateBootupChoice === 'function') {
+        window.ConfigRegistry.updateBootupChoice('effectsEnabled', isEnabled, true);
+    }
+}
+
+function applyControlMode(mode) {
+    const nextMode = (mode === 'advanced') ? 'advanced' : 'simple';
+    if (typeof controlMode !== 'undefined') {
+        controlMode = nextMode;
+    } else if (typeof globalThis !== 'undefined') {
+        globalThis.controlMode = nextMode;
+    }
+    if (typeof document !== 'undefined') {
+        const selCtrl = document.getElementById('selControlMode');
+        if (selCtrl && selCtrl.value !== nextMode) {
+            selCtrl.value = nextMode;
+        }
+    }
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('narwhale_control_mode', nextMode);
+        }
+    } catch (e) {}
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.updateBootupChoice === 'function') {
+        window.ConfigRegistry.updateBootupChoice('controlMode', nextMode, true);
+    }
 }
 
 let bootupWizardCurrentStep = 1;
@@ -365,23 +405,27 @@ function showBootupWizardStep(step) {
     const stepUI = document.getElementById('bootupStepUI');
     const stepGround = document.getElementById('bootupStepGround');
     const stepEffects = document.getElementById('bootupStepEffects');
+    const stepControls = document.getElementById('bootupStepControls');
     const titleEl = document.getElementById('bootupStepTitle');
     const subTitleEl = document.getElementById('bootupStepSubtitle');
     const btnBack = document.getElementById('btnBootupBack');
     const pill1 = document.getElementById('pillStep1');
     const pill2 = document.getElementById('pillStep2');
     const pill3 = document.getElementById('pillStep3');
+    const pill4 = document.getElementById('pillStep4');
 
     if (!stepUI || !stepGround || !stepEffects) return;
 
     stepUI.classList.add('hidden');
     stepGround.classList.add('hidden');
     stepEffects.classList.add('hidden');
+    if (stepControls) stepControls.classList.add('hidden');
 
     if (pill1 && pill2 && pill3) {
         pill1.className = (step === 1) ? 'w-7 h-2 rounded-full bg-teal-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
         pill2.className = (step === 2) ? 'w-7 h-2 rounded-full bg-amber-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
         pill3.className = (step === 3) ? 'w-7 h-2 rounded-full bg-emerald-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
+        if (pill4) pill4.className = (step === 4) ? 'w-7 h-2 rounded-full bg-sky-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
     }
 
     if (btnBack) {
@@ -395,20 +439,55 @@ function showBootupWizardStep(step) {
     if (step === 1) {
         stepUI.classList.remove('hidden');
         if (titleEl) titleEl.innerText = 'Choose UI Variant';
-        if (subTitleEl) subTitleEl.innerText = 'Step 1 of 3: Light or Dark Cobblestone';
+        if (subTitleEl) subTitleEl.innerText = 'Step 1 of 4: Light or Dark Cobblestone';
     } else if (step === 2) {
         stepGround.classList.remove('hidden');
         if (titleEl) titleEl.innerText = 'Choose Arena Ground';
-        if (subTitleEl) subTitleEl.innerText = 'Step 2 of 3: Sand Seabed or Clean Grid';
+        if (subTitleEl) subTitleEl.innerText = 'Step 2 of 4: Sand Seabed or Clean Grid';
     } else if (step === 3) {
         stepEffects.classList.remove('hidden');
         if (titleEl) titleEl.innerText = 'Choose Visual Effects';
-        if (subTitleEl) subTitleEl.innerText = 'Step 3 of 3: Silt Clouds & Wake Bubbles';
+        if (subTitleEl) subTitleEl.innerText = 'Step 3 of 4: Silt Clouds & Wake Bubbles';
+    } else if (step === 4 && stepControls) {
+        stepControls.classList.remove('hidden');
+        if (titleEl) titleEl.innerText = 'Choose Control Mode';
+        if (subTitleEl) subTitleEl.innerText = 'Step 4 of 4: Simple Classic or Advanced Twin-Stick';
     }
+}
+
+function syncBootupWizardSelections() {
+    if (typeof document === 'undefined') return;
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    const choices = (reg && reg.autoState && reg.autoState.bootupChoices) ? reg.autoState.bootupChoices : null;
+    const activeMenu = choices ? choices.menuBgTheme : ((typeof menuBgTheme !== 'undefined') ? menuBgTheme : 'light');
+    const activeGround = choices ? choices.groundTheme : ((typeof arenaTheme !== 'undefined' && arenaTheme === 'default') ? 'blank' : 'sand');
+    const activeEffects = choices ? Boolean(choices.effectsEnabled) : (typeof siltDisturbanceEnabled !== 'undefined' ? Boolean(siltDisturbanceEnabled) : true);
+    const activeCtrl = choices ? choices.controlMode : ((typeof controlMode !== 'undefined') ? controlMode : 'simple');
+
+    const mark = (id, selected) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el.classList) {
+            if (selected) el.classList.add('is-selected');
+            else el.classList.remove('is-selected');
+        }
+        if (typeof el.setAttribute === 'function') {
+            el.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        }
+    };
+    mark('optThemeLight', activeMenu !== 'dark');
+    mark('optThemeDark', activeMenu === 'dark');
+    mark('optGroundSand', activeGround !== 'blank');
+    mark('optGroundBlank', activeGround === 'blank');
+    mark('optEffectsOn', activeEffects);
+    mark('optEffectsOff', !activeEffects);
+    mark('optControlSimple', activeCtrl !== 'advanced');
+    mark('optControlAdvanced', activeCtrl === 'advanced');
 }
 
 function openBootupWizard() {
     if (typeof document === 'undefined') return;
+    syncBootupWizardSelections();
     const modal = document.getElementById('bootupPreferenceModal');
     if (modal) {
         modal.classList.remove('hidden');
@@ -419,6 +498,9 @@ function openBootupWizard() {
 }
 
 function closeBootupWizard() {
+    if (typeof window !== 'undefined' && window.ConfigRegistry && typeof window.ConfigRegistry.setBootupCompleted === 'function') {
+        window.ConfigRegistry.setBootupCompleted(true, true);
+    }
     if (typeof document === 'undefined') return;
     const modal = document.getElementById('bootupPreferenceModal');
     if (modal) {
@@ -431,108 +513,161 @@ function closeBootupWizard() {
 function initBootupWizard() {
     if (typeof document === 'undefined') return;
 
-    // 1. Hook choice cards (Light vs Dark Cobblestone & Sea)
-    const optThemeLight = document.getElementById('optThemeLight');
-    if (optThemeLight) {
-        optThemeLight.addEventListener('click', () => {
-            applyMenuBgTheme('light');
-            showBootupWizardStep(2);
-        });
-    }
-
-    const optThemeDark = document.getElementById('optThemeDark');
-    if (optThemeDark) {
-        optThemeDark.addEventListener('click', () => {
-            applyMenuBgTheme('dark');
-            showBootupWizardStep(2);
-        });
-    }
-
-    const optGroundSand = document.getElementById('optGroundSand');
-    if (optGroundSand) {
-        optGroundSand.addEventListener('click', () => {
-            applyGroundTheme('sand');
-            showBootupWizardStep(3);
-        });
-    }
-
-    const optGroundBlank = document.getElementById('optGroundBlank');
-    if (optGroundBlank) {
-        optGroundBlank.addEventListener('click', () => {
-            applyGroundTheme('blank');
-            showBootupWizardStep(3);
-        });
-    }
-
-    const optEffectsOn = document.getElementById('optEffectsOn');
-    if (optEffectsOn) {
-        optEffectsOn.addEventListener('click', () => {
-            applyEffectsTheme(true);
-            closeBootupWizard();
-        });
-    }
-
-    const optEffectsOff = document.getElementById('optEffectsOff');
-    if (optEffectsOff) {
-        optEffectsOff.addEventListener('click', () => {
-            applyEffectsTheme(false);
-            closeBootupWizard();
-        });
-    }
-
-    const btnBack = document.getElementById('btnBootupBack');
-    if (btnBack) {
-        btnBack.addEventListener('click', () => {
-            if (bootupWizardCurrentStep > 1) {
-                showBootupWizardStep(bootupWizardCurrentStep - 1);
-            }
-        });
-    }
-
-    const btnSkip = document.getElementById('btnBootupSkip');
-    if (btnSkip) {
-        btnSkip.addEventListener('click', () => {
-            closeBootupWizard();
-        });
-    }
-
-    // Themes menu dropdown & button
-    const selUI = document.getElementById('selUITheme');
-    if (selUI) {
-        selUI.addEventListener('change', (e) => {
-            applyUITheme(e.target.value);
-        });
-    }
-
-    const selMenuBg = document.getElementById('selMenuBgTheme');
-    if (selMenuBg) {
-        selMenuBg.addEventListener('change', (e) => {
-            applyMenuBgTheme(e.target.value);
-        });
-    }
-
-    const btnOpenWizard = document.getElementById('btnOpenBootupPreferences');
-    if (btnOpenWizard) {
-        btnOpenWizard.addEventListener('click', () => {
-            openBootupWizard();
-        });
-    }
-
-    // Load saved preferences if any
-    applyUITheme('pretty');
-    try {
-        if (typeof localStorage !== 'undefined') {
-            const savedMenuBg = localStorage.getItem('narwhale_menu_bg_theme');
-            applyMenuBgTheme(savedMenuBg || 'light');
-            const savedArena = localStorage.getItem('narwhale_arena_theme');
-            if (savedArena) applyGroundTheme(savedArena);
-            const savedEffects = localStorage.getItem('narwhale_effects_enabled');
-            if (savedEffects !== null) applyEffectsTheme(savedEffects === 'true');
+    if (!initBootupWizard._bound) {
+        // 1. Hook choice cards (Light vs Dark Cobblestone & Sea)
+        const optThemeLight = document.getElementById('optThemeLight');
+        if (optThemeLight) {
+            optThemeLight.addEventListener('click', () => {
+                applyMenuBgTheme('light');
+                showBootupWizardStep(2);
+            });
         }
-    } catch (e) {}
 
-    // Present wizard on bootup
-    openBootupWizard();
+        const optThemeDark = document.getElementById('optThemeDark');
+        if (optThemeDark) {
+            optThemeDark.addEventListener('click', () => {
+                applyMenuBgTheme('dark');
+                showBootupWizardStep(2);
+            });
+        }
+
+        const optGroundSand = document.getElementById('optGroundSand');
+        if (optGroundSand) {
+            optGroundSand.addEventListener('click', () => {
+                applyGroundTheme('sand');
+                showBootupWizardStep(3);
+            });
+        }
+
+        const optGroundBlank = document.getElementById('optGroundBlank');
+        if (optGroundBlank) {
+            optGroundBlank.addEventListener('click', () => {
+                applyGroundTheme('blank');
+                showBootupWizardStep(3);
+            });
+        }
+
+        const optEffectsOn = document.getElementById('optEffectsOn');
+        if (optEffectsOn) {
+            optEffectsOn.addEventListener('click', () => {
+                applyEffectsTheme(true);
+                showBootupWizardStep(4);
+            });
+        }
+
+        const optEffectsOff = document.getElementById('optEffectsOff');
+        if (optEffectsOff) {
+            optEffectsOff.addEventListener('click', () => {
+                applyEffectsTheme(false);
+                showBootupWizardStep(4);
+            });
+        }
+
+        const optControlSimple = document.getElementById('optControlSimple');
+        if (optControlSimple) {
+            optControlSimple.addEventListener('click', () => {
+                applyControlMode('simple');
+                closeBootupWizard();
+            });
+        }
+
+        const optControlAdvanced = document.getElementById('optControlAdvanced');
+        if (optControlAdvanced) {
+            optControlAdvanced.addEventListener('click', () => {
+                applyControlMode('advanced');
+                closeBootupWizard();
+            });
+        }
+
+        const btnBack = document.getElementById('btnBootupBack');
+        if (btnBack) {
+            btnBack.addEventListener('click', () => {
+                if (bootupWizardCurrentStep > 1) {
+                    showBootupWizardStep(bootupWizardCurrentStep - 1);
+                }
+            });
+        }
+
+        const btnSkip = document.getElementById('btnBootupSkip');
+        if (btnSkip) {
+            btnSkip.addEventListener('click', () => {
+                closeBootupWizard();
+            });
+        }
+
+        // Themes menu dropdown & button
+        const selUI = document.getElementById('selUITheme');
+        if (selUI) {
+            selUI.addEventListener('change', (e) => {
+                applyUITheme(e.target.value);
+            });
+        }
+
+        const selMenuBg = document.getElementById('selMenuBgTheme');
+        if (selMenuBg) {
+            selMenuBg.addEventListener('change', (e) => {
+                applyMenuBgTheme(e.target.value);
+            });
+        }
+
+        const btnOpenWizard = document.getElementById('btnOpenBootupPreferences');
+        if (btnOpenWizard) {
+            btnOpenWizard.addEventListener('click', () => {
+                openBootupWizard();
+            });
+        }
+
+        initBootupWizard._bound = true;
+    }
+
+    // Load saved preferences from ConfigRegistry (auto-config v1), falling back to legacy keys if absent
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    let bootupDone = false;
+    if (reg && typeof reg.hydrateAutoConfig === 'function') {
+        if (!reg._hydrated) {
+            reg.hydrateAutoConfig();
+        }
+        const prevHydrating = reg._isHydrating;
+        reg._isHydrating = true;
+        try {
+            if (typeof reg.applySavedBootupChoices === 'function') {
+                reg.applySavedBootupChoices();
+            }
+        } finally {
+            reg._isHydrating = prevHydrating;
+        }
+        bootupDone = Boolean(reg.autoState && reg.autoState.bootupCompleted);
+    } else {
+        applyUITheme('pretty');
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const savedMenuBg = localStorage.getItem('narwhale_menu_bg_theme');
+                applyMenuBgTheme(savedMenuBg || 'light');
+                const savedArena = localStorage.getItem('narwhale_arena_theme');
+                if (savedArena) applyGroundTheme(savedArena);
+                const savedEffects = localStorage.getItem('narwhale_effects_enabled');
+                if (savedEffects !== null) applyEffectsTheme(savedEffects === 'true');
+                const savedControlMode = localStorage.getItem('narwhale_control_mode');
+                if (savedControlMode === 'simple' || savedControlMode === 'advanced') applyControlMode(savedControlMode);
+            }
+        } catch (e) {}
+    }
+
+    syncBootupWizardSelections();
+
+    // Only present wizard automatically on boot if user hasn't completed/dismissed it
+    const modal = document.getElementById('bootupPreferenceModal');
+    if (bootupDone) {
+        if (modal) {
+            modal.style.opacity = '0';
+            if (modal.classList) {
+                modal.classList.add('pointer-events-none');
+                modal.classList.add('hidden');
+            }
+        }
+    } else {
+        openBootupWizard();
+    }
 }
 
 if (typeof window !== 'undefined') {

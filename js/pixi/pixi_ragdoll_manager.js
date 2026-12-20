@@ -65,6 +65,7 @@
             this._fishRightScratch = [];
             this._sinkTransformScratch = { sinkProgress: 1, zScale: 1, shadZScale: 1, offX: 10, offY: 14, pieceShadAlpha: 0.3 };
             this._xpFilterRect = (typeof PIXI !== 'undefined' && PIXI.Rectangle) ? new PIXI.Rectangle(0, 0, 256, 256) : null;
+            this._xpResVec = [1, 1];
 
             this.dazeGraphics = (typeof PIXI !== 'undefined' && PIXI.Graphics) ? new PIXI.Graphics() : null;
             if (this.dazeGraphics && this.ragdollLayer && typeof this.ragdollLayer.addChild === 'function') {
@@ -173,7 +174,7 @@
                     uTime: 0,
                     uPulsePhase: 0,
                     uProgress: 0,
-                    uResolution: [1, 1]
+                    uResolution: this._xpResVec
                 });
                 this._xpFilterArray = [this.xpDissolveFilter];
             } catch (err) {
@@ -424,7 +425,7 @@
 
         static computeSinkTransform(piece, corpseAlpha = 1.0, out = null) {
             const dst = out || { sinkProgress: 1, zScale: 1, shadZScale: 1, offX: 8, offY: 10.5, pieceShadAlpha: 0.37 };
-            const lifeFallback = (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0);
+            const lifeFallback = (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 1.0);
             const sinkProgress = Math.max(0, Math.min(1.0, (piece && piece.sinkElevation !== undefined) ? piece.sinkElevation : ((piece && lifeFallback > 0) ? (piece.life / lifeFallback) : 1.0)));
             const zLowerRatio = 1.0 - Math.pow(sinkProgress, 1.25);
             const zScale = 1.0 - 0.15 * zLowerRatio;
@@ -546,8 +547,19 @@
                         this.xpDissolveFilter.uniforms.uTime = nowSec;
                         this.xpDissolveFilter.uniforms.uPulsePhase = piece.dematerializePulsePhase || 0;
                         this.xpDissolveFilter.uniforms.uProgress = p;
-                        this.xpDissolveFilter.uniforms.uResolution = [sw, sh];
-                        if (this._xpFilterRect) {
+                        this._xpResVec[0] = sw;
+                        this._xpResVec[1] = sh;
+                        this.xpDissolveFilter.uniforms.uResolution = this._xpResVec;
+                        if (typeof PIXI !== 'undefined' && PIXI.Rectangle) {
+                            if (!cache._xpFilterRect) cache._xpFilterRect = new PIXI.Rectangle(sx, sy, sw, sh);
+                            else {
+                                cache._xpFilterRect.x = sx;
+                                cache._xpFilterRect.y = sy;
+                                cache._xpFilterRect.width = sw;
+                                cache._xpFilterRect.height = sh;
+                            }
+                            targetDisplay.filterArea = cache._xpFilterRect;
+                        } else if (this._xpFilterRect) {
                             this._xpFilterRect.x = sx;
                             this._xpFilterRect.y = sy;
                             this._xpFilterRect.width = sw;
@@ -616,7 +628,7 @@
             const baseShadX = 8.0;
             const baseShadY = 10.5;
             const floorOffsetRatio = 0.24;
-            const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 10.0))));
+            const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 1.0))));
             const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
             const offX = baseShadX * currentElev;
             const offY = baseShadY * currentElev;

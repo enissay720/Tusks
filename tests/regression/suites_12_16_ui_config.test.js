@@ -103,6 +103,235 @@ function registerSuites(ctx) {
     assert(configTests.resetUI && configTests.resetArena && configTests.resetAiDiff && configTests.resetHasVersion, 'ConfigRegistry.resetToDefaults() successfully restores baseline default configuration');
     assert(configTests.aiSyncWorks, 'updateAiDifficulty() provides bidirectional synchronization between Main Menu and Settings Menu');
 
+    // 5. Auto-Config Persistence Spec (Bootup Choices, Per-Mode AI, Round-Trip, Corrupted Fallback, Reset)
+    // 5a. Bootup Persistence Test (isolated sandbox so shared sandbox state stays clean for later suites)
+    const bootupSeedSandbox = createRegressionSandbox().sandbox;
+    const bootupSaveData = vm.runInContext(`
+      localStorage.clear();
+      ConfigRegistry.resetToDefaults();
+      applyUITheme('pretty');
+      applyMenuBgTheme('dark');
+      applyGroundTheme('blank');
+      applyEffectsTheme(false);
+      applyControlMode('advanced');
+      closeBootupWizard();
+      Object.assign({}, localStorage._data);
+    `, bootupSeedSandbox);
+    const bootupReload = createRegressionSandbox({ localStorageData: bootupSaveData }).sandbox;
+    const bootupRestored = vm.runInContext(`
+      ConfigRegistry.hydrateAutoConfig();
+      initBootupWizard();
+      const modal = document.getElementById('bootupPreferenceModal');
+      ({
+        uiTheme,
+        menuBgTheme,
+        arenaTheme,
+        effectsOff: (!siltDisturbanceEnabled && !dashBubblesEnabled && !postDashBubblesEnabled && !deathBubblesEnabled),
+        controlMode,
+        bootupCompleted: Boolean(ConfigRegistry.autoState && ConfigRegistry.autoState.bootupCompleted),
+        modalHidden: Boolean(modal && modal.classList && modal.classList.contains('hidden'))
+      });
+    `, bootupReload);
+    assert(
+        bootupRestored.uiTheme === 'pretty' &&
+        bootupRestored.menuBgTheme === 'dark' &&
+        bootupRestored.arenaTheme === 'default' &&
+        bootupRestored.effectsOff &&
+        bootupRestored.controlMode === 'advanced' &&
+        bootupRestored.bootupCompleted &&
+        bootupRestored.modalHidden,
+        'Auto-config persists and restores all 5 bootup choices and bootupCompleted=true (suppressing wizard on reload)'
+    );
+
+    // 5b. Per-Mode AI Count Test (FFA <-> TDM) & Map Size Persistence
+    const perModeAi = vm.runInContext(`
+      setGameMode('FFA');
+      syncBotsFFA(12);
+      setGameMode('TDM');
+      syncFriendlyTDM(5);
+      syncEnemyTDM(7);
+      setMapSize(4800, document.getElementById('btnMapLarge'), false);
+      flushAutoConfigSave();
+
+      setGameMode('FFA');
+      const ffaRestored = targetCountFFA;
+      setGameMode('TDM');
+      const tdmFriendlyRestored = targetFriendlyTDM;
+      const tdmEnemyRestored = targetEnemyTDM;
+      const storedMapSize = ConfigRegistry.autoState.modeState.mapSize;
+      ({
+        ffaRestored,
+        tdmFriendlyRestored,
+        tdmEnemyRestored,
+        storedMapSize,
+        savedRaw: localStorage.getItem('narwhale_auto_config_v1')
+      });
+    `, bootupReload);
+    assert(
+        perModeAi.ffaRestored === 12 &&
+        perModeAi.tdmFriendlyRestored === 5 &&
+        perModeAi.tdmEnemyRestored === 7 &&
+        perModeAi.storedMapSize === 'large',
+        'Per-mode AI counts restore independently when switching FFA <-> TDM and mapSize persists'
+    );
+
+    // 5c. Generic Config Round-Trip Test across fresh sandbox
+    const roundTripSeed = vm.runInContext(`
+      globalBaseSpeed = 1.75;
+      aiDifficulty = 'simple';
+      bloodAmountSetting = 42;
+      const slSpeedEl = document.getElementById('slSpeed');
+      if (slSpeedEl) slSpeedEl.value = '1.75';
+      const selAiEl = document.getElementById('selAiDifficulty');
+      if (selAiEl) selAiEl.value = 'simple';
+      const slBloodEl = document.getElementById('slBloodAmount');
+      if (slBloodEl) slBloodEl.value = '42';
+      saveAutoConfig({ immediate: true });
+      const before = ConfigRegistry.exportAll();
+      ({
+        storage: Object.assign({}, localStorage._data),
+        speed: before.variables.globalBaseSpeed,
+        aiDiff: before.variables.aiDifficulty,
+        blood: before.variables.bloodAmountSetting
+      });
+    `, bootupReload);
+    const roundTripSandbox = createRegressionSandbox({ localStorageData: roundTripSeed.storage }).sandbox;
+    const roundTripAfter = vm.runInContext(`
+      ConfigRegistry.hydrateAutoConfig();
+      const after = ConfigRegistry.exportAll();
+      ({
+        speed: after.variables.globalBaseSpeed,
+        aiDiff: after.variables.aiDifficulty,
+        blood: after.variables.bloodAmountSetting,
+        ffaSaved: ConfigRegistry.getModeAiCounts('FFA').bots,
+        tdmSaved: ConfigRegistry.getModeAiCounts('TDM'),
+        mapSize: ConfigRegistry.autoState.modeState.mapSize
+      });
+    `, roundTripSandbox);
+    assert(
+        roundTripAfter.speed === roundTripSeed.speed &&
+        roundTripAfter.aiDiff === roundTripSeed.aiDiff &&
+        roundTripAfter.blood === roundTripSeed.blood &&
+        roundTripAfter.ffaSaved === 12 &&
+        roundTripAfter.tdmSaved.friendly === 5 &&
+        roundTripAfter.tdmSaved.enemy === 7 &&
+        roundTripAfter.mapSize === 'large',
+        'Generic ConfigRegistry round-trip restores variables, DOM values, mapSize, and per-mode AI counts across reloads'
+    );
+
+    // 5d. Corrupted Storage Fallback Test (invalid JSON & schemaVersion mismatch)
+    const corruptSandbox = createRegressionSandbox({
+        localStorageData: { narwhale_auto_config_v1: '{broken-json:::' }
+    }).sandbox;
+    const corruptCheck = vm.runInContext(`
+      let threw = false;
+      let res = null;
+      try {
+        res = ConfigRegistry.hydrateAutoConfig();
+      } catch (e) {
+        threw = true;
+      }
+      const mismatchRaw = JSON.stringify({ schemaVersion: 999, bootupCompleted: true, bootupChoices: { menuBgTheme: 'dark' } });
+      localStorage.setItem('narwhale_auto_config_v1', mismatchRaw);
+      const resMismatch = ConfigRegistry.hydrateAutoConfig();
+      ({
+        threw,
+        restoredCorrupt: res ? res.restored : null,
+        restoredMismatch: resMismatch ? resMismatch.restored : null,
+        aiDifficulty,
+        menuBgTheme,
+        arenaTheme,
+        bootupCompleted: Boolean(ConfigRegistry.autoState && ConfigRegistry.autoState.bootupCompleted)
+      });
+    `, corruptSandbox);
+    assert(
+        !corruptCheck.threw &&
+        corruptCheck.restoredCorrupt === false &&
+        corruptCheck.restoredMismatch === false &&
+        corruptCheck.aiDifficulty === 'advanced' &&
+        corruptCheck.menuBgTheme === 'light' &&
+        corruptCheck.arenaTheme === 'sand_light' &&
+        corruptCheck.bootupCompleted === false,
+        'Corrupted JSON and mismatched schemaVersion fall back cleanly to baseline defaults without throwing'
+    );
+
+    // 5d-2. Older poisoned auto-config & <button>.value="false" cheat regression test
+    const poisonedAuto = {
+        schemaVersion: 1,
+        bootupCompleted: true,
+        registrySnapshot: {
+            variables: {
+                cheatInvincible: true,
+                cheatInfiniteDashes: 'false',
+                aiDifficulty: 'basic'
+            },
+            domControls: {
+                btnCheatInvincible: 'false',
+                btnCheatInfDash: true
+            }
+        }
+    };
+    const cheatHealSandbox = createRegressionSandbox({
+        localStorageData: { narwhale_auto_config_v1: JSON.stringify(poisonedAuto) }
+    }).sandbox;
+    const cheatHealCheck = vm.runInContext(`
+      const invBtn = document.getElementById('btnCheatInvincible');
+      const infBtn = document.getElementById('btnCheatInfDash');
+      if (invBtn) { invBtn.tagName = 'BUTTON'; invBtn.type = 'submit'; invBtn.value = 'false'; }
+      if (infBtn) { infBtn.tagName = 'BUTTON'; infBtn.type = 'submit'; infBtn.value = 'false'; }
+      ConfigRegistry.hydrateAutoConfig();
+      const exported = ConfigRegistry.exportAll();
+      const importedStrFalse = ConfigRegistry.importAll({ cheatInvincible: 'false', cheatInfiniteDashes: 'false' });
+      ({
+        cheatInvincible,
+        cheatInfiniteDashes,
+        aiDifficulty,
+        exportedInv: exported.cheatInvincible,
+        exportedInf: exported.cheatInfiniteDashes,
+        invLabel: invBtn ? invBtn.innerText : null,
+        infLabel: infBtn ? infBtn.innerText : null,
+        importedStrFalse
+      });
+    `, cheatHealSandbox);
+    assert(
+        cheatHealCheck.cheatInvincible === false &&
+        cheatHealCheck.cheatInfiniteDashes === false &&
+        cheatHealCheck.exportedInv === false &&
+        cheatHealCheck.exportedInf === false &&
+        cheatHealCheck.aiDifficulty === 'basic' &&
+        (cheatHealCheck.invLabel === null || cheatHealCheck.invLabel === 'God Mode: OFF') &&
+        (cheatHealCheck.infLabel === null || cheatHealCheck.infLabel === 'Infinite Dashes: OFF'),
+        'Old poisoned configs and <button>.value="false" never turn God Mode or Infinite Dashes ON while preserving other saved settings'
+    );
+
+    // 5e. Reset Test
+    const resetCheck = vm.runInContext(`
+      applyMenuBgTheme('dark');
+      applyControlMode('advanced');
+      closeBootupWizard();
+      const beforeReset = localStorage.getItem('narwhale_auto_config_v1');
+      ConfigRegistry.resetToDefaults();
+      ({
+        hadKeyBefore: beforeReset !== null,
+        keyAfter: localStorage.getItem('narwhale_auto_config_v1'),
+        bootupCompleted: Boolean(ConfigRegistry.autoState && ConfigRegistry.autoState.bootupCompleted),
+        menuBgTheme,
+        controlMode,
+        arenaTheme,
+        aiDifficulty
+      });
+    `, roundTripSandbox);
+    assert(
+        resetCheck.hadKeyBefore &&
+        resetCheck.keyAfter === null &&
+        resetCheck.bootupCompleted === false &&
+        resetCheck.menuBgTheme === 'light' &&
+        resetCheck.controlMode === 'simple' &&
+        resetCheck.arenaTheme === 'sand_light' &&
+        resetCheck.aiDifficulty === 'advanced',
+        'ConfigRegistry.resetToDefaults() clears narwhale_auto_config_v1, resets bootupCompleted=false, and restores defaults'
+    );
+
     // --- SUITE 14: Sea Obstacles - Disabling, 0.8x-1.2x Scaling & Cannon Concept Geometry ---
     console.log('\n[Suite 14: Sea Obstacles - Disabling, Scaling & Cannon Redesign]');
     const obstacleTests = vm.runInContext(`

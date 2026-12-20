@@ -141,7 +141,14 @@ class HarpoonProjectile extends Projectile {
         const snout = this.getSnoutPosition();
         this.x = snout.x;
         this.y = snout.y;
-        this.angle = this.shooter.angle;
+        let fireAngle = this.shooter.angle;
+        if (this.shooter.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode()) {
+            const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+            if (inp && (inp.aimMag || 0) > 0.001 && Number.isFinite(inp.aimAngle)) {
+                fireAngle = inp.aimAngle;
+            }
+        }
+        this.angle = fireAngle;
         this.speed = this.baseSpeed || HARPOON_DEFAULT_SPEED;
         this.vx = Math.cos(this.angle) * this.speed;
         this.vy = Math.sin(this.angle) * this.speed;

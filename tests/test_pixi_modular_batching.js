@@ -344,7 +344,25 @@ overlayMgr.updateDazeBlur(mockMovingLayer, 1920, 1080, 960, 540, 1.0);
 assert.ok(mockMovingLayer.filters && mockMovingLayer.filters.length === 1, 'Daze distance blur filter attached to moving objects layer while dazed');
 assert.strictEqual(overlayMgr.dazeBlurFilter.uniforms.uDazeStrength, 1.0, 'Daze blur strength uniform set to 1.0');
 overlayMgr.updateDazeBlur(mockMovingLayer, 1920, 1080, 960, 540, 0.0);
-assert.strictEqual(mockMovingLayer.filters, null, 'Daze distance blur filter completely bypassed when daze fades to 0');
+assert.strictEqual(mockMovingLayer.filters, null, 'Daze distance blur filter completely bypassed when daze fades to 0 and entityBlur is 0');
+assert.strictEqual(overlayMgr.entityBlurStrength, 0.0, 'Default steady entity blur strength is 0.0 (0%; configurable in FX & Shaders)');
+overlayMgr.updateDazeBlur(mockMovingLayer, 1920, 1080, 960, 540, 0.0, null, 0.05);
+assert.ok(mockMovingLayer.filters && mockMovingLayer.filters.length === 1, 'Configured 5% entity blur attaches single-pass filter to moving objects layer');
+assert.strictEqual(overlayMgr.dazeBlurFilter.uniforms.uEntityBlur, 0.05, 'Entity blur uniform set to 0.05');
+assert.strictEqual(overlayMgr.dazeBlurFilter.uniforms.uDazeStrength, 0.0, 'Daze blur strength remains 0.0 during steady entity blur');
+overlayMgr.updateDazeBlur(mockMovingLayer, 1920, 1080, 960, 540, 0.0, null, 0.0);
+assert.strictEqual(mockMovingLayer.filters, null, 'Filter cleanly detached when both daze and entity blur are 0');
+
+assert.ok(overlayMgr.envBlurFilter !== null, 'Environment blur GLSL filter created');
+assert.strictEqual(overlayMgr.environmentBlurStrength, 0.0, 'Default terrain/props/foliage blur strength is 0.0 (0%; configurable in FX & Shaders)');
+const mockEnvLayer = new PIXI.Container();
+const mockFgFoliageLayer = new PIXI.Container();
+overlayMgr.updateEnvironmentBlur(mockEnvLayer, mockFgFoliageLayer, 0.03);
+assert.ok(mockEnvLayer.filters && mockEnvLayer.filters.length === 1 && mockFgFoliageLayer.filters === mockEnvLayer.filters, 'Environment blur attaches shared single-pass filter to environment and foreground foliage layers');
+assert.strictEqual(overlayMgr.envBlurFilter.uniforms.uBlurAmount, 0.03, 'Environment blur uniform set to 0.03');
+overlayMgr.updateEnvironmentBlur(mockEnvLayer, mockFgFoliageLayer, 0.0);
+assert.strictEqual(mockEnvLayer.filters, null, 'Environment blur detached from environment layer at 0%');
+assert.strictEqual(mockFgFoliageLayer.filters, null, 'Environment blur detached from foreground foliage layer at 0%');
 global.player = null;
 console.log('PASS: Native WebGL GLSL Vignette Shader (+40% daze boost) & Daze Distance Blur verified.');
 

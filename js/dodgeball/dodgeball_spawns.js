@@ -364,10 +364,103 @@ function updateDodgeballRound(dt) {
         }
     }
 
-    // 3. Update DOM HUD
+    // 3. Handle controller 'A' presses matching LMB clicks on Dodgeball prompts
+    _tryHandleDodgeballGamepadA();
+
+    // 4. Update DOM HUD
     updateDodgeballCountdownHUD();
     updateDodgeballWhalesHUD();
     updateDodgeballControlPrompt(dt);
+}
+
+function _isDodgeballControllerDetected() {
+    return Boolean(
+        typeof InputManager !== 'undefined' && InputManager
+        && InputManager.state && InputManager.state.connected
+    );
+}
+
+function _buildDodgeballPadAPromptHtml(suffix, restText) {
+    return (
+        '<span class="dodgeball-pad-a-socket" aria-label="A button">' +
+        '<svg class="dodgeball-pad-a-btn" viewBox="0 0 40 40" width="34" height="34" role="img" aria-hidden="true">' +
+        '<defs>' +
+        `<linearGradient id="dbPadARim${suffix}" x1="0" y1="0" x2="0" y2="1">` +
+        '<stop offset="0%" stop-color="#3f6212"/>' +
+        '<stop offset="55%" stop-color="#14532d"/>' +
+        '<stop offset="100%" stop-color="#052e16"/>' +
+        '</linearGradient>' +
+        `<radialGradient id="dbPadAFace${suffix}" cx="50%" cy="32%" r="72%">` +
+        '<stop offset="0%" stop-color="#4ade80"/>' +
+        '<stop offset="48%" stop-color="#22c55e"/>' +
+        '<stop offset="85%" stop-color="#15803d"/>' +
+        '<stop offset="100%" stop-color="#14532d"/>' +
+        '</radialGradient>' +
+        `<linearGradient id="dbPadAGloss${suffix}" x1="0" y1="0" x2="0" y2="1">` +
+        '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.46"/>' +
+        '<stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>' +
+        '</linearGradient>' +
+        `<linearGradient id="dbPadAGlyph${suffix}" x1="0" y1="0" x2="0" y2="1">` +
+        '<stop offset="0%" stop-color="#ecfccb"/>' +
+        '<stop offset="45%" stop-color="#bef264"/>' +
+        '<stop offset="100%" stop-color="#84cc16"/>' +
+        '</linearGradient>' +
+        '</defs>' +
+        `<circle cx="20" cy="20" r="19.0" fill="url(#dbPadARim${suffix})" stroke="#141820" stroke-width="1.2"/>` +
+        `<circle cx="20" cy="19.5" r="15.4" fill="url(#dbPadAFace${suffix})" stroke="#14532d" stroke-width="1"/>` +
+        `<path d="M 6.5 18 C 7.5 8.5, 13.5 4.6, 20 4.6 C 26.5 4.6, 32.5 8.5, 33.5 18 C 28.5 13.4, 24.4 11.7, 20 11.7 C 15.6 11.7, 11.5 13.4, 6.5 18 Z" fill="url(#dbPadAGloss${suffix})"/>` +
+        '<path d="M 16.4 11.5 L 23.6 11.5 L 30.2 30.4 L 24.4 30.4 L 23.0 26.0 L 17.0 26.0 L 15.6 30.4 L 9.8 30.4 Z M 18.2 21.8 L 21.8 21.8 L 20.0 16.0 Z" fill="#052e16" fill-opacity="0.58" fill-rule="evenodd"/>' +
+        `<path d="M 16.4 9.7 L 23.6 9.7 L 30.2 28.6 L 24.4 28.6 L 23.0 24.2 L 17.0 24.2 L 15.6 28.6 L 9.8 28.6 Z M 18.2 20.0 L 21.8 20.0 L 20.0 14.2 Z" fill="url(#dbPadAGlyph${suffix})" fill-rule="evenodd" stroke="#0d2614" stroke-width="0.95" stroke-linejoin="round"/>` +
+        '</svg>' +
+        '</span>' +
+        `<span class="dodgeball-prompt-flash-text">${restText}</span>`
+    );
+}
+
+function _syncDodgeballPromptContent(el, isCtrl, suffix, restText, kbmClass, padClass) {
+    if (!el) return;
+    const mode = isCtrl ? 'pad' : 'kbm';
+    if (el._dbPromptMode === mode) return;
+    el._dbPromptMode = mode;
+    if (isCtrl) {
+        el.innerHTML = _buildDodgeballPadAPromptHtml(suffix, restText);
+        el.className = padClass;
+    } else {
+        el.innerText = 'Click ' + restText;
+        el.className = kbmClass;
+    }
+}
+
+function _tryHandleDodgeballGamepadA() {
+    const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
+    if (!inp || !inp.connected || !inp.aJustPressed) return false;
+    if (typeof isSettingsOpen === 'function' && isSettingsOpen()) return false;
+
+    // 1. Round Over -> start a new round (matches LMB click)
+    if (typeof dodgeballRoundOverTimer === 'number' && dodgeballRoundOverTimer > 0) {
+        if (typeof isDodgeballNewRoundReady !== 'undefined' && isDodgeballNewRoundReady && typeof handleDodgeballNewRoundClick === 'function') {
+            if (handleDodgeballNewRoundClick()) {
+                if (typeof isInputDashing !== 'undefined') isInputDashing = false;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 2. Player dead during active round -> control a random teammate bot (matches LMB click)
+    if (!(typeof isGameOver !== 'undefined' && isGameOver)
+        && !(typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0)
+        && typeof player !== 'undefined' && player && player.isDead
+        && typeof controlRandomTeammateBot === 'function') {
+        const controlled = controlRandomTeammateBot();
+        if (controlled) {
+            // Brief dash lockout so holding 'A' through the takeover doesn't immediately burn a dash
+            controlled.rmbDashBufferTimer = Math.max(controlled.rmbDashBufferTimer || 0, 0.25);
+            if (typeof isInputDashing !== 'undefined') isInputDashing = false;
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -430,9 +523,16 @@ function updateDodgeballCountdownHUD() {
         const newRoundPrompt = document.getElementById('hudDodgeballNewRoundPrompt');
         if (newRoundPrompt) {
             if (typeof isDodgeballNewRoundReady !== 'undefined' && isDodgeballNewRoundReady) {
+                const isCtrl = _isDodgeballControllerDetected();
+                _syncDodgeballPromptContent(
+                    newRoundPrompt,
+                    isCtrl,
+                    'New',
+                    'to start a new round',
+                    'dodgeball-control-prompt text-2xl md:text-3xl font-black tracking-wide text-white mt-6',
+                    'dodgeball-control-prompt-pad text-2xl md:text-3xl font-black tracking-wide text-white mt-6'
+                );
                 newRoundPrompt.classList.remove('hidden');
-                newRoundPrompt.innerText = "Click to start a new round";
-                newRoundPrompt.className = "dodgeball-control-prompt text-2xl md:text-3xl font-black tracking-wide text-white mt-6";
             } else {
                 newRoundPrompt.classList.add('hidden');
             }
@@ -545,6 +645,17 @@ function updateDodgeballControlPrompt(dt) {
         }
         if (typeof document !== 'undefined') {
             const promptBox = document.getElementById('hudDodgeballControlPrompt');
+            const promptTextEl = document.getElementById('hudDodgeballControlPromptText');
+            if (promptTextEl) {
+                _syncDodgeballPromptContent(
+                    promptTextEl,
+                    _isDodgeballControllerDetected(),
+                    'Ctrl',
+                    'to control a bot',
+                    'dodgeball-control-prompt text-2xl md:text-3xl font-black tracking-wide text-white',
+                    'dodgeball-control-prompt-pad text-2xl md:text-3xl font-black tracking-wide text-white'
+                );
+            }
             if (promptBox) {
                 promptBox.classList.remove('hidden');
             }

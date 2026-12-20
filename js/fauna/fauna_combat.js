@@ -648,7 +648,7 @@ function sliceFishWithTusk(fish, killerWhale, cutIndex = 2) {
         headPart.mouthBubbleTimer = 0;
         headPart.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.5;
         headPart.xpOrbCount = headXp;
-        headPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+        headPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
         ragdollPieces.push(headPart);
 
         // Tail ragdoll segment
@@ -664,7 +664,7 @@ function sliceFishWithTusk(fish, killerWhale, cutIndex = 2) {
         tailPart.mouthBubbleTimer = 0;
         tailPart.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.5;
         tailPart.xpOrbCount = tailXp;
-        tailPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+        tailPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
         ragdollPieces.push(tailPart);
     } else {
         // Fallback corpse entry if ragdollPieces is not available
@@ -758,7 +758,7 @@ function sliceCrabWithTusk(crab, killerWhale) {
     carapacePart.mouthBubbleTimer = 0;
     carapacePart.bleedTimer = (typeof bloodDurationSetting !== 'undefined' ? bloodDurationSetting : 3.0) * 0.5;
     carapacePart.xpOrbCount = carapaceXp;
-    carapacePart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+    carapacePart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
     ragdollPieces.push(carapacePart);
 
     // 2. Severed Leg Ragdoll Pieces
@@ -789,7 +789,7 @@ function sliceCrabWithTusk(crab, killerWhale) {
         legPart.bleedTimer = 0;
         legPart.xpOrbCount = (legOrbsRemaining > 0) ? 1 : 0;
         if (legPart.xpOrbCount > 0) legOrbsRemaining--;
-        legPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 3.0;
+        legPart.life = (typeof ragdollLifetimeSetting !== 'undefined') ? ragdollLifetimeSetting : 1.0;
         ragdollPieces.push(legPart);
     }
 

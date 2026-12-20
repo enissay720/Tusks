@@ -255,6 +255,9 @@ let _fpsNextRenderTime = 0;
 
 function _stepPhysicsSubstep(subDt) {
     globalThis._simStepTick = (globalThis._simStepTick || 0) + 1;
+    if (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.poll === 'function') {
+        InputManager.poll(subDt);
+    }
     for (let i = entities.length - 1; i >= 0; i--) {
         const ent = entities[i];
         if (ent.mineralHitCooldown > 0) ent.mineralHitCooldown -= subDt;
@@ -672,17 +675,49 @@ setInterval(updateLeaderboard, 350);
 
 function startApplication() {
     resize();
-    // Auto-restore saved config from localStorage on startup if present
+    // 1. Ensure settings DOM is mounted & discovered before hydration
+    if (typeof mountSettingsTabsUI === 'function') {
+        mountSettingsTabsUI();
+    }
+    const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
+    if (reg && typeof reg.discoverDOMInputs === 'function') {
+        reg.discoverDOMInputs();
+    }
+
+    // 2–5. Hydrate versioned auto-config (merged over defaults) and restore bootup/mode state
+    let hydratedMode = currentMode || 'HARVEST';
     try {
-        if (typeof localStorage !== 'undefined') {
-            const savedConfig = localStorage.getItem('narwhal_config');
-            if (savedConfig && window.ConfigRegistry) {
-                const parsed = JSON.parse(savedConfig);
-                window.ConfigRegistry.importAll(parsed);
+        if (reg && typeof reg.hydrateAutoConfig === 'function') {
+            const result = reg.hydrateAutoConfig();
+            const state = result && result.state;
+            if (state && state.modeState) {
+                if (state.modeState.currentMode) {
+                    hydratedMode = state.modeState.currentMode;
+                }
+                const prevHydrating = reg._isHydrating;
+                reg._isHydrating = true;
+                try {
+                    if (typeof reg.applySavedBootupChoices === 'function') {
+                        reg.applySavedBootupChoices();
+                    }
+                    if (state.modeState.mapSize && typeof setMapSize === 'function' && hydratedMode !== 'ROBO' && hydratedMode !== 'DODGEBALL') {
+                        const sz = reg._labelToMapSize(state.modeState.mapSize);
+                        const btnMap = (sz === 2200) ? btnMapSmall : (sz === 4800 ? btnMapLarge : btnMapMedium);
+                        setMapSize(sz, btnMap, false);
+                    }
+                    setGameMode(hydratedMode);
+                } finally {
+                    reg._isHydrating = prevHydrating;
+                }
+            } else {
+                setGameMode(hydratedMode);
             }
+        } else {
+            setGameMode(hydratedMode);
         }
     } catch (e) {
         console.warn('LocalStorage auto-restore skipped:', e);
+        setGameMode(currentMode || 'HARVEST');
     }
 
     // Initialize Hybrid PixiJS WebGL Renderer
@@ -692,7 +727,10 @@ function startApplication() {
         window.rendererPixi = rendererPixi;
     }
 
-    setGameMode(currentMode || 'HARVEST');
+    // 6. Initialize bootup wizard (respects saved bootupCompleted flag)
+    if (typeof initBootupWizard === 'function') {
+        initBootupWizard();
+    }
     requestAnimationFrame(gameLoop);
 }
 

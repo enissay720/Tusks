@@ -147,7 +147,9 @@
             'lib/flatbush.min.js',
             'lib/rbush.min.js',
             'spatial.js',
-            'event_bus.js'
+            'event_bus.js',
+            'input.js',
+            'movement.js'
         ];
         tokens.push(
             'settings_ui.js',
@@ -198,6 +200,8 @@
             'math.js',
             'lib/simplex-noise.min.js',
             'event_bus.js',
+            'input.js',
+            'movement.js',
             'ui.js',
             'ui_themes_wizard.js',
             '@particles',
@@ -231,6 +235,8 @@
             ...LIB_SCRIPTS,
             'spatial.js',
             'event_bus.js',
+            'input.js',
+            'movement.js',
             '@sfx',
             'settings_ui.js',
             'config.js',

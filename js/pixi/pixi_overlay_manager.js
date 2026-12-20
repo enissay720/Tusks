@@ -103,6 +103,7 @@
         uniform float uDissolve;
         uniform float uSplotchesEnabled;
         uniform vec2 uWipeDir;
+        uniform float uGlobCount;
         uniform vec4 uGlobs[16];
         uniform vec4 uGlobVel[16];
 
@@ -155,6 +156,7 @@
                 // Liquid metaball Signed Distance Field over 16 live physics ink globs
                 float sdf = 10.0;
                 for (int i = 0; i < 16; i++) {
+                    if (float(i) >= uGlobCount) break;
                     vec4 g = uGlobs[i];
                     float gRad = g.z;
                     if (gRad > 0.002) {
@@ -186,26 +188,28 @@
                 float inkMask = smoothstep(pxAA, -pxAA, sdf);
                 float depthIn = max(0.0, -sdf);
 
-                // Swirling cartoon ink interior + comic contour & cel specular highlights
-                float swirl = fbm2(p * 6.4 + vec2(nEdge * 0.85, -uTime * 0.28));
-                vec3 colVoid = vec3(0.022, 0.006, 0.058);
-                vec3 colPlum = vec3(0.118, 0.032, 0.248);
-                inkCol = mix(colVoid, colPlum, clamp(swirl * 0.85 + depthIn * 2.2, 0.0, 1.0));
+                if (inkMask > 0.001) {
+                    // Swirling cartoon ink interior + comic contour & cel specular highlights
+                    float swirl = fbm2(p * 6.4 + vec2(nEdge * 0.85, -uTime * 0.28));
+                    vec3 colVoid = vec3(0.022, 0.006, 0.058);
+                    vec3 colPlum = vec3(0.118, 0.032, 0.248);
+                    inkCol = mix(colVoid, colPlum, clamp(swirl * 0.85 + depthIn * 2.2, 0.0, 1.0));
 
-                // Glossy cartoon cel catchlight bands
-                float dome = clamp(depthIn * 12.0, 0.0, 1.0) * smoothstep(0.30, 0.68, nEdge + 0.12 - p.y * 0.10 - p.x * 0.08);
-                float celMid = smoothstep(0.46, 0.53, dome);
-                float celSpec = smoothstep(0.76, 0.81, dome);
-                inkCol = mix(inkCol, vec3(0.36, 0.13, 0.66), celMid * 0.62);
-                inkCol = mix(inkCol, vec3(0.74, 0.50, 0.98), celSpec * 0.44);
+                    // Glossy cartoon cel catchlight bands
+                    float dome = clamp(depthIn * 12.0, 0.0, 1.0) * smoothstep(0.30, 0.68, nEdge + 0.12 - p.y * 0.10 - p.x * 0.08);
+                    float celMid = smoothstep(0.46, 0.53, dome);
+                    float celSpec = smoothstep(0.76, 0.81, dome);
+                    inkCol = mix(inkCol, vec3(0.36, 0.13, 0.66), celMid * 0.62);
+                    inkCol = mix(inkCol, vec3(0.74, 0.50, 0.98), celSpec * 0.44);
 
-                // Crisp comic inner violet rim & bold black cartoon outline contour
-                float innerRim = smoothstep(0.004, 0.009, depthIn) * (1.0 - smoothstep(0.015, 0.024, depthIn));
-                inkCol = mix(inkCol, vec3(0.29, 0.07, 0.56), innerRim * 0.92);
-                float outerLine = 1.0 - smoothstep(0.004, 0.010, depthIn);
-                inkCol = mix(inkCol, vec3(0.008, 0.002, 0.022), outerLine * 0.95);
+                    // Crisp comic inner violet rim & bold black cartoon outline contour
+                    float innerRim = smoothstep(0.004, 0.009, depthIn) * (1.0 - smoothstep(0.015, 0.024, depthIn));
+                    inkCol = mix(inkCol, vec3(0.29, 0.07, 0.56), innerRim * 0.92);
+                    float outerLine = 1.0 - smoothstep(0.004, 0.010, depthIn);
+                    inkCol = mix(inkCol, vec3(0.008, 0.002, 0.022), outerLine * 0.95);
 
-                inkAlpha = inkMask * mix(0.86, 0.97, clamp(depthIn * 18.0, 0.0, 1.0)) * clamp(uStrength * 1.15, 0.0, 1.0);
+                    inkAlpha = inkMask * mix(0.86, 0.97, clamp(depthIn * 18.0, 0.0, 1.0)) * clamp(uStrength * 1.15, 0.0, 1.0);
+                }
             }
 
             // Player-centered smooth radial darkness increasing farther from player
@@ -247,8 +251,15 @@
             this._floorWaterIntegrated = false;
             this._dazePlayerUV = [0.5, 0.5];
             this._dazeResVec = [1920, 1080];
+            this._dazeInnerRot = [1.0, 0.0];
+            this._dazeOuterRot = [1.0, 0.0];
             this._dazeFilterArray = null;
             this._dazeBlurActive = false;
+            this.entityBlurStrength = 0.0;
+            this.envBlurFilter = null;
+            this._envFilterArray = null;
+            this._envBlurActive = false;
+            this.environmentBlurStrength = 0.0;
 
             // Player Whale Head-Ink Physics + Shader Screen Overlay (Zero Static Sprites, Zero-Allocation)
             this._inkStateScratch = {
@@ -269,6 +280,7 @@
             this._inkPlayerUVVec = new Float32Array([0.5, 0.5]);
             this._inkResVec = new Float32Array([1920, 1080]);
             this._inkWipeDirVec = new Float32Array([0.92, -0.39]);
+            this._inkActiveGlobCount = _INK_GLOB_COUNT;
             this._inkGlobs = [];
             for (let i = 0; i < _INK_GLOB_COUNT; i++) {
                 this._inkGlobs.push({
@@ -341,6 +353,7 @@
             this.initVignetteShader();
             this.initWaterWarpShader();
             this.initDazeBlurShader();
+            this.initEnvBlurShader();
             this.initPixiFilters();
             this.applyFilters();
         }
@@ -848,6 +861,7 @@
                         uDissolve: 0.0,
                         uSplotchesEnabled: 0.0,
                         uWipeDir: this._inkWipeDirVec,
+                        uGlobCount: _INK_GLOB_COUNT,
                         uGlobs: this._inkGlobVecBuf,
                         uGlobVel: this._inkGlobVelBuf
                     });
@@ -906,6 +920,7 @@
             const drag = Math.exp(-7.4 * safeDt);
             const dissolveP = inkState.dissolveP;
             const isDissolving = (dissolveP > 0.001);
+            let maxActiveGlob = 0;
 
             for (let i = 0; i < _INK_GLOB_COUNT; i++) {
                 const g = this._inkGlobs[i];
@@ -969,7 +984,9 @@
                 this._inkGlobVelBuf[baseIdx + 1] = g.dirY;
                 this._inkGlobVelBuf[baseIdx + 2] = g.stretch;
                 this._inkGlobVelBuf[baseIdx + 3] = g.phase;
+                if (g.radius > 0.002) maxActiveGlob = i + 1;
             }
+            this._inkActiveGlobCount = maxActiveGlob;
         }
 
         _hideInkScreenShader() {
@@ -1006,6 +1023,7 @@
             u.uDissolve = showSplotches ? inkState.dissolveP : 0.0;
             u.uSplotchesEnabled = showSplotches ? 1.0 : 0.0;
             u.uWipeDir = this._inkWipeDirVec;
+            u.uGlobCount = showSplotches ? this._inkActiveGlobCount : 0;
             u.uGlobs = this._inkGlobVecBuf;
             u.uGlobVel = this._inkGlobVelBuf;
 
@@ -1015,24 +1033,47 @@
         }
 
         /**
-         * Single-pass GPU radial distance blur applied to moving objects while dazed.
+         * Single-pass GPU blur applied to moving entities:
+         * - Fast 4-tap bilinear 3x3 Gaussian softening for steady subtle entity blur (uEntityBlur).
+         * - Full radial distance wobble blur while dazed or head-inked (uDazeStrength).
          */
         initDazeBlurShader() {
             if (typeof PIXI === 'undefined' || typeof PIXI.Filter !== 'function') return;
             try {
                 const fragmentShader = `
-                    precision mediump float;
+                    precision highp float;
                     varying vec2 vTextureCoord;
                     uniform sampler2D uSampler;
+                    uniform vec4 inputSize;
+                    uniform vec4 outputFrame;
                     uniform vec2 uPlayerUV;
                     uniform vec2 uResolution;
                     uniform float uDazeStrength;
+                    uniform float uEntityBlur;
                     uniform float uTime;
+                    uniform vec2 uInnerRot;
+                    uniform vec2 uOuterRot;
 
                     void main(void) {
                         vec4 center = texture2D(uSampler, vTextureCoord);
                         if (uDazeStrength <= 0.001) {
-                            gl_FragColor = center;
+                            if (uEntityBlur <= 0.001) {
+                                gl_FragColor = center;
+                                return;
+                            }
+                            // Fast 4-tap bilinear Gaussian (3x3 [1,2,1; 2,4,2; 1,2,1]/16)
+                            // 0.03 -> 3% axial, 0.05 -> 5% axial; radius scales smoothly above 12.5%.
+                            float t = clamp(uEntityBlur * 8.0, 0.0, 1.0);
+                            float radius = 0.5 + max(0.0, uEntityBlur - 0.125) * 10.0;
+                            vec2 texelStep = inputSize.zw * radius;
+                            vec2 maxUv = max(vec2(0.0), outputFrame.zw * inputSize.zw - inputSize.zw * 0.5);
+                            vec4 blurAcc = (
+                                texture2D(uSampler, clamp(vTextureCoord + vec2(-texelStep.x, -texelStep.y), vec2(0.0), maxUv)) +
+                                texture2D(uSampler, clamp(vTextureCoord + vec2( texelStep.x, -texelStep.y), vec2(0.0), maxUv)) +
+                                texture2D(uSampler, clamp(vTextureCoord + vec2(-texelStep.x,  texelStep.y), vec2(0.0), maxUv)) +
+                                texture2D(uSampler, clamp(vTextureCoord + vec2( texelStep.x,  texelStep.y), vec2(0.0), maxUv))
+                            ) * 0.25;
+                            gl_FragColor = mix(center, blurAcc, t);
                             return;
                         }
                         float aspect = uResolution.x / max(1.0, uResolution.y);
@@ -1041,7 +1082,7 @@
 
                         // Minimal blur near the player; super blurry as moving objects get farther away
                         float distFactor = smoothstep(0.05, 0.68, dist);
-                        float blurPx = uDazeStrength * (1.0 + 36.0 * pow(distFactor, 1.25));
+                        float blurPx = max(uEntityBlur * 16.0, uDazeStrength * (1.0 + 36.0 * pow(distFactor, 1.25)));
                         vec2 texel = blurPx / max(uResolution, vec2(1.0));
 
                         float wobble = sin(uTime * 6.5) * 0.18 * distFactor * uDazeStrength;
@@ -1050,18 +1091,32 @@
                         vec4 acc = texture2D(uSampler, centerCoord) * 1.4;
                         float wSum = 1.4;
 
-                        for (int i = 0; i < 6; i++) {
-                            float ang = float(i) * 1.04719755 + uTime * 1.2;
-                            vec2 off = vec2(cos(ang), sin(ang)) * texel * 0.48;
-                            acc += texture2D(uSampler, clamp(vTextureCoord + off, 0.0, 1.0)) * 1.0;
-                            wSum += 1.0;
-                        }
-                        for (int j = 0; j < 10; j++) {
-                            float ang = float(j) * 0.62831853 - uTime * 0.9;
-                            vec2 off = vec2(cos(ang), sin(ang)) * texel;
-                            acc += texture2D(uSampler, clamp(vTextureCoord + off, 0.0, 1.0)) * 0.72;
-                            wSum += 0.72;
-                        }
+                        vec2 texelInner = texel * 0.48;
+                        vec2 rIn = uInnerRot;
+                        mat2 rotIn = mat2(rIn.x, rIn.y, -rIn.y, rIn.x);
+                        // Pre-computed unit hex directions rotated once via CPU sin/cos (eliminates 12 per-pixel trig calls)
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotIn * vec2( 1.0,  0.0))       * texelInner, 0.0, 1.0));
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotIn * vec2( 0.5,  0.8660254)) * texelInner, 0.0, 1.0));
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotIn * vec2(-0.5,  0.8660254)) * texelInner, 0.0, 1.0));
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotIn * vec2(-1.0,  0.0))       * texelInner, 0.0, 1.0));
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotIn * vec2(-0.5, -0.8660254)) * texelInner, 0.0, 1.0));
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotIn * vec2( 0.5, -0.8660254)) * texelInner, 0.0, 1.0));
+                        wSum += 6.0;
+
+                        vec2 rOut = uOuterRot;
+                        mat2 rotOut = mat2(rOut.x, rOut.y, -rOut.y, rOut.x);
+                        // Pre-computed unit decagon directions rotated once via CPU sin/cos (eliminates 20 per-pixel trig calls)
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2( 1.0,        0.0))        * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2( 0.8090170,  0.5877853)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2( 0.3090170,  0.9510565)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2(-0.3090170,  0.9510565)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2(-0.8090170,  0.5877853)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2(-1.0,        0.0))        * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2(-0.8090170, -0.5877853)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2(-0.3090170, -0.9510565)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2( 0.3090170, -0.9510565)) * texel, 0.0, 1.0)) * 0.72;
+                        acc += texture2D(uSampler, clamp(vTextureCoord + (rotOut * vec2( 0.8090170, -0.5877853)) * texel, 0.0, 1.0)) * 0.72;
+                        wSum += 7.2;
 
                         gl_FragColor = acc / wSum;
                     }
@@ -1071,7 +1126,10 @@
                     uPlayerUV: this._dazePlayerUV,
                     uResolution: this._dazeResVec,
                     uDazeStrength: 0.0,
-                    uTime: 0.0
+                    uEntityBlur: 0.0,
+                    uTime: 0.0,
+                    uInnerRot: this._dazeInnerRot,
+                    uOuterRot: this._dazeOuterRot
                 });
                 this._dazeFilterArray = [this.dazeBlurFilter];
             } catch (err) {
@@ -1082,11 +1140,12 @@
         }
 
         /**
-         * Update moving-object distance blur filter (bypassed cleanly when dazeStrength <= 0.001).
+         * Update moving-object blur filter (bypassed cleanly when both dazeStrength and entityBlur <= 0.001).
          */
-        updateDazeBlur(movingContainer, width, height, pScreenX, pScreenY, dazeStrength, screenRect = null) {
+        updateDazeBlur(movingContainer, width, height, pScreenX, pScreenY, dazeStrength, screenRect = null, entityBlur = 0.0) {
             if (!movingContainer) return;
-            const active = (dazeStrength > 0.001 && this.dazeBlurFilter && this._dazeFilterArray);
+            const baseBlur = (typeof entityBlur === 'number' && entityBlur > 0.001) ? entityBlur : 0.0;
+            const active = ((dazeStrength > 0.001 || baseBlur > 0.001) && this.dazeBlurFilter && this._dazeFilterArray);
             if (!active) {
                 if (this._dazeBlurActive || movingContainer.filters !== null) {
                     movingContainer.filters = null;
@@ -1107,13 +1166,107 @@
             u.uPlayerUV = this._dazePlayerUV;
             u.uResolution = this._dazeResVec;
             u.uDazeStrength = dazeStrength;
+            u.uEntityBlur = baseBlur;
             u.uTime = this.internalTime;
+            if (dazeStrength > 0.001) {
+                const inAng = this.internalTime * 1.2;
+                const outAng = -this.internalTime * 0.9;
+                this._dazeInnerRot[0] = Math.cos(inAng);
+                this._dazeInnerRot[1] = Math.sin(inAng);
+                this._dazeOuterRot[0] = Math.cos(outAng);
+                this._dazeOuterRot[1] = Math.sin(outAng);
+                u.uInnerRot = this._dazeInnerRot;
+                u.uOuterRot = this._dazeOuterRot;
+            }
 
             if (screenRect) movingContainer.filterArea = screenRect;
             if (movingContainer.filters !== this._dazeFilterArray) {
                 movingContainer.filters = this._dazeFilterArray;
             }
             this._dazeBlurActive = true;
+        }
+
+        /**
+         * Single-pass GPU 4-tap bilinear Gaussian blur for terrain, props, and foliage layers.
+         */
+        initEnvBlurShader() {
+            if (typeof PIXI === 'undefined' || typeof PIXI.Filter !== 'function') return;
+            try {
+                const fragmentShader = `
+                    precision highp float;
+                    varying vec2 vTextureCoord;
+                    uniform sampler2D uSampler;
+                    uniform vec4 inputSize;
+                    uniform vec4 outputFrame;
+                    uniform float uBlurAmount;
+
+                    void main(void) {
+                        vec4 center = texture2D(uSampler, vTextureCoord);
+                        if (uBlurAmount <= 0.001) {
+                            gl_FragColor = center;
+                            return;
+                        }
+                        // Fast 4-tap bilinear Gaussian (3x3 [1,2,1; 2,4,2; 1,2,1]/16)
+                        float t = clamp(uBlurAmount * 8.0, 0.0, 1.0);
+                        float radius = 0.5 + max(0.0, uBlurAmount - 0.125) * 10.0;
+                        vec2 texelStep = inputSize.zw * radius;
+                        vec2 maxUv = max(vec2(0.0), outputFrame.zw * inputSize.zw - inputSize.zw * 0.5);
+                        vec4 blurAcc = (
+                            texture2D(uSampler, clamp(vTextureCoord + vec2(-texelStep.x, -texelStep.y), vec2(0.0), maxUv)) +
+                            texture2D(uSampler, clamp(vTextureCoord + vec2( texelStep.x, -texelStep.y), vec2(0.0), maxUv)) +
+                            texture2D(uSampler, clamp(vTextureCoord + vec2(-texelStep.x,  texelStep.y), vec2(0.0), maxUv)) +
+                            texture2D(uSampler, clamp(vTextureCoord + vec2( texelStep.x,  texelStep.y), vec2(0.0), maxUv))
+                        ) * 0.25;
+                        gl_FragColor = mix(center, blurAcc, t);
+                    }
+                `;
+
+                this.envBlurFilter = new PIXI.Filter(null, fragmentShader, {
+                    uBlurAmount: 0.0
+                });
+                this._envFilterArray = [this.envBlurFilter];
+            } catch (err) {
+                console.warn('[PixiOverlayManager] Environment Blur Shader compile fallback:', err);
+                this.envBlurFilter = null;
+                this._envFilterArray = null;
+            }
+        }
+
+        /**
+         * Update terrain/props/foliage blur filter (bypassed cleanly when envBlur <= 0.001).
+         */
+        updateEnvironmentBlur(envContainer, fgFoliageContainer, envBlur = 0.0, screenRect = null) {
+            const blurVal = (typeof envBlur === 'number' && envBlur > 0.001) ? envBlur : 0.0;
+            const active = (blurVal > 0.001 && this.envBlurFilter && this._envFilterArray);
+            if (!active) {
+                if (this._envBlurActive || (envContainer && envContainer.filters !== null)) {
+                    if (envContainer) {
+                        envContainer.filters = null;
+                        envContainer.filterArea = null;
+                    }
+                    if (fgFoliageContainer) {
+                        fgFoliageContainer.filters = null;
+                        fgFoliageContainer.filterArea = null;
+                    }
+                    this._envBlurActive = false;
+                }
+                return;
+            }
+
+            this.envBlurFilter.uniforms.uBlurAmount = blurVal;
+            if (envContainer) {
+                if (screenRect) envContainer.filterArea = screenRect;
+                if (envContainer.filters !== this._envFilterArray) {
+                    envContainer.filters = this._envFilterArray;
+                }
+            }
+            if (fgFoliageContainer) {
+                if (screenRect) fgFoliageContainer.filterArea = screenRect;
+                if (fgFoliageContainer.filters !== this._envFilterArray) {
+                    fgFoliageContainer.filters = this._envFilterArray;
+                }
+            }
+            this._envBlurActive = true;
         }
 
         initVignetteShader() {
@@ -1840,6 +1993,605 @@
             if (lightPool && PixiUtils.endSpritePool) PixiUtils.endSpritePool(lightPool);
         }
 
+        /**
+         * Lazily bakes GPU textures (resolution: 1) for:
+         *  - Minimalist hollow ring melee controller cursor (tinted light gray, darkens on RT press)
+         *  - Classic small arrow outline (90% black) + tintable interior fill (whale color hue, semi-transparent)
+         */
+        _ensureControllerIndicatorTextures() {
+            if (this._ctrlIndTexPack) return this._ctrlIndTexPack;
+            if (typeof PIXI === 'undefined' || !PIXI.Graphics || typeof PixiUtils === 'undefined' || !PixiUtils.getRenderer || !PixiUtils.getRenderer()) {
+                return null;
+            }
+            const aaScale = 2;
+            const texOpts = { scaleMode: PIXI.SCALE_MODES.LINEAR, resolution: 1 };
+
+            // 1. Hollow circular ring matching reference image (thick smooth ring, hollow center, white base for tinting)
+            // Drawn centered at local (0, 0) because bakeGraphicsTexture translates by (ox, oy) after scaling.
+            const curSize = 36;
+            const cHalf = curSize * 0.5;
+            const gc = new PIXI.Graphics();
+            gc.lineStyle(4.2, 0xffffff, 1.0);
+            gc.drawCircle(0, 0, 10.0);
+
+            // Thin black outline hugging both outer (12.1) and inner (7.9) edges of the hollow ring
+            const gcOut = new PIXI.Graphics();
+            gcOut.lineStyle(1.2, 0x000000, 1.0);
+            gcOut.drawCircle(0, 0, 12.4);
+            gcOut.drawCircle(0, 0, 7.6);
+
+            // 2. Classic small typical arrow shape (shaft + triangular head pointing +X / angle 0), centered at (0, 0)
+            const arrSize = 32;
+            const aHalf = arrSize * 0.5;
+            const arrowPoly = [
+                11.0,   0.0,  // tip
+                1.5,   -7.5,  // top wing
+                1.5,   -3.0,  // top shaft neck
+                -10.5, -3.0,  // top tail
+                -10.5,  3.0,  // bottom tail
+                1.5,    3.0,  // bottom shaft neck
+                1.5,    7.5   // bottom wing
+            ];
+            const gFill = new PIXI.Graphics();
+            gFill.lineStyle(0);
+            gFill.beginFill(0xffffff, 1.0);
+            gFill.drawPolygon(arrowPoly);
+            gFill.endFill();
+
+            const gOut = new PIXI.Graphics();
+            gOut.lineStyle(1.8, 0x000000, 1.0);
+            gOut.drawPolygon(arrowPoly);
+
+            // 3. Custom in-game mouse pointer (Windows cursor proportions ~19px tall, hotspot at (0,0))
+            const ptrSize = 28;
+            const ptrOffX = 6;
+            const ptrOffY = 5;
+            const ptrPoly = [
+                0.0,  0.0,   // hotspot tip
+                0.0,  16.5,  // left spine
+                4.2,  12.8,  // inner notch left
+                7.2,  19.2,  // tail bottom-left
+                9.8,  18.0,  // tail bottom-right
+                6.9,  11.6,  // inner notch right
+                12.0, 11.6   // right wing tip
+            ];
+            const gPtrFill = new PIXI.Graphics();
+            gPtrFill.lineStyle(0);
+            gPtrFill.beginFill(0xffffff, 1.0);
+            gPtrFill.drawPolygon(ptrPoly);
+            gPtrFill.endFill();
+
+            const gPtrOut = new PIXI.Graphics();
+            gPtrOut.lineStyle(1.8, 0x000000, 1.0);
+            gPtrOut.drawPolygon(ptrPoly);
+
+            this._ctrlIndTexPack = {
+                aaScale,
+                cursor: PixiUtils.bakeGraphicsTexture(gc, curSize * aaScale, curSize * aaScale, cHalf * aaScale, cHalf * aaScale, aaScale, aaScale, texOpts),
+                cursorOutline: PixiUtils.bakeGraphicsTexture(gcOut, curSize * aaScale, curSize * aaScale, cHalf * aaScale, cHalf * aaScale, aaScale, aaScale, texOpts),
+                arrowFill: PixiUtils.bakeGraphicsTexture(gFill, arrSize * aaScale, arrSize * aaScale, aHalf * aaScale, aHalf * aaScale, aaScale, aaScale, texOpts),
+                arrowOutline: PixiUtils.bakeGraphicsTexture(gOut, arrSize * aaScale, arrSize * aaScale, aHalf * aaScale, aHalf * aaScale, aaScale, aaScale, texOpts),
+                mouseCursorFill: PixiUtils.bakeGraphicsTexture(gPtrFill, ptrSize * aaScale, ptrSize * aaScale, ptrOffX * aaScale, ptrOffY * aaScale, aaScale, aaScale, texOpts),
+                mouseCursorOutline: PixiUtils.bakeGraphicsTexture(gPtrOut, ptrSize * aaScale, ptrSize * aaScale, ptrOffX * aaScale, ptrOffY * aaScale, aaScale, aaScale, texOpts),
+                mouseCursorAnchorX: ptrOffX / ptrSize,
+                mouseCursorAnchorY: ptrOffY / ptrSize
+            };
+            return this._ctrlIndTexPack;
+        }
+
+        _darkenHexColor(hex, factor) {
+            const f = (typeof factor === 'number' && Number.isFinite(factor)) ? factor : 0.80;
+            const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 0xff) * f)));
+            const g = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 0xff) * f)));
+            const b = Math.max(0, Math.min(255, Math.round((hex & 0xff) * f)));
+            return (r << 16) | (g << 8) | b;
+        }
+
+        _isAnyUiOverlayOpen() {
+            if (typeof document === 'undefined' || !document.getElementById) return false;
+            if (this._menuScreenEl === undefined) this._menuScreenEl = document.getElementById('mainMenuScreen');
+            if (this._bootModalEl === undefined) this._bootModalEl = document.getElementById('bootupPreferenceModal');
+            if (this._victoryScreenEl === undefined) this._victoryScreenEl = document.getElementById('victoryScreen');
+            if (this._gameOverScreenEl === undefined) this._gameOverScreenEl = document.getElementById('gameOverScreen');
+            const m = this._menuScreenEl;
+            if (m && m.classList && typeof m.classList.contains === 'function' && !m.classList.contains('hidden')) return true;
+            const b = this._bootModalEl;
+            if (b && b.classList && typeof b.classList.contains === 'function' && !b.classList.contains('hidden')) return true;
+            const v = this._victoryScreenEl;
+            if (v && v.classList && typeof v.classList.contains === 'function' && !v.classList.contains('hidden')) return true;
+            const g = this._gameOverScreenEl;
+            if (g && g.classList && typeof g.classList.contains === 'function' && !g.classList.contains('hidden')) return true;
+            return false;
+        }
+
+        _resolveWhaleArrowColorHex(p) {
+            const raw = (p && (p.color || p.bodyColor || p.skinColor)) ? (p.color || p.bodyColor || p.skinColor) : '#1e88e5';
+            if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+            if (typeof PixiUtils !== 'undefined' && typeof PixiUtils.hexToNumber === 'function') {
+                return PixiUtils.hexToNumber(raw, 0x1e88e5);
+            }
+            if (typeof raw === 'string') {
+                const parsed = parseInt(raw.replace('#', ''), 16);
+                if (Number.isFinite(parsed)) return parsed;
+            }
+            return 0x1e88e5;
+        }
+
+        /**
+         * Computes zero-allocation screen-space state for:
+         *  - Hollow-ring melee controller cursor (darkens for 0.25s on RT press, toggleable)
+         *  - Classic small Left Stick arrow (90% black outline + semi-transparent whale-hue fill, toggleable)
+         */
+        computeControllerIndicatorState(camera, width, height, out) {
+            if (!this._ctrlIndScratch) {
+                this._ctrlIndScratch = {
+                    cursorVisible: false,
+                    cursorX: 0,
+                    cursorY: 0,
+                    cursorAlpha: 0,
+                    cursorTint: 0xd4d4d4,
+                    cursorDarkened: false,
+                    arrowVisible: false,
+                    arrowX: 0,
+                    arrowY: 0,
+                    arrowAngle: 0,
+                    arrowAlpha: 0,
+                    arrowColorHex: 0x1e88e5,
+                    mouseCursorVisible: false,
+                    mouseCursorHideSystem: false,
+                    mouseCursorX: 0,
+                    mouseCursorY: 0,
+                    mouseCursorAlpha: 0,
+                    mouseCursorTint: 0x1e88e5,
+                    mouseCursorBaseColorHex: 0x1e88e5,
+                    mouseCursorDarkened: false
+                };
+            }
+            const res = out || this._ctrlIndScratch;
+            res.cursorVisible = false;
+            res.arrowVisible = false;
+            res.cursorAlpha = 0;
+            res.arrowAlpha = 0;
+            res.cursorTint = 0xd4d4d4;
+            res.cursorDarkened = false;
+            res.mouseCursorVisible = false;
+            res.mouseCursorHideSystem = false;
+            res.mouseCursorAlpha = 0;
+            res.mouseCursorDarkened = false;
+
+            const isAdv = (typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
+            const inp = (typeof InputManager !== 'undefined' && InputManager) ? InputManager.state : null;
+            const p = (typeof player !== 'undefined' && player) ? player : null;
+            const isBlocked = (typeof isSettingsOpen === 'function' && isSettingsOpen())
+                || (typeof isPlacementMode !== 'undefined' && isPlacementMode)
+                || (typeof isGameOver !== 'undefined' && isGameOver);
+            const isCustomMouseBlocked = isBlocked || this._isAnyUiOverlayOpen();
+
+            if (!isAdv || !inp || !p || !p.isPlayer || p.isDead || isBlocked) {
+                this._ctrlCursorAlpha = 0;
+                this._ctrlArrowAlpha = 0;
+                this._ctrlCursorDarkenTimer = 0;
+                this._ctrlPrevRtPressed = false;
+                this._mouseCursorReticleFade = 0;
+                return res;
+            }
+
+            const dt = 0.016;
+
+            // 3. Custom in-game mouse cursor (Advanced Movement Mode, gameplay only)
+            // Smoothly fade out whenever another reticle (dodgeball, harpoon, or controller melee ring) is displayed.
+            const hasDodgeballReticle = Boolean(
+                p.heldDodgeball
+                && (typeof dodgeballReticleEnabled === 'undefined' || dodgeballReticleEnabled)
+            );
+            const hasHarpoonReticle = Boolean(
+                p.isHarpoonWhale
+                && p.harpoon
+                && (typeof harpoonReticleEnabled === 'undefined' || harpoonReticleEnabled)
+            );
+            const hasOtherReticle = Boolean(hasDodgeballReticle || hasHarpoonReticle || (this._ctrlCursorAlpha || 0) > 0.01);
+            if (this._mouseCursorReticleFade === undefined) {
+                this._mouseCursorReticleFade = hasOtherReticle ? 0.0 : 1.0;
+            }
+            if (hasOtherReticle) {
+                this._mouseCursorReticleFade = Math.max(0.0, this._mouseCursorReticleFade - dt / 0.15);
+            } else {
+                this._mouseCursorReticleFade = Math.min(1.0, this._mouseCursorReticleFade + dt / 0.12);
+            }
+
+            const baseWhaleColor = this._resolveWhaleArrowColorHex(p);
+            const isMouseActiveFlag = Boolean(
+                typeof InputManager !== 'undefined' && InputManager
+                && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive()
+            );
+            const rawCursorAlpha = (inp.cursorAlpha !== undefined && Number.isFinite(inp.cursorAlpha)) ? inp.cursorAlpha : 1.0;
+            const effectiveMouseAlpha = rawCursorAlpha * this._mouseCursorReticleFade;
+            const usingKbmOrMouse = Boolean(inp.activeDevice === 'kbm' || isMouseActiveFlag);
+            const mx = (typeof mouse !== 'undefined' && mouse && Number.isFinite(mouse.x))
+                ? mouse.x
+                : ((inp.mouseX !== null && Number.isFinite(inp.mouseX)) ? inp.mouseX : NaN);
+            const my = (typeof mouse !== 'undefined' && mouse && Number.isFinite(mouse.y))
+                ? mouse.y
+                : ((inp.mouseY !== null && Number.isFinite(inp.mouseY)) ? inp.mouseY : NaN);
+            const hasMouseCoords = Number.isFinite(mx) && Number.isFinite(my);
+
+            res.mouseCursorBaseColorHex = baseWhaleColor;
+            res.mouseCursorDarkened = Boolean(inp.mouseDown);
+            res.mouseCursorTint = res.mouseCursorDarkened ? this._darkenHexColor(baseWhaleColor, 0.80) : baseWhaleColor;
+            res.mouseCursorHideSystem = Boolean(!isCustomMouseBlocked);
+            if (!isCustomMouseBlocked && usingKbmOrMouse && hasMouseCoords && effectiveMouseAlpha > 0.005) {
+                res.mouseCursorVisible = true;
+                res.mouseCursorX = mx;
+                res.mouseCursorY = my;
+                res.mouseCursorAlpha = effectiveMouseAlpha;
+            }
+
+            const camX = (camera && camera.x !== undefined) ? camera.x : 0;
+            const camY = (camera && camera.y !== undefined) ? camera.y : 0;
+            const zoom = Math.max(0.01, (camera && camera.zoom !== undefined) ? camera.zoom : 1.0);
+            const pScreenX = (p.x - camX) * zoom;
+            const pScreenY = (p.y - camY) * zoom;
+
+            const cursorEnabled = (typeof controllerCursorEnabled === 'undefined') ? true : Boolean(controllerCursorEnabled);
+            const arrowEnabled = (typeof leftStickArrowEnabled === 'undefined') ? true : Boolean(leftStickArrowEnabled);
+
+            // Track RT press rising edge to darken melee cursor for 0.25s
+            const rtPressed = Boolean(inp.primaryPressed);
+            if (rtPressed && !this._ctrlPrevRtPressed) {
+                this._ctrlCursorDarkenTimer = 0.25;
+            }
+            this._ctrlPrevRtPressed = rtPressed;
+            if ((this._ctrlCursorDarkenTimer || 0) > 0) {
+                this._ctrlCursorDarkenTimer = Math.max(0.0, this._ctrlCursorDarkenTimer - dt);
+            }
+            const isDarkened = (this._ctrlCursorDarkenTimer || 0) > 0;
+            res.cursorDarkened = isDarkened;
+            res.cursorTint = isDarkened ? 0x525252 : 0xd4d4d4;
+
+            // 1. Hollow-ring melee controller cursor (hidden while holding dodgeball, harpoon whale, or squid)
+            const isMeleeOnly = Boolean(!p.heldDodgeball && !p.isHarpoonWhale && !p.isSquid);
+            const hasStickAim = Boolean(inp.activeDevice === 'gamepad' && (inp.aimMag || 0) > 0.001);
+            if (cursorEnabled && isMeleeOnly && hasStickAim) {
+                const aimDistWorld = 105 + 115 * Math.min(1.0, inp.aimMag);
+                this._ctrlCursorLastDx = Math.cos(inp.aimAngle) * aimDistWorld * zoom;
+                this._ctrlCursorLastDy = Math.sin(inp.aimAngle) * aimDistWorld * zoom;
+                this._ctrlCursorAlpha = Math.min(1.0, (this._ctrlCursorAlpha || 0) + dt / 0.08);
+            } else {
+                this._ctrlCursorAlpha = Math.max(0.0, (this._ctrlCursorAlpha || 0) - dt / 0.16);
+            }
+            if (cursorEnabled && isMeleeOnly && this._ctrlCursorAlpha > 0.005) {
+                const ease = this._ctrlCursorAlpha * this._ctrlCursorAlpha;
+                res.cursorVisible = true;
+                res.cursorX = pScreenX + (this._ctrlCursorLastDx || 0) * ease;
+                res.cursorY = pScreenY + (this._ctrlCursorLastDy || 0) * ease;
+                res.cursorAlpha = 0.92 * this._ctrlCursorAlpha;
+            }
+
+            // 2. Classic small orbiting arrow showing Left Stick direction
+            const hasStickMove = Boolean((inp.moveMag || 0) > 0.001);
+            if (arrowEnabled && hasStickMove) {
+                this._ctrlArrowAngle = inp.moveAngle;
+                this._ctrlArrowAlpha = Math.min(1.0, (this._ctrlArrowAlpha || 0) + dt / 0.07);
+            } else {
+                this._ctrlArrowAlpha = Math.max(0.0, (this._ctrlArrowAlpha || 0) - dt / 0.12);
+            }
+            if (arrowEnabled && this._ctrlArrowAlpha > 0.005) {
+                const orbitDist = ((p.baseWidth || 28) * 1.45 + 20) * zoom;
+                const ang = (this._ctrlArrowAngle !== undefined) ? this._ctrlArrowAngle : p.angle;
+                res.arrowVisible = true;
+                res.arrowAngle = ang;
+                res.arrowX = pScreenX + Math.cos(ang) * orbitDist;
+                res.arrowY = pScreenY + Math.sin(ang) * orbitDist;
+                res.arrowAlpha = this._ctrlArrowAlpha;
+                res.arrowColorHex = this._resolveWhaleArrowColorHex(p);
+            }
+
+            return res;
+        }
+
+        _ensureControllerDetectedPopupEl() {
+            if (this._ctrlPopupEl) return this._ctrlPopupEl;
+            if (typeof document === 'undefined' || !document.getElementById || !document.createElement) return null;
+            const labelsRoot = this._worldLabelsEl || (this._worldLabelsEl = document.getElementById('hudWorldLabels'));
+            if (!labelsRoot) return null;
+
+            const el = document.createElement('div');
+            el.id = 'controllerDetectedPopup';
+            el.style.cssText = 'position:absolute;left:0;top:0;width:108px;height:58px;display:none;opacity:0;pointer-events:none;will-change:transform,opacity;filter:drop-shadow(0 5px 10px rgba(5,10,20,0.52));';
+            // Compact carved mossy-stone & dark-navy crest matching Tusks's UI theme (notched dome silhouette + controller icon)
+            el.innerHTML =
+                '<svg width="108" height="58" viewBox="0 0 108 58" style="display:block;overflow:visible;">' +
+                '<defs>' +
+                '<linearGradient id="ctrlPopStone" x1="0" y1="0" x2="0" y2="1">' +
+                '<stop offset="0%" stop-color="#5a6270" stop-opacity="0.94"/>' +
+                '<stop offset="55%" stop-color="#404754" stop-opacity="0.94"/>' +
+                '<stop offset="100%" stop-color="#2b313c" stop-opacity="0.95"/>' +
+                '</linearGradient>' +
+                '<linearGradient id="ctrlPopNavy" x1="0" y1="0" x2="0" y2="1">' +
+                '<stop offset="0%" stop-color="rgba(30, 41, 59, 0.85)"/>' +
+                '<stop offset="100%" stop-color="rgba(18, 28, 44, 0.90)"/>' +
+                '</linearGradient>' +
+                '<linearGradient id="ctrlPopMoss" x1="0" y1="0" x2="1" y2="1">' +
+                '<stop offset="0%" stop-color="#4ade80"/>' +
+                '<stop offset="55%" stop-color="#22c55e"/>' +
+                '<stop offset="100%" stop-color="#15803d"/>' +
+                '</linearGradient>' +
+                '</defs>' +
+                '<path d="M 25 20 C 28 20, 30 17.5, 31 13.5 C 32.5 6.5, 37.5 3, 44 3 L 64 3 C 70.5 3, 75.5 6.5, 77 13.5 C 78 17.5, 80 20, 83 20 L 96 20 C 101.5 20, 105 23.5, 105 29 L 105 46 C 105 51.5, 101.5 55, 96 55 L 12 55 C 6.5 55, 3 51.5, 3 46 L 3 29 C 3 23.5, 6.5 20, 12 20 Z" fill="url(#ctrlPopStone)" stroke="#141820" stroke-width="2.2" stroke-linejoin="round"/>' +
+                '<path d="M 16 20.5 L 16 23.5 M 92 20.5 L 92 23.5 M 31 51.5 L 31 54.5 M 77 51.5 L 77 54.5 M 3.5 37 L 6.5 37 M 101.5 37 L 104.5 37" stroke="#1a1f28" stroke-width="1.3" stroke-linecap="round"/>' +
+                '<path d="M 42 4.8 L 66 4.8 M 12 21.8 L 24.5 21.8 M 83.5 21.8 L 96 21.8" fill="none" stroke="#8b97aa" stroke-width="1.1" stroke-linecap="round" opacity="0.55"/>' +
+                '<path d="M 25 23.5 C 29.8 23.5, 33.0 20.0, 34.4 14.3 C 35.6 8.8, 39.2 6.5, 44.2 6.5 L 63.8 6.5 C 68.8 6.5, 72.4 8.8, 73.6 14.3 C 75.0 20.0, 78.2 23.5, 83 23.5 L 95.5 23.5 C 99.1 23.5, 101.5 25.9, 101.5 29.4 L 101.5 45.6 C 101.5 49.1, 99.1 51.5, 95.5 51.5 L 12.5 51.5 C 8.9 51.5, 6.5 49.1, 6.5 45.6 L 6.5 29.4 C 6.5 25.9, 8.9 23.5, 12.5 23.5 Z" fill="url(#ctrlPopNavy)" stroke="#354256" stroke-width="1.1" stroke-linejoin="round"/>' +
+                '<line x1="22" y1="50.0" x2="86" y2="50.0" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.72" stroke-linecap="round"/>' +
+                '<path d="M 85 19.8 Q 91.5 16.0 95.0 20.6 Q 89.5 23.8 85 19.8 Z" fill="url(#ctrlPopMoss)" stroke="#14532d" stroke-width="0.9" stroke-linejoin="round"/>' +
+                '<circle cx="90.2" cy="19.1" r="1.05" fill="#86efac" opacity="0.75"/>' +
+                '<path d="M 9.0 52.8 Q 14.5 49.5 18.2 53.6 Q 12.6 56.6 9.0 52.8 Z" fill="url(#ctrlPopMoss)" stroke="#14532d" stroke-width="0.9" stroke-linejoin="round"/>' +
+                '<g transform="translate(54,14.2) scale(0.84)">' +
+                '<path d="M -9.5 -6.5 C -12.8 -6.5, -15.3 -3.5, -16.6 2.8 C -17.3 6.2, -16.0 8.5, -13.6 8.5 C -11.4 8.5, -9.8 6.4, -8.3 4.2 C -7.4 2.9, -6.2 2.4, -4.4 2.4 L 4.4 2.4 C 6.2 2.4, 7.4 2.9, 8.3 4.2 C 9.8 6.4, 11.4 8.5, 13.6 8.5 C 16.0 8.5, 17.3 6.2, 16.6 2.8 C 15.3 -3.5, 12.8 -6.5, 9.5 -6.5 C 7.4 -6.5, 5.8 -5.6, 4.0 -5.6 L -4.0 -5.6 C -5.8 -5.6, -7.4 -6.5, -9.5 -6.5 Z" fill="#e2e8f0" fill-opacity="0.96" stroke="#141820" stroke-width="1.2" stroke-linejoin="round"/>' +
+                '<path d="M -9.2 -3.3 L -7.6 -3.3 L -7.6 -1.7 L -6.0 -1.7 L -6.0 -0.1 L -7.6 -0.1 L -7.6 1.5 L -9.2 1.5 L -9.2 -0.1 L -10.8 -0.1 L -10.8 -1.7 L -9.2 -1.7 Z" fill="#121c2c"/>' +
+                '<circle cx="-4.0" cy="1.1" r="1.5" fill="#121c2c"/>' +
+                '<circle cx="4.0" cy="1.1" r="1.5" fill="#121c2c"/>' +
+                '<circle cx="0" cy="-2.4" r="1.15" fill="#22c55e"/>' +
+                '<circle cx="8.6" cy="-3.0" r="1.05" fill="#121c2c"/>' +
+                '<circle cx="10.8" cy="-0.9" r="1.05" fill="#121c2c"/>' +
+                '<circle cx="6.4" cy="-0.9" r="1.05" fill="#121c2c"/>' +
+                '<circle cx="8.6" cy="1.2" r="1.05" fill="#121c2c"/>' +
+                '</g>' +
+                '</svg>' +
+                '<span style="position:absolute;left:8px;right:8px;top:22px;height:27px;display:flex;align-items:center;justify-content:center;text-align:center;font:800 10.5px/1.1 -apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;color:#f1f5f9;letter-spacing:0.01em;text-shadow:0 1px 0 #0b0f17,0 1px 2px rgba(0,0,0,0.65);">Controller <br>detected!</span>';
+            labelsRoot.appendChild(el);
+            this._ctrlPopupEl = el;
+            return el;
+        }
+
+        /**
+         * Tracks controller connection during active gameplay and computes the
+         * zero-allocation screen-space "Controller detected!" popup state:
+         *  - Fade in:  0.75s
+         *  - Hold:     3.00s
+         *  - Fade out: 0.75s  (total 4.50s)
+         * Follows the player whale on screen.
+         */
+        updateControllerDetectedPopup(camera, width, height, dtOverride) {
+            if (!this._ctrlPopupScratch) {
+                this._ctrlPopupScratch = { visible: false, alpha: 0, x: 0, y: 0, phase: 'idle' };
+            }
+            const res = this._ctrlPopupScratch;
+            res.visible = false;
+            res.alpha = 0;
+            res.phase = 'idle';
+
+            const nowMs = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+            let dt = dtOverride;
+            if (typeof dt !== 'number' || !Number.isFinite(dt)) {
+                if (this._ctrlPopupLastMs === undefined || this._ctrlPopupLastMs === null) {
+                    dt = 0.016;
+                } else {
+                    dt = Math.min(0.1, Math.max(0.0, (nowMs - this._ctrlPopupLastMs) / 1000));
+                }
+            }
+            this._ctrlPopupLastMs = nowMs;
+
+            const inp = (typeof InputManager !== 'undefined' && InputManager) ? InputManager.state : null;
+            const p = (typeof player !== 'undefined' && player) ? player : null;
+            const menuEl = this._menuScreenEl !== undefined ? this._menuScreenEl : (this._menuScreenEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('mainMenuScreen') : null);
+            const bootEl = this._bootModalEl !== undefined ? this._bootModalEl : (this._bootModalEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('bootupPreferenceModal') : null);
+            const onMenu = Boolean(
+                (menuEl && menuEl.classList && typeof menuEl.classList.contains === 'function' && !menuEl.classList.contains('hidden'))
+                || (bootEl && bootEl.classList && typeof bootEl.classList.contains === 'function' && !bootEl.classList.contains('hidden'))
+            );
+            const isPlaying = Boolean(
+                p && p.isPlayer && !p.isDead
+                && !onMenu
+                && !(typeof isSettingsOpen === 'function' && isSettingsOpen())
+                && !(typeof isPlacementMode !== 'undefined' && isPlacementMode)
+                && !(typeof isGameOver !== 'undefined' && isGameOver)
+            );
+
+            const isConnected = Boolean(inp && inp.connected);
+            const prevConnected = Boolean(this._ctrlPopupPrevConnected);
+
+            // Reset edge detector when controller disconnects so reconnecting shows the popup again
+            if (!isConnected) {
+                this._ctrlPopupPrevConnected = false;
+            } else if (isPlaying && !prevConnected) {
+                this._ctrlPopupPrevConnected = true;
+                this._ctrlPopupElapsed = 0;
+                this._ctrlPopupActive = true;
+            }
+
+            const FADE_IN = 0.75;
+            const HOLD = 3.0;
+            const FADE_OUT = 0.75;
+            const TOTAL = FADE_IN + HOLD + FADE_OUT; // 4.5s
+
+            if (this._ctrlPopupActive && isPlaying) {
+                this._ctrlPopupElapsed = (this._ctrlPopupElapsed || 0) + dt;
+                const t = this._ctrlPopupElapsed;
+                if (t >= TOTAL) {
+                    this._ctrlPopupActive = false;
+                    this._ctrlPopupElapsed = 0;
+                } else {
+                    let alpha = 1.0;
+                    let phase = 'hold';
+                    if (t < FADE_IN) {
+                        const u = Math.max(0, t / FADE_IN);
+                        alpha = u * (2 - u);
+                        phase = 'fade_in';
+                    } else if (t > FADE_IN + HOLD) {
+                        const u = Math.max(0, Math.min(1, (TOTAL - t) / FADE_OUT));
+                        alpha = u * (2 - u);
+                        phase = 'fade_out';
+                    }
+                    const camX = (camera && camera.x !== undefined) ? camera.x : 0;
+                    const camY = (camera && camera.y !== undefined) ? camera.y : 0;
+                    const zoom = Math.max(0.01, (camera && camera.zoom !== undefined) ? camera.zoom : 1.0);
+                    const pScreenX = (p.x - camX) * zoom;
+                    const pScreenY = (p.y - camY) * zoom;
+                    const popW = 108;
+                    const popH = 58;
+                    const vw = (typeof width === 'number' && width > 0) ? width : 1920;
+                    const vh = (typeof height === 'number' && height > 0) ? height : 1080;
+                    let px = pScreenX + (p.baseWidth || 28) * 1.45 * zoom + 14;
+                    let py = pScreenY - 12;
+                    if (px < 10) px = 10;
+                    if (px > vw - popW - 10) px = Math.max(10, vw - popW - 10);
+                    if (py < 10) py = 10;
+                    if (py > vh - popH - 10) py = Math.max(10, vh - popH - 10);
+
+                    res.visible = true;
+                    res.alpha = alpha;
+                    res.x = px;
+                    res.y = py;
+                    res.phase = phase;
+                }
+            }
+
+            const el = res.visible ? this._ensureControllerDetectedPopupEl() : this._ctrlPopupEl;
+            if (el && el.style) {
+                if (res.visible) {
+                    el.style.display = 'block';
+                    el.style.opacity = res.alpha.toFixed(3);
+                    el.style.transform = `translate3d(${res.x.toFixed(1)}px, ${res.y.toFixed(1)}px, 0)`;
+                } else if (el.style.display !== 'none') {
+                    el.style.display = 'none';
+                    el.style.opacity = '0';
+                }
+            }
+            return res;
+        }
+
+        /**
+         * Renders the hollow-ring melee controller cursor, classic Left Stick arrow,
+         * and "Controller detected!" DOM popup using pure PixiJS WebGL pooled sprites.
+         */
+        renderControllerIndicators(graphics, camera, width, height) {
+            this.updateControllerDetectedPopup(camera, width, height);
+            const st = this.computeControllerIndicatorState(camera, width, height);
+            const hideSys = Boolean(st.mouseCursorHideSystem);
+            if (typeof globalThis !== 'undefined') {
+                globalThis._advCustomCursorActive = hideSys;
+            }
+            if (typeof syncDodgeballSystemCursor === 'function') {
+                syncDodgeballSystemCursor(hideSys);
+            }
+            if (!graphics) return;
+            if (!st.cursorVisible && !st.arrowVisible && !st.mouseCursorVisible) return;
+
+            const pool = graphics._reticleSpritePool;
+            const texPack = pool ? this._ensureControllerIndicatorTextures() : null;
+            if (pool && texPack && typeof PixiUtils !== 'undefined' && PixiUtils.acquirePooledSprite) {
+                const invAA = 1.0 / (texPack.aaScale || 1);
+                if (st.arrowVisible && texPack.arrowFill && texPack.arrowOutline) {
+                    const spFill = PixiUtils.acquirePooledSprite(pool, texPack.arrowFill);
+                    if (spFill) {
+                        spFill.position.set(st.arrowX, st.arrowY);
+                        spFill.rotation = st.arrowAngle;
+                        spFill.scale.set(invAA, invAA);
+                        spFill.tint = st.arrowColorHex;
+                        spFill.alpha = 0.50 * st.arrowAlpha;
+                    }
+                    const spOut = PixiUtils.acquirePooledSprite(pool, texPack.arrowOutline);
+                    if (spOut) {
+                        spOut.position.set(st.arrowX, st.arrowY);
+                        spOut.rotation = st.arrowAngle;
+                        spOut.scale.set(invAA, invAA);
+                        spOut.tint = 0x000000;
+                        spOut.alpha = 0.90 * st.arrowAlpha;
+                    }
+                }
+                if (st.cursorVisible && texPack.cursor) {
+                    const spCur = PixiUtils.acquirePooledSprite(pool, texPack.cursor);
+                    if (spCur) {
+                        spCur.position.set(st.cursorX, st.cursorY);
+                        spCur.rotation = 0;
+                        spCur.scale.set(invAA, invAA);
+                        spCur.tint = st.cursorTint;
+                        spCur.alpha = st.cursorAlpha;
+                    }
+                    if (texPack.cursorOutline) {
+                        const spCurOut = PixiUtils.acquirePooledSprite(pool, texPack.cursorOutline);
+                        if (spCurOut) {
+                            spCurOut.position.set(st.cursorX, st.cursorY);
+                            spCurOut.rotation = 0;
+                            spCurOut.scale.set(invAA, invAA);
+                            spCurOut.tint = 0x000000;
+                            spCurOut.alpha = 0.90 * st.cursorAlpha;
+                        }
+                    }
+                }
+                if (st.mouseCursorVisible && texPack.mouseCursorFill && texPack.mouseCursorOutline) {
+                    const ax = texPack.mouseCursorAnchorX;
+                    const ay = texPack.mouseCursorAnchorY;
+                    const spPtrFill = PixiUtils.acquirePooledSprite(pool, texPack.mouseCursorFill);
+                    if (spPtrFill) {
+                        if (spPtrFill.anchor && typeof spPtrFill.anchor.set === 'function') spPtrFill.anchor.set(ax, ay);
+                        spPtrFill.position.set(st.mouseCursorX, st.mouseCursorY);
+                        spPtrFill.rotation = 0;
+                        spPtrFill.scale.set(invAA, invAA);
+                        spPtrFill.tint = st.mouseCursorTint;
+                        spPtrFill.alpha = 0.92 * st.mouseCursorAlpha;
+                    }
+                    const spPtrOut = PixiUtils.acquirePooledSprite(pool, texPack.mouseCursorOutline);
+                    if (spPtrOut) {
+                        if (spPtrOut.anchor && typeof spPtrOut.anchor.set === 'function') spPtrOut.anchor.set(ax, ay);
+                        spPtrOut.position.set(st.mouseCursorX, st.mouseCursorY);
+                        spPtrOut.rotation = 0;
+                        spPtrOut.scale.set(invAA, invAA);
+                        spPtrOut.tint = 0x000000;
+                        spPtrOut.alpha = 0.95 * st.mouseCursorAlpha;
+                    }
+                }
+                return;
+            }
+
+            // Pure PixiJS Graphics fallback (no Canvas 2D)
+            if (st.arrowVisible) {
+                const ang = st.arrowAngle;
+                const ca = Math.cos(ang), sa = Math.sin(ang);
+                const nx = -sa, ny = ca;
+                const ax = st.arrowX, ay = st.arrowY;
+                const poly = [
+                    ax + ca * 11.0, ay + sa * 11.0,
+                    ax + ca * 1.5 - nx * 7.5,  ay + sa * 1.5 - ny * 7.5,
+                    ax + ca * 1.5 - nx * 3.0,  ay + sa * 1.5 - ny * 3.0,
+                    ax - ca * 10.5 - nx * 3.0, ay - sa * 10.5 - ny * 3.0,
+                    ax - ca * 10.5 + nx * 3.0, ay - sa * 10.5 + ny * 3.0,
+                    ax + ca * 1.5 + nx * 3.0,  ay + sa * 1.5 + ny * 3.0,
+                    ax + ca * 1.5 + nx * 7.5,  ay + sa * 1.5 + ny * 7.5
+                ];
+                graphics.lineStyle(1.8, 0x000000, 0.90 * st.arrowAlpha);
+                graphics.beginFill(st.arrowColorHex, 0.50 * st.arrowAlpha);
+                graphics.drawPolygon(poly);
+                graphics.endFill();
+                graphics.lineStyle(0);
+            }
+            if (st.cursorVisible) {
+                graphics.lineStyle(4.2, st.cursorTint, st.cursorAlpha);
+                graphics.drawCircle(st.cursorX, st.cursorY, 10.0);
+                graphics.lineStyle(1.2, 0x000000, 0.90 * st.cursorAlpha);
+                graphics.drawCircle(st.cursorX, st.cursorY, 12.4);
+                graphics.drawCircle(st.cursorX, st.cursorY, 7.6);
+                graphics.lineStyle(0);
+            }
+            if (st.mouseCursorVisible) {
+                const mx = st.mouseCursorX, my = st.mouseCursorY;
+                const ptrPoly = [
+                    mx,        my,
+                    mx,        my + 16.5,
+                    mx + 4.2,  my + 12.8,
+                    mx + 7.2,  my + 19.2,
+                    mx + 9.8,  my + 18.0,
+                    mx + 6.9,  my + 11.6,
+                    mx + 12.0, my + 11.6
+                ];
+                graphics.lineStyle(1.8, 0x000000, 0.95 * st.mouseCursorAlpha);
+                graphics.beginFill(st.mouseCursorTint, 0.92 * st.mouseCursorAlpha);
+                graphics.drawPolygon(ptrPoly);
+                graphics.endFill();
+                graphics.lineStyle(0);
+            }
+        }
+
         destroy() {
             if (this.vignetteFilter) {
                 if (this.targetContainer && this.targetContainer.filters) {
@@ -1853,6 +2605,13 @@
                 }
                 this.dazeBlurFilter = null;
                 this._dazeFilterArray = null;
+            }
+            if (this.envBlurFilter) {
+                if (typeof this.envBlurFilter.destroy === 'function') {
+                    this.envBlurFilter.destroy();
+                }
+                this.envBlurFilter = null;
+                this._envFilterArray = null;
             }
             if (this.vignetteSprite) {
                 if (this.vignetteSprite.parent) this.vignetteSprite.parent.removeChild(this.vignetteSprite);
@@ -1904,6 +2663,24 @@
                 }
                 this._pointLightPool = null;
             }
+            if (this._ctrlIndTexPack) {
+                if (this._ctrlIndTexPack.cursor) this._ctrlIndTexPack.cursor.destroy(true);
+                if (this._ctrlIndTexPack.cursorOutline) this._ctrlIndTexPack.cursorOutline.destroy(true);
+                if (this._ctrlIndTexPack.arrowFill) this._ctrlIndTexPack.arrowFill.destroy(true);
+                if (this._ctrlIndTexPack.arrowOutline) this._ctrlIndTexPack.arrowOutline.destroy(true);
+                if (this._ctrlIndTexPack.mouseCursorFill) this._ctrlIndTexPack.mouseCursorFill.destroy(true);
+                if (this._ctrlIndTexPack.mouseCursorOutline) this._ctrlIndTexPack.mouseCursorOutline.destroy(true);
+                this._ctrlIndTexPack = null;
+            }
+            if (this._ctrlPopupEl) {
+                if (this._ctrlPopupEl.parentNode) this._ctrlPopupEl.parentNode.removeChild(this._ctrlPopupEl);
+                this._ctrlPopupEl = null;
+            }
+            this._menuScreenEl = undefined;
+            this._bootModalEl = undefined;
+            this._victoryScreenEl = undefined;
+            this._gameOverScreenEl = undefined;
+            if (typeof globalThis !== 'undefined') globalThis._advCustomCursorActive = false;
             if (this._pointLightTex) {
                 this._pointLightTex.destroy(true);
                 this._pointLightTex = null;

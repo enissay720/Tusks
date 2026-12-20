@@ -33,6 +33,16 @@ class Dodgeball {
         this._overrideSpeedBall = undefined;
         this._isSpeedBall = false;
         this._overrideStationary = undefined;
+        this._heldTrailX = new Float32Array(16);
+        this._heldTrailY = new Float32Array(16);
+        this._heldTrailAge = new Float32Array(16);
+        this._heldTrailAge.fill(99.0);
+        this._heldTrailHead = 0;
+        this._heldTrailCount = 0;
+        this._heldTrailEmitAccum = 0.0;
+        this._heldTrailActive = false;
+        this._heldTrailEmitting = false;
+        this._dbIsSpinningFast = false;
         this.reticleExpandTimer = 0.0;
         this.reticleFlashTimer = 0.0;
         this.reticleFlashElapsed = 0.0;
@@ -124,6 +134,63 @@ class Dodgeball {
         this.hasHitBorderOrWhaleOrTusk = true;
         this.wasHighElev = false;
         this.hasTouchedGround = true;
+        this.clearHeldTrail();
+    }
+
+    /** Clears all recorded world-space held-ball trail samples (zero allocation). */
+    clearHeldTrail() {
+        if (this._heldTrailAge) {
+            this._heldTrailAge.fill(99.0);
+        }
+        this._heldTrailHead = 0;
+        this._heldTrailCount = 0;
+        this._heldTrailEmitAccum = 0.0;
+        this._heldTrailActive = false;
+        this._heldTrailEmitting = false;
+        this._dbIsSpinningFast = false;
+    }
+
+    /**
+     * Advances the world-space curved afterimage ring buffer for a carried dodgeball.
+     * Samples stay anchored in world space and age smoothly so direction reversals
+     * curve organically and stopping spin melts the trail out without snapping.
+     */
+    stepHeldTrail(dt, isEmitting) {
+        if (!this._heldTrailAge || !this._heldTrailX || !this._heldTrailY) return;
+        const maxLife = 0.187;
+        const sampleInterval = 0.014;
+        const slots = 16;
+        const ages = this._heldTrailAge;
+        let activeCount = 0;
+
+        for (let i = 0; i < slots; i++) {
+            if (ages[i] < maxLife) {
+                ages[i] += dt;
+                if (ages[i] < maxLife) activeCount++;
+                else ages[i] = 99.0;
+            }
+        }
+
+        if (isEmitting) {
+            this._heldTrailEmitAccum = (this._heldTrailEmitAccum || 0) + dt;
+            if (activeCount === 0 || this._heldTrailEmitAccum >= sampleInterval) {
+                this._heldTrailEmitAccum = (activeCount === 0) ? 0.0 : (this._heldTrailEmitAccum - sampleInterval);
+                if (this._heldTrailEmitAccum > sampleInterval) this._heldTrailEmitAccum = 0.0;
+                const nextHead = (this._heldTrailHead + 1) & 15;
+                this._heldTrailHead = nextHead;
+                this._heldTrailX[nextHead] = this.x;
+                this._heldTrailY[nextHead] = this.y;
+                ages[nextHead] = 0.0;
+                activeCount = Math.min(slots, activeCount + 1);
+            }
+            this._heldTrailEmitting = true;
+        } else {
+            this._heldTrailEmitAccum = 0.0;
+            this._heldTrailEmitting = false;
+        }
+
+        this._heldTrailCount = activeCount;
+        this._heldTrailActive = (activeCount > 0);
     }
 
     /**
@@ -259,6 +326,7 @@ class Dodgeball {
         this.spinSpeed = 0;
         this.wasHighElev = false;
         this.hasTouchedGround = false;
+        this.clearHeldTrail();
 
         // Reset aim reticle animation timers on catch
         if (whale) {
@@ -469,6 +537,7 @@ class Dodgeball {
         this.throwerGraceTimer = 0.18; // Brief grace period so thrower is not immediately hit
         this.wasHighElev = true;
         this.hasTouchedGround = false;
+        this.clearHeldTrail();
         this._carryLiftProgress = 1.0;
         this._groundTouchBlend = 1.0;
 
@@ -477,6 +546,7 @@ class Dodgeball {
             carrier.lastDodgeballRockAngle = spread;
         }
 
+        // Launch along exact head/ball facing angle (matches locked trajectory line)
         const fireAngle = carrier.angle + spread;
         this.vx = Math.cos(fireAngle) * speed;
         this.vy = Math.sin(fireAngle) * speed;
@@ -677,6 +747,7 @@ class Dodgeball {
                 this.spinCharge = 0;
                 this.hasTouchedGround = true;
                 this.wasHighElev = false;
+                this.clearHeldTrail();
                 return;
             }
 
@@ -685,6 +756,8 @@ class Dodgeball {
             this.x = tusk.tipX;
             this.y = tusk.tipY;
             this.rotation = this.carrier.angle;
+            // Record real world-space curved trail while charge is yellow+ and whale is spinning
+            this.stepHeldTrail(dt, Boolean((this.spinCharge || 0) > 0.50 && this._dbIsSpinningFast));
             return;
         }
 

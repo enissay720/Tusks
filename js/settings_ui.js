@@ -80,6 +80,29 @@ ${_r("Base Speed Multiplier", "valSpeed", "1.0", "id=\"slSpeed\" min=\"0.5\" max
 ${_r("Inertia (Friction Drag)", "valFriction", "0.05", "id=\"slFriction\" min=\"0.01\" max=\"0.20\" step=\"0.01\" value=\"0.05\" class=\"w-full cursor-pointer\"")}
 <!-- Tusk Clash Bounce -->
 ${_r("Tusk Clash Bounce", "valBounce", "1.0", "id=\"slBounce\" min=\"0.2\" max=\"3.0\" step=\"0.1\" value=\"1.0\" class=\"w-full cursor-pointer\"")}
+<!-- Player Control Mode -->
+<div class="bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200 space-y-2">
+<div class="flex items-center justify-between gap-2">
+<label for="selControlMode" class="text-[11px] font-black uppercase tracking-wider text-emerald-950">Player Controls</label>
+<select id="selControlMode" data-config="controlMode" class="text-xs font-bold bg-white border border-emerald-300 rounded-lg px-2 py-1 text-emerald-900 cursor-pointer">
+<option value="simple">Simple (Classic)</option>
+<option value="advanced">Advanced (Twin-Stick)</option>
+</select>
+</div>
+<p class="text-[10px] text-emerald-900/80 leading-snug">Simple keeps classic perpetual forward swim. Advanced enables on-demand Left Stick / WASD travel, Right Stick aim, strafing, and reverse dash (AI bots stay on legacy steering).</p>
+<div class="grid grid-cols-2 gap-2 pt-1 border-t border-emerald-200/70">
+${_r("Strafe Swim", "valAdvSwimStrafe", "0.72x", "id=\"slAdvSwimStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.72\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Reverse Swim", "valAdvSwimBacktrack", "0.48x", "id=\"slAdvSwimBacktrack\" min=\"0.2\" max=\"0.9\" step=\"0.02\" value=\"0.48\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<div class="grid grid-cols-2 gap-2">
+${_r("Strafe Dash", "valAdvDashStrafe", "0.68x", "id=\"slAdvDashStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.68\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+${_r("Reverse Dash", "valAdvDashBacktrack", "1.00x", "id=\"slAdvDashBacktrack\" min=\"0.2\" max=\"1.0\" step=\"0.02\" value=\"1.00\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
+</div>
+<div class="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
+${_c("Terraria-Style Melee Controller Cursor", "id=\"cbControllerCursor\" data-config=\"controllerCursorEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-emerald-950\"")}
+${_c("Left Stick Direction Arrow", "id=\"cbLeftStickArrow\" data-config=\"leftStickArrowEnabled\" checked class=\"w-4 h-4 accent-emerald-600 rounded cursor-pointer\"", "flex items-center justify-between text-xs cursor-pointer", "class=\"font-bold text-emerald-950\"")}
+</div>
+</div>
 <!-- Advanced Movement & Hydrodynamics -->
 ${_ds("Advanced: Movement &amp; Hydrodynamics")}
 <div class="mt-3 pt-2.5 border-t border-slate-200 space-y-2.5">
@@ -199,9 +222,9 @@ ${_c("Robowhales", "id=\"cbGibsRobos\" checked class=\"w-3.5 h-3.5 accent-rose-6
 <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-200">
 <div class="flex justify-between mb-1">
 <span class="text-gray-800">Ragdoll Lifetime (Decay)</span>
-<span id="valRagdollLife" class="text-blue-600 font-mono font-bold">3.0s</span>
+<span id="valRagdollLife" class="text-blue-600 font-mono font-bold">1.0s</span>
 </div>
-<input type="range" id="slRagdollLife" min="1.0" max="8.0" step="0.5" value="3.0" class="w-full cursor-pointer">
+<input type="range" id="slRagdollLife" min="1.0" max="8.0" step="0.5" value="1.0" class="w-full cursor-pointer">
 </div>
 <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-200">
 <div class="flex justify-between mb-1">
@@ -987,6 +1010,17 @@ ${_c("PixiFilters Color Grading", "id=\"cbWaterFiltersEnabled\" data-config=\"wa
 </div>
 </div>
 </div>
+<!-- 2b. Layer Depth Blur Card (Single-Pass GLSL) -->
+<div class="bg-sky-50/70 p-3 rounded-xl border border-sky-200 space-y-2.5">
+<div>
+<label class="font-black text-sky-950 block text-xs uppercase tracking-wider">Layer Depth Blur (GLSL)</label>
+<span class="text-[10px] text-sky-700 font-normal">Soft single-pass Gaussian blur for moving entities and terrain, props &amp; foliage</span>
+</div>
+<div class="grid grid-cols-2 gap-2">
+${_r("Entity Blur", "valEntityBlurAmount", "0%", "id=\"slEntityBlurAmount\" data-config=\"entityBlurAmount\" min=\"0.0\" max=\"0.25\" step=\"0.01\" value=\"0.0\" class=\"w-full cursor-pointer accent-sky-600\"", "flex justify-between mb-0.5", "class=\"text-gray-700 text-[10px]\"", "text-sky-700 font-mono text-[10px] font-bold")}
+${_r("Terrain / Props / Foliage", "valEnvironmentBlurAmount", "0%", "id=\"slEnvironmentBlurAmount\" data-config=\"environmentBlurAmount\" min=\"0.0\" max=\"0.25\" step=\"0.01\" value=\"0.0\" class=\"w-full cursor-pointer accent-sky-600\"", "flex justify-between mb-0.5", "class=\"text-gray-700 text-[10px]\"", "text-sky-700 font-mono text-[10px] font-bold")}
+</div>
+</div>
 <!-- 3. Bioluminescent Lighting & Bloom Card (pixi-filters GlowFilter) -->
 <div class="bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-2.5">
 <div>
@@ -1105,6 +1139,16 @@ ${_c("Electric Spark Arcs", "id=\"cbElectricSparksEnabled\" data-config=\"electr
         if (mount && !mount._settingsMounted) {
             mount.innerHTML = renderSettingsTabsHtml();
             mount._settingsMounted = true;
+        }
+        if (mount && !mount._autoConfigBound && typeof mount.addEventListener === 'function') {
+            const onSettingChange = () => {
+                if (typeof root.saveAutoConfig === 'function') {
+                    root.saveAutoConfig();
+                }
+            };
+            mount.addEventListener('input', onSettingChange);
+            mount.addEventListener('change', onSettingChange);
+            mount._autoConfigBound = true;
         }
     }
 
