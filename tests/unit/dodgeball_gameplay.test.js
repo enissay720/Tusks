@@ -374,7 +374,9 @@ function registerTests(ctx) {
 
             testAssert(canWhaleCatchDodgeball(catcherWhale, spdBall) === false, 'Whale CANNOT catch a speedBall even when facing and dashing');
 
-            // 3. Status loss when speed drops below threshold (must fall under 800 px/s)
+            // 3. Status loss uses the exact same threshold as status gain (1400 px/s)
+            testAssert(DODGEBALL_SPEEDBALL_DROP_THRESHOLD === DODGEBALL_SPEEDBALL_THRESHOLD,
+                'DODGEBALL_SPEEDBALL_DROP_THRESHOLD matches DODGEBALL_SPEEDBALL_THRESHOLD (' + DODGEBALL_SPEEDBALL_THRESHOLD + ' px/s)');
             const oldArenaW = typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : 2200;
             const oldArenaH = typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : 1400;
             ARENA_WIDTH = 50000;
@@ -384,18 +386,14 @@ function registerTests(ctx) {
             spdBall.y = 25000;
             spdBall.vy = 0;
             let flightTicks = 0;
-            let checkedIntermediate = false;
             while (spdBall.isSpeedBall && flightTicks < 400) {
                 spdBall.update(0.016);
                 flightTicks++;
-                const s = Math.hypot(spdBall.vx, spdBall.vy);
-                if (!checkedIntermediate && s < 1300 && s > 900) {
-                    testAssert(spdBall.isSpeedBall === true, 'Ball between 800 and 1400 px/s retains speedBall status (speed: ' + s.toFixed(1) + ')');
-                    checkedIntermediate = true;
-                }
             }
-            testAssert(spdBall.isSpeedBall === false, 'Ball loses speedBall status once speed drops below 800 px/s threshold');
-            testAssert(Math.hypot(spdBall.vx, spdBall.vy) < 800, 'Decelerated ball speed is below 800 px/s (speed: ' + Math.hypot(spdBall.vx, spdBall.vy).toFixed(1) + ')');
+            const lostSpd = Math.hypot(spdBall.vx, spdBall.vy);
+            testAssert(spdBall.isSpeedBall === false, 'Ball loses speedBall status once speed drops below 1400 px/s threshold');
+            testAssert(lostSpd < DODGEBALL_SPEEDBALL_THRESHOLD && lostSpd > 1300,
+                'Decelerated ball drops speedBall status immediately below 1400 px/s (speed: ' + lostSpd.toFixed(1) + ')');
             ARENA_WIDTH = oldArenaW;
             ARENA_HEIGHT = oldArenaH;
 
@@ -547,53 +545,65 @@ function registerTests(ctx) {
             testAssert(heldBall.spinCharge === 0.0, 'Ball attaches with 0 spinCharge');
             testAssert(testWhale.dodgeballChargeHoldTimer === 0.0, 'Initial dodgeballChargeHoldTimer is 0');
 
-            // Simulate tight spinning at angularSpeed >= 1.8 to charge the ball
+            // Hold-to-charge state machine replaces legacy spin-to-charge
+            InputManager.reset();
+            isInputDashing = false;
+            testWhale.isPlayer = false;
+            testWhale.isDodgeballAI = false;
+            testWhale._dbHoldCharge = false;
+            testWhale._dbCancelCharge = false;
             testWhale.lastDodgeballAngle = testWhale.angle;
             for (let t = 0; t < 25; t++) {
-                testWhale.angle += 5.0 * 0.016; // 5.0 rad/s (> 1.8)
+                testWhale.angle += 5.0 * 0.016; // Spinning MUST NOT charge
                 testWhale.targetAngle = testWhale.angle;
                 testWhale.invulnTimer = 0;
                 testWhale.update(0.016);
             }
-            const chargedAmount = heldBall.spinCharge;
-            testAssert(chargedAmount > 0.05, 'Whale spinning charged the energy bar (charge = ' + chargedAmount.toFixed(3) + ')');
-            testAssert(testWhale.dodgeballChargeHoldTimer === 0.5, 'Whale holds dodgeballChargeHoldTimer = 0.5s after spinning');
+            testAssert(heldBall.spinCharge === 0.0, 'Spinning no longer charges the energy bar');
 
-            // Stop spinning (angle remains constant, angularSpeed = 0)
-            // Advance 0.20s: charge MUST be preserved exactly
-            testWhale.targetAngle = testWhale.angle;
-            testWhale.invulnTimer = 0;
-            testWhale.update(0.20);
-            testAssert(heldBall.spinCharge === chargedAmount, 'After 0.20s without spinning, charge is held intact (' + heldBall.spinCharge.toFixed(3) + ')');
-            testAssert(Math.abs(testWhale.dodgeballChargeHoldTimer - 0.30) < 0.001, 'Hold timer decremented to 0.30s');
+            // 1. Holding charge ramps linearly 0.0 -> 1.0 over 2.5s
+            heldBall.stepChargeState(1.25, true, false);
+            testAssert(Math.abs(heldBall.spinCharge - 0.5) < 0.001, 'Hold-to-charge hits 0.5 at 1.25s');
+            heldBall.stepChargeState(1.25, true, false);
+            testAssert(Math.abs(heldBall.spinCharge - 1.0) < 0.001, 'Hold-to-charge hits 1.0 at 2.5s');
 
-            // Advance another 0.25s (total 0.45s without spinning): charge MUST still be held exactly
-            testWhale.targetAngle = testWhale.angle;
-            testWhale.invulnTimer = 0;
-            testWhale.update(0.25);
-            testAssert(heldBall.spinCharge === chargedAmount, 'After 0.45s without spinning, charge is STILL held intact (' + heldBall.spinCharge.toFixed(3) + ')');
-            testAssert(Math.abs(testWhale.dodgeballChargeHoldTimer - 0.05) < 0.001, 'Hold timer decremented to 0.05s');
+            // 2. Full charge holds at 1.0 from 2.5s -> 5.0s
+            heldBall.stepChargeState(2.4, true, false);
+            testAssert(Math.abs(heldBall.spinCharge - 1.0) < 0.001, 'Full charge holds at 1.0 through 4.9s');
+            heldBall.stepChargeState(0.1, true, false);
+            testAssert(Math.abs(heldBall.spinCharge - 1.0) < 0.001, 'Full charge holds at 1.0 at 5.0s boundary');
 
-            // Advance 0.10s (total 0.55s, passing the 0.50s hold threshold): charge MUST now begin decaying!
-            testWhale.targetAngle = testWhale.angle;
-            testWhale.invulnTimer = 0;
-            testWhale.update(0.10);
-            testAssert(testWhale.dodgeballChargeHoldTimer === 0.0, 'Hold timer reached 0 after 0.55s');
-            testAssert(heldBall.spinCharge < chargedAmount, 'Charge begins losing energy after 0.5s hold expiration (now = ' + heldBall.spinCharge.toFixed(3) + ')');
+            // 3. Overhold depletion decays linearly 1.0 -> 0.0 from 5.0s -> 7.0s
+            heldBall.stepChargeState(1.0, true, false);
+            testAssert(Math.abs(heldBall.spinCharge - 0.5) < 0.001, 'Overhold decays linearly to 0.5 at 6.0s');
 
-            // Verify resuming spin renews the 0.5s hold timer
-            testWhale.angle += 5.0 * 0.016; // Spin again
-            testWhale.targetAngle = testWhale.angle;
-            testWhale.invulnTimer = 0;
-            testWhale.update(0.016);
-            testAssert(testWhale.dodgeballChargeHoldTimer === 0.5, 'Resuming spin resets dodgeballChargeHoldTimer to 0.5s');
+            // 4. Releasing during Overhold launches using remaining charge
+            dodgeballLeftTeam = 1;
+            dodgeballRightTeam = 2;
+            dodgeballCountdownTimer = 0;
+            testWhale.team = 1;
+            testWhale.x = 1000;
+            testWhale.y = 600;
+            const releaseTestBall = new Dodgeball(1000, 600);
+            releaseTestBall.attachTo(testWhale);
+            releaseTestBall.stepChargeState(6.0, true, false); // charge = 0.5
+            testWhale.ballPickupTimer = 0;
+            testWhale.requireNewClickToThrow = false;
+            const releasedOk = releaseTestBall.releaseCharge(true);
+            testAssert(releasedOk && releaseTestBall.state === 'FIRED', 'Releasing during overhold depletion launches with remaining charge');
 
-            // Stop spinning for 0.35s
-            testWhale.targetAngle = testWhale.angle;
-            testWhale.invulnTimer = 0;
-            testWhale.update(0.35);
-            const renewedCharge = heldBall.spinCharge;
-            testAssert(heldBall.spinCharge === renewedCharge, 'Renewed hold window preserves charge without drop for another 0.35s');
+            // 5. Cancel charge (LB / Mouse 4) depletes over 0.2s and releasing during cancel decay does NOT throw
+            heldBall.attachTo(testWhale);
+            heldBall.stepChargeState(3.0, true, false); // 1.0
+            heldBall.stepChargeState(0.1, true, true);  // cancel midway -> 0.5
+            testAssert(heldBall.isCancelDecaying === true && Math.abs(heldBall.spinCharge - 0.5) < 0.01,
+                'Cancel decay reduces energy bar linearly over 0.2s (0.5 at 0.1s)');
+            const threwDuringCancel = heldBall.releaseCharge(true);
+            testAssert(threwDuringCancel === false && heldBall.state === 'CARRIED' && testWhale.heldDodgeball === heldBall,
+                'Releasing during cancel decay does NOT throw the ball');
+            heldBall.stepChargeState(0.1, false, false);
+            testAssert(heldBall.spinCharge === 0.0 && heldBall.isCancelDecaying === false && heldBall.state === 'CARRIED',
+                'Cancel decay completes at 0.2s and returns ball to uncharged held state');
 
             // ================================================================
             // 21AA. Dodgeball: Speedballs Don't Collide with Stationary Balls
@@ -1096,10 +1106,11 @@ function registerTests(ctx) {
             for (let f = 0; f < 40; f++) sideWhale.update(0.016);
             testAssert(sideWhale.dodgeballDenyShakeTimer === 0, 'Deny shake timer expires cleanly after 0.7 seconds');
 
-            // Move back to home side -> shooting succeeds
+            // Move back to home side -> shooting succeeds with charged ball
             sideWhale.x = 700;
             sideWhale.requireNewClickToThrow = false;
             sideWhale.ballPickupTimer = 0;
+            sideBall.spinCharge = 0.45;
             sideWhale.dash();
             testAssert(sideWhale.heldDodgeball === null && sideBall.state === 'FIRED',
                 'Whale can shoot normally once back on home side');
@@ -1122,16 +1133,20 @@ function registerTests(ctx) {
             // Verify actual simulated cruise speed drops ~20% on yellow and ~40% on red
             function measureCruiseSpeed(chargeVal) {
                 const w = spawnDodgeballBot(600, 660, 1);
-                w.isPlayer = true;
+                w.isPlayer = false;
+                w.isNoAI = false;
+                w.isDodgeballAI = false;
                 w.invulnTimer = 0;
                 w.angle = 0;
                 w.targetAngle = 0;
                 w.vx = 0; w.vy = 0;
                 const b = new Dodgeball(600, 660);
                 b.attachTo(w);
-                for (let k = 0; k < 60; k++) {
+                entities = [w];
+                for (let k = 0; k < 120; k++) {
+                    w.x = 600; w.y = 660; w.angle = 0; w.targetAngle = 0;
                     b.spinCharge = chargeVal;
-                    w.dodgeballChargeHoldTimer = 0.5;
+                    w._dbHoldCharge = false;
                     w.update(0.016);
                 }
                 return Math.hypot(w.vx, w.vy);
@@ -1359,6 +1374,7 @@ function registerTests(ctx) {
 
             const uiWhale = new Narwhal(false, 600, 600, 'GaugeTester', 'DEFAULT', false, 1);
             uiWhale.invulnTimer = 0;
+            uiWhale.isDodgeballAI = false;
             uiWhale.angle = 0;
             uiWhale.chargeMeter = uiWhale.maxCharges;
             entities.push(uiWhale);
@@ -1367,29 +1383,25 @@ function registerTests(ctx) {
             uiBall.attachTo(uiWhale);
             dodgeballs.push(uiBall);
 
-            // 1. Charging sets isDodgeballCharging = true and fades bar in
-            uiWhale.lastDodgeballAngle = uiWhale.angle;
+            // 1. Hold-to-charge sets isDodgeballCharging = true and fades bar in
+            uiWhale._dbHoldCharge = true;
             for (let f = 0; f < 16; f++) {
-                uiWhale.angle += 6.0 * 0.016;
-                uiWhale.targetAngle = uiWhale.angle;
                 uiWhale.update(0.016);
                 uiBall.update(0.016);
             }
             testAssert(uiWhale.isDodgeballCharging === true && uiWhale.dodgeballBarFade > 0.5,
                 'Actively charging sets isDodgeballCharging and fades energy gauge in');
 
-            // 2. Holding briefly settles isDodgeballCharging = false while keeping charge during 0.5s hold
-            const heldCharge = uiBall.spinCharge;
-            uiWhale.targetAngle = uiWhale.angle;
-            uiWhale.lastDodgeballAngle = uiWhale.angle;
-            uiWhale.update(0.05);
+            // 2. Cancel charge triggers 0.2s drain back to 0 without throwing
+            uiWhale._dbHoldCharge = false;
+            uiWhale._dbCancelCharge = true;
+            uiWhale.update(0.016);
             uiBall.update(0.016);
-            testAssert(uiWhale.isDodgeballCharging === false && uiBall.spinCharge === heldCharge,
-                'Brief pause during 0.5s hold clears charging flag without losing charge');
+            testAssert(uiWhale.isDodgeballCharging === false && uiBall.isCancelDecaying === true,
+                'Cancel charge clears isDodgeballCharging and starts 0.2s cancel decay');
 
-            // 3. Depleting drains cleanly down to 0 and fades out
-            for (let f = 0; f < 80; f++) {
-                uiWhale.targetAngle = uiWhale.angle;
+            // 3. Depleting drains cleanly down to 0
+            for (let f = 0; f < 20; f++) {
                 uiWhale.update(0.016);
                 uiBall.update(0.016);
             }

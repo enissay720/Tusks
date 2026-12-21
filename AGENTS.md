@@ -39,3 +39,14 @@
 - **Hazard differentiation**: Idle mines apply gentle tangential deflection without overriding macro AI tasks; armed mines immediately trigger `aiState = 2` (flee), clear `aiTarget`, and dash away when critical.
 - **Node 21+ `navigator` mocking**: Mock via `Object.defineProperty(global, 'navigator', { value: ..., configurable: true })`, never direct `global.navigator = ...`.
 - **Isolated tests & GC determinism**: Initialize standalone state in `tests/unit/*.test.js` and `tests/regression/*.test.js`; run `tests/performance_suite.js` via `npm run test:perf` (`--expose-gc`) or `node tests/run_all_tests.js`.
+- **Test suite performance & hygiene**:
+  - **Lean, cached VM sandboxes**: Always use `vm_harness.js` (compiled `vm.Script` cache). For extra isolated sandboxes (e.g., config/reload tests), pass `{ includeRapier: false, includePixiScripts: false }` unless the test directly invokes Rapier or Pixi classes. Never re-load `lib/rapier2d.js` or `renderer_pixi.js` unnecessarily (`performance_suite.js` must keep `includePixiRenderer: false` since it `require()`s `renderer_pixi.js` directly).
+  - **No double-ticking AI in loops**: `Narwhal.update(dt)` calls `AIDodgeball.updateBot(this, dt)` internally (`js/entities/narwhal_ai.js`). Never call both `AIDodgeball.updateBot(e, dt)` and `e.update(dt)` in the same test tick.
+  - **Prevent particle leaks & bloated loops**: Clear `siltParticles` / `bubbleParticles` (or cap them) inside multi-tick headless AI/locomotion loops. Prefer direct helper assertions (e.g., `getNaturalSquidCountForMapSize()`) over calling full `initEnvironment()` across every mode/size combination, and break early once stateful assertions are satisfied.
+  - **Filterable headers & shared UI helper**: Start unit test blocks with `[Test <ID>: <Title>]` so `-s` / `-g` filtering works in `unit_test_fixes.js`. Reuse `sandbox.renderSettingsTabsHtml()` instead of spawning a separate VM context for `js/settings_ui.js`.
+  - **Portable browser checks**: Use `pathToFileURL(path.resolve(__dirname, '..', 'index.html'))`, auto-detect Edge/Chrome, poll CDP `/json` readiness instead of fixed sleeps, and exit non-zero on `[BROWSER EXCEPTION]`. Keep `tests/run_all_tests.js` labels accurate and reserve Phase 2 exclusively for timing-sensitive benchmarks (`performance_suite.js`).
+
+## Classic Movement Deprecation Rule
+- **DO NOT** write, branch, or maintain functionality for **Classic Movement** in any new feature, bugfix, or refactor.
+- Assume Advanced Movement (`isAdvancedControlMode() === true`) is the sole supported control scheme.
+- Do not re-introduce movement-mode selection UI or fallback logic for classic controls.

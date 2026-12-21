@@ -12,6 +12,31 @@ const rootDir = path.resolve(__dirname, '..', '..');
 const jsDir = path.join(rootDir, 'js');
 const manifest = require('../../js/script_manifest.js');
 
+const _compiledScriptCache = new Map();
+function runCachedScript(relPath, sandbox) {
+    let cached = _compiledScriptCache.get(relPath);
+    if (!cached) {
+        const fullPath = path.join(jsDir, relPath);
+        if (!fs.existsSync(fullPath)) throw new Error(`Required module file not found: ${fullPath}`);
+        const source = fs.readFileSync(fullPath, 'utf8');
+        cached = new vm.Script(source, { filename: 'js/' + relPath });
+        _compiledScriptCache.set(relPath, cached);
+    }
+    if (relPath === 'rapier_rope.js' && sandbox.console && typeof sandbox.console.warn === 'function') {
+        const prevWarn = sandbox.console.warn;
+        sandbox.console.warn = (...args) => {
+            if (typeof args[0] === 'string' && args[0].includes('[RapierRopePhysics] RAPIER library not loaded')) return;
+            prevWarn.apply(sandbox.console, args);
+        };
+        try {
+            return cached.runInContext(sandbox);
+        } finally {
+            sandbox.console.warn = prevWarn;
+        }
+    }
+    return cached.runInContext(sandbox);
+}
+
 class MockElement {
     constructor(id = '') {
         this.id = id;
@@ -100,7 +125,7 @@ function parseCliFlags(argv = process.argv.slice(2)) {
     return { isConcise, isQuiet, isBail, targetSuites, targetGrep };
 }
 
-function createUnitFixSandbox() {
+function createUnitFixSandbox(opts = {}) {
     const elemRegistry = new Map();
     function getElem(id) {
         if (!id) return new MockElement();
@@ -186,17 +211,19 @@ function createUnitFixSandbox() {
     sandbox.__dirname = path.join(rootDir, 'tests');
 
     vm.createContext(sandbox);
-    const unitScriptList = manifest.getUnitFixScripts();
-    const loadedUnitSet = new Set(unitScriptList);
-    for (const rel of manifest.PIXI_RENDER_SCRIPTS) {
-        if (rel === 'renderer_pixi.js' || loadedUnitSet.has(rel)) continue;
-        unitScriptList.push(rel);
-        loadedUnitSet.add(rel);
+    const includeRapier = opts.includeRapier === true;
+    const includePixiScripts = opts.includePixiScripts !== false;
+    const unitScriptList = manifest.getUnitFixScripts().filter(rel => includeRapier || rel !== 'lib/rapier2d.js');
+    if (includePixiScripts) {
+        const loadedUnitSet = new Set(unitScriptList);
+        for (const rel of manifest.PIXI_RENDER_SCRIPTS) {
+            if (rel === 'renderer_pixi.js' || loadedUnitSet.has(rel)) continue;
+            unitScriptList.push(rel);
+            loadedUnitSet.add(rel);
+        }
     }
-    const filesToLoad = unitScriptList.map(s => 'js/' + s);
-    for (const f of filesToLoad) {
-        const fullPath = path.resolve(rootDir, f);
-        vm.runInContext(fs.readFileSync(fullPath, 'utf8'), sandbox, { filename: f });
+    for (const rel of unitScriptList) {
+        runCachedScript(rel, sandbox);
     }
     vm.runInContext(`
         if (typeof width === 'undefined') width = 1920;
@@ -328,20 +355,20 @@ function createRegressionSandbox(opts = {}) {
     vm.createContext(sandbox);
 
     const scripts = manifest.getFullSimScripts({
-        includeRapier: true,
+        includeRapier: opts.includeRapier === true,
         includeLegacyWrappers: opts.includeLegacyWrappers !== false,
         includePixiRenderer: false
     });
-    const loadedRegSet = new Set(scripts);
-    for (const rel of manifest.PIXI_RENDER_SCRIPTS) {
-        if (rel === 'renderer_pixi.js' || loadedRegSet.has(rel)) continue;
-        scripts.push(rel);
-        loadedRegSet.add(rel);
+    if (opts.includePixiScripts !== false) {
+        const loadedRegSet = new Set(scripts);
+        for (const rel of manifest.PIXI_RENDER_SCRIPTS) {
+            if (rel === 'renderer_pixi.js' || loadedRegSet.has(rel)) continue;
+            scripts.push(rel);
+            loadedRegSet.add(rel);
+        }
     }
     for (const s of scripts) {
-        const filePath = path.join(jsDir, s);
-        if (!fs.existsSync(filePath)) throw new Error(`Required module file not found: ${filePath}`);
-        rawRunInContext(fs.readFileSync(filePath, 'utf8'), sandbox, { filename: 'js/' + s });
+        runCachedScript(s, sandbox);
     }
     if (sandbox.window && sandbox.window.ConfigRegistry) sandbox.ConfigRegistry = sandbox.window.ConfigRegistry;
     if (sandbox.ConfigRegistry && sandbox.ConfigRegistry.bindings) {

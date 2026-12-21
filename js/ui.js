@@ -182,13 +182,13 @@ bindAdvSlider('slBounce', 'valBounce', v => globalBounce = v, _f1);
 
 const elSelControlMode = document.getElementById('selControlMode');
 if (elSelControlMode) {
-    elSelControlMode.addEventListener('change', (e) => {
+    elSelControlMode.addEventListener('change', () => {
         if (typeof applyControlMode === 'function') {
-            applyControlMode(e.target.value);
+            applyControlMode('advanced');
         } else {
-            controlMode = (e.target.value === 'advanced') ? 'advanced' : 'simple';
+            controlMode = 'advanced';
             try {
-                if (typeof localStorage !== 'undefined') localStorage.setItem('narwhale_control_mode', controlMode);
+                if (typeof localStorage !== 'undefined') localStorage.setItem('narwhale_control_mode', 'advanced');
             } catch (err) {}
         }
     });

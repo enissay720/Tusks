@@ -45,6 +45,8 @@ function updateWorldParticlesAndEntities(dt) {
             recycleHarpoonImpactFX(pt);
         } else if (pt.isDodgeballHitStar && typeof recycleDodgeballHitStarFX === 'function') {
             recycleDodgeballHitStarFX(pt);
+        } else if (pt.isMatterSplatter && typeof recycleBodyMatterSplatter === 'function') {
+            recycleBodyMatterSplatter(pt);
         } else if (typeof recycleSpark === 'function') {
             recycleSpark(pt);
         }

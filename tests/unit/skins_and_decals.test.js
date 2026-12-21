@@ -479,7 +479,7 @@ function registerTests(ctx) {
             t2Whale.update(0.016);
             testAssert(t2Whale.vx > 0, 'Team 2 whale on opposite team side is pushed away mildly towards the right (vx: ' + t2Whale.vx.toFixed(2) + ')');
 
-            // 10J. Active Continuous Spin-Charging Simulation
+            // 10J. Active Hold-to-Charge Simulation (replaces legacy spin-to-charge)
             const spinBot = spawnDodgeballBot(500, 500, 1);
             spinBot.invulnTimer = 0;
             const spinBall = new Dodgeball(500, 500);
@@ -488,11 +488,12 @@ function registerTests(ctx) {
             spinBall.spinCharge = 0.0;
             spinBot.ballPickupTimer = 0;
 
-            // Run 20 ticks of updateAI + update to simulate full-circle spinning & energy meter charging
+            // Run 20 ticks of updateAI + update (~0.32s -> ~0.107 charge under 3.0s hold-to-charge)
             for (let t = 0; t < 20; t++) {
                 spinBot.update(0.016);
             }
-            testAssert(spinBall.spinCharge > 0.15, 'Bot continuously spins around and charges ball energy meter (charge: ' + spinBall.spinCharge.toFixed(2) + ')');
+            testAssert(spinBot._dbOffenseState === 'CHARGE' && spinBall.spinCharge > 0.08,
+                'Bot holds charge in CHARGE state without legacy spinning (charge: ' + spinBall.spinCharge.toFixed(2) + ')');
 
             // 10K. Text Overlays Clear Completely When Switching Gamemode
             const controlBoxEl = document.getElementById('hudDodgeballControlPrompt');

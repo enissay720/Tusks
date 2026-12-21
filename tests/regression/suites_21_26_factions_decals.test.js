@@ -635,15 +635,15 @@ function registerSuites(ctx) {
       spawnedParticle.update(0.05);
       const particleDrawPassed = (spawnedParticle.life > 0 && Array.isArray(spawnedParticle.trail) && spawnedParticle.trail.length >= 2);
 
-      let sliceFxCalledWithColor = null;
-      const origSpawnSlice = (typeof globalThis !== 'undefined' && globalThis.spawnSliceSwoopFX) ? globalThis.spawnSliceSwoopFX : spawnSliceSwoopFX;
-      const mockSpawnSlice = function(x, y, ang, col) {
-        sliceFxCalledWithColor = col;
-        origSpawnSlice(x, y, ang, col);
+      let splatterFxCalledWithColor = null;
+      const origSpawnSplatter = (typeof globalThis !== 'undefined' && globalThis.spawnBodyMatterSplatterFX) ? globalThis.spawnBodyMatterSplatterFX : spawnBodyMatterSplatterFX;
+      const mockSpawnSplatter = function(x, y, ang, col, avx, avy, spd, opts) {
+        splatterFxCalledWithColor = col;
+        return origSpawnSplatter(x, y, ang, col, avx, avy, spd, opts);
       };
-      if (typeof globalThis !== 'undefined') globalThis.spawnSliceSwoopFX = mockSpawnSlice;
-      if (typeof window !== 'undefined') window.spawnSliceSwoopFX = mockSpawnSlice;
-      spawnSliceSwoopFX = mockSpawnSlice;
+      if (typeof globalThis !== 'undefined') globalThis.spawnBodyMatterSplatterFX = mockSpawnSplatter;
+      if (typeof window !== 'undefined') window.spawnBodyMatterSplatterFX = mockSpawnSplatter;
+      spawnBodyMatterSplatterFX = mockSpawnSplatter;
 
       const savedObs26 = obstacles;
       obstacles = [];
@@ -668,10 +668,10 @@ function registerSuites(ctx) {
 
       entities = [slicerAttacker, sliceVictim];
       resolveCollisions();
-      const sliceFxFiredOnSegmentCut = (sliceFxCalledWithColor === '#a855f7');
-      if (typeof globalThis !== 'undefined') globalThis.spawnSliceSwoopFX = origSpawnSlice;
-      if (typeof window !== 'undefined') window.spawnSliceSwoopFX = origSpawnSlice;
-      spawnSliceSwoopFX = origSpawnSlice;
+      const sliceFxFiredOnSegmentCut = (splatterFxCalledWithColor === '#a855f7');
+      if (typeof globalThis !== 'undefined') globalThis.spawnBodyMatterSplatterFX = origSpawnSplatter;
+      if (typeof window !== 'undefined') window.spawnBodyMatterSplatterFX = origSpawnSplatter;
+      spawnBodyMatterSplatterFX = origSpawnSplatter;
 
       // 4. Cheats Menu Forced Robo Leveling & Multi-HP Scaling
       const roboTester = new Narwhal(true, 500, 500, "PlayerRobo", 'DEFAULT', true, 3);
@@ -767,7 +767,7 @@ function registerSuites(ctx) {
     assert(suite26Tests.renderTuskPassed, 'renderOrganicTusk renders linear zones (15%, 30%+15%, 30%+20%+10%) with blending, splatching, and fading');
     assert(suite26Tests.sliceParticleClassExists && suite26Tests.spawnSliceSwoopExists, 'SliceSwoopParticle class and spawnSliceSwoopFX function exist and are globally accessible');
     assert(suite26Tests.swoopParticlesSpawned && suite26Tests.isSliceParticleType && suite26Tests.particleHasColor && suite26Tests.particleDrawPassed, 'spawnSliceSwoopFX creates swooping sliding particles with curved trajectory and ribbon stroke');
-    assert(suite26Tests.sliceFxFiredOnSegmentCut, 'Slicing body segments triggers swooping sliding particle FX in the exact color of the cut segment');
+    assert(suite26Tests.sliceFxFiredOnSegmentCut, 'Slicing body segments triggers body matter splatter FX in the exact color of the cut segment');
     assert(indexHtml.includes('id="btnCheatSetLv1"') && indexHtml.includes('id="btnCheatSetLv5"') && indexHtml.includes('id="btnCheatSetLv10"') && indexHtml.includes('id="btnCheatSetLv15"') && indexHtml.includes('id="btnCheatSetLv20"') && !indexHtml.includes('id="btnCheatLevelUp"'), 'index.html Player Cheats replaces +1 Level Up with Set Lv 1, 5, 10, 15, and 20 buttons');
     assert(suite26Tests.roboBaselineHp && suite26Tests.roboLv5Hp && suite26Tests.roboLv10Hp && suite26Tests.roboLv15Hp && suite26Tests.roboLv20Hp, 'Forced leveling scales Robo player to 1 HP (Lv 1-9), 2 HP (Lv 10-19), and 3 HP total (Lv 20)');
     assert(suite26Tests.roboImmuneToStandardLevel, 'Robo player remains locked from standard level-ups and only scales when forced via cheats');

@@ -63,9 +63,26 @@
             this._fishAnglesScratch = [];
             this._fishLeftScratch = [];
             this._fishRightScratch = [];
-            this._sinkTransformScratch = { sinkProgress: 1, zScale: 1, shadZScale: 1, offX: 10, offY: 14, pieceShadAlpha: 0.3 };
+            this._sinkTransformScratch = {
+                sinkProgress: 1,
+                floorDepth: 0,
+                depthRatio: 0,
+                darken: 1,
+                darkenTint: 0xffffff,
+                blurAmount: 0,
+                warpStrength: 0,
+                zScale: 1,
+                shadZScale: 1,
+                offX: 10,
+                offY: 14,
+                pieceShadAlpha: 0.3
+            };
             this._xpFilterRect = (typeof PIXI !== 'undefined' && PIXI.Rectangle) ? new PIXI.Rectangle(0, 0, 256, 256) : null;
             this._xpResVec = [1, 1];
+            this._viewX = 0;
+            this._viewY = 0;
+            this._viewScale = 1.0;
+            this._hasViewTransform = false;
 
             this.dazeGraphics = (typeof PIXI !== 'undefined' && PIXI.Graphics) ? new PIXI.Graphics() : null;
             if (this.dazeGraphics && this.ragdollLayer && typeof this.ragdollLayer.addChild === 'function') {
@@ -83,6 +100,13 @@
 
         setDpr(dpr) {
             this.dpr = dpr;
+        }
+
+        setViewTransform(wcX, wcY, wcScale = 1.0) {
+            this._viewX = (typeof wcX === 'number' && Number.isFinite(wcX)) ? wcX : 0;
+            this._viewY = (typeof wcY === 'number' && Number.isFinite(wcY)) ? wcY : 0;
+            this._viewScale = (typeof wcScale === 'number' && Number.isFinite(wcScale) && wcScale > 0) ? wcScale : 1.0;
+            this._hasViewTransform = true;
         }
 
         initXpDissolveShader() {
@@ -408,25 +432,38 @@
                 }
                 return;
             }
-            const sqSize = 10, gap = 5, totalH = piece.maxCharges * sqSize + (piece.maxCharges - 1) * gap;
-            const posX = headX + 36, startY = headY - totalH / 2;
-            for (let i = 0; i < piece.maxCharges; i++) {
-                const sqY = startY + i * (sqSize + gap);
-                const isCharged = (piece.chargeMeter || 0) >= (i + 1);
-                let fillCol = 0xffffff, strokeCol = 0x111111, emptyCol = 0x4b5563;
-                if (piece.team === 1 && !piece.isPlayer) { fillCol = 0x38bdf8; strokeCol = 0x0369a1; emptyCol = 0x1e293b; }
-                else if (piece.team === 2) { fillCol = 0xef4444; strokeCol = 0x991b1b; emptyCol = 0x1e293b; }
-                hg.lineStyle(1.6, strokeCol, 1.0);
-                hg.beginFill(isCharged ? fillCol : emptyCol, 1.0);
-                hg.drawRect(posX, sqY, sqSize, sqSize);
-                hg.endFill();
-            }
+            // Non-robo corpses do not render dash squares
         }
 
         static computeSinkTransform(piece, corpseAlpha = 1.0, out = null) {
-            const dst = out || { sinkProgress: 1, zScale: 1, shadZScale: 1, offX: 8, offY: 10.5, pieceShadAlpha: 0.37 };
-            const lifeFallback = (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 1.0);
-            const sinkProgress = Math.max(0, Math.min(1.0, (piece && piece.sinkElevation !== undefined) ? piece.sinkElevation : ((piece && lifeFallback > 0) ? (piece.life / lifeFallback) : 1.0)));
+            const dst = out || {
+                sinkProgress: 1,
+                floorDepth: 0,
+                depthRatio: 0,
+                darken: 1,
+                darkenTint: 0xffffff,
+                blurAmount: 0,
+                warpStrength: 0,
+                zScale: 1,
+                shadZScale: 1,
+                offX: 8,
+                offY: 10.5,
+                pieceShadAlpha: 0.37
+            };
+
+            let floorDepth;
+            if (piece && piece.floorDepth !== undefined) {
+                floorDepth = Math.max(0, Math.min(100, piece.floorDepth));
+            } else if (piece && piece.sinkElevation !== undefined) {
+                floorDepth = Math.max(0, Math.min(100, (1.0 - piece.sinkElevation) * 100));
+            } else {
+                const lifeFallback = (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 1.0);
+                const legacyElev = (piece && lifeFallback > 0) ? (piece.life / lifeFallback) : 1.0;
+                floorDepth = Math.max(0, Math.min(100, (1.0 - legacyElev) * 100));
+            }
+
+            const depthRatio = floorDepth * 0.01;
+            const sinkProgress = 1.0 - depthRatio;
             const zLowerRatio = 1.0 - Math.pow(sinkProgress, 1.25);
             const zScale = 1.0 - 0.15 * zLowerRatio;
 
@@ -435,12 +472,23 @@
             const offX = 8.0 * currentElev;
             const offY = 10.5 * currentElev;
             const fadeAlpha = ((piece && piece.isDematerializing) ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0) * corpseAlpha;
-            const contactDarken = 1.0 + (1.0 - sinkProgress) * 0.35;
+            const contactDarken = 1.0 + depthRatio * 0.35;
             const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
             const pieceShadAlpha = Math.max(0.02, Math.min(0.60, gOpacity * 0.82 * contactDarken * fadeAlpha));
             const shadZScale = zScale * (1.0 + 0.022 * sinkProgress);
 
+            const darken = 1.0 - 0.18 * depthRatio;
+            const r = Math.min(255, Math.max(0, Math.round(255 * darken * (1.0 - 0.04 * depthRatio))));
+            const g = Math.min(255, Math.max(0, Math.round(255 * darken * (1.0 - 0.01 * depthRatio))));
+            const b = Math.min(255, Math.max(0, Math.round(255 * darken * Math.min(1.0, 1.0 + 0.03 * depthRatio))));
+
+            dst.floorDepth = floorDepth;
+            dst.depthRatio = depthRatio;
             dst.sinkProgress = sinkProgress;
+            dst.darken = darken;
+            dst.darkenTint = (r << 16) | (g << 8) | b;
+            dst.blurAmount = depthRatio * 0.42;
+            dst.warpStrength = depthRatio * 0.65;
             dst.zScale = zScale;
             dst.shadZScale = shadZScale;
             dst.offX = offX;
@@ -462,6 +510,16 @@
 
             const dazeEnabled = (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled);
             const orbTime = Date.now() * 0.005;
+            const nowSec = (typeof performance !== 'undefined' && performance.now ? performance.now() * 0.001 : Date.now() * 0.001);
+            const warpStrengthCfg = (typeof waterWarpStrength !== 'undefined') ? waterWarpStrength : 0.50;
+            const warpSpeedCfg = (typeof waterWarpSpeed !== 'undefined') ? waterWarpSpeed : 1.0;
+            const warpFreqCfg = (typeof waterWarpFrequency !== 'undefined') ? waterWarpFrequency : 1.0;
+            const viewScale = this._hasViewTransform ? this._viewScale : 1.0;
+            const viewX = this._hasViewTransform ? this._viewX : -(camera ? camera.x : 0);
+            const viewY = this._hasViewTransform ? this._viewY : -(camera ? camera.y : 0);
+            const DepthFilterCls = (typeof FloorDepthFilter === 'function')
+                ? FloorDepthFilter
+                : ((typeof globalThis !== 'undefined' && typeof globalThis.FloorDepthFilter === 'function') ? globalThis.FloorDepthFilter : null);
             let hasDazeStarsDrawn = false;
 
             const seenPieces = this._seenPieces;
@@ -523,11 +581,10 @@
                     }
                 }
 
-                // Pure WebGL GLSL XP Dissolve Shader (scoped tight filterArea per AGENTS.md FBO scissoring rule)
+                // Pure WebGL GLSL Shaders (scoped tight filterArea per AGENTS.md FBO scissoring rule)
                 if (targetDisplay) {
                     if (piece.isDematerializing && this.xpDissolveFilter) {
                         const p = Math.max(0, Math.min(1.0, 1.0 - (piece.dematerializeTimer / piece.dematerializeDuration)));
-                        const nowSec = (typeof performance !== 'undefined' && performance.now ? performance.now() * 0.001 : Date.now() * 0.001);
                         let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
                         const padFbo = (piece.baseWidth || 28) * 2.5 + 48;
                         for (let ni = 0; ni < piece.nodes.length; ni++) {
@@ -537,10 +594,10 @@
                             if (nd.x > maxX) maxX = nd.x;
                             if (nd.y > maxY) maxY = nd.y;
                         }
-                        const sx = Math.max(0, Math.floor((minX - camera.x - padFbo)));
-                        const sy = Math.max(0, Math.floor((minY - camera.y - padFbo)));
-                        const sr = Math.min(width, Math.ceil((maxX - camera.x + padFbo)));
-                        const sb = Math.min(height, Math.ceil((maxY - camera.y + padFbo)));
+                        const sx = Math.max(0, Math.floor(((minX - padFbo) * viewScale + viewX)));
+                        const sy = Math.max(0, Math.floor(((minY - padFbo) * viewScale + viewY)));
+                        const sr = Math.min(width, Math.ceil(((maxX + padFbo) * viewScale + viewX)));
+                        const sb = Math.min(height, Math.ceil(((maxY + padFbo) * viewScale + viewY)));
                         const sw = Math.max(16, sr - sx);
                         const sh = Math.max(16, sb - sy);
 
@@ -569,9 +626,60 @@
                         if (targetDisplay.filters !== this._xpFilterArray) {
                             targetDisplay.filters = this._xpFilterArray;
                         }
-                    } else if (targetDisplay.filters) {
-                        targetDisplay.filters = null;
-                        targetDisplay.filterArea = null;
+                        if (isSimplePiece && cache.gfx && cache.gfx.tint !== undefined) {
+                            cache.gfx.tint = 0xffffff;
+                        }
+                    } else if (sinkT.depthRatio > 0.005) {
+                        const depthBucket = (DepthFilterCls && typeof DepthFilterCls.getSharedBucket === 'function')
+                            ? DepthFilterCls.getSharedBucket(sinkT.floorDepth, nowSec, warpStrengthCfg, warpSpeedCfg, warpFreqCfg, width, height)
+                            : null;
+                        if (depthBucket && depthBucket.filterArray && typeof PIXI !== 'undefined' && PIXI.Rectangle) {
+                            let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+                            const padFbo = (piece.baseWidth || 28) * 1.8 + (piece.tuskLength || 0) * 0.5 + 24;
+                            for (let ni = 0; ni < piece.nodes.length; ni++) {
+                                const nd = piece.nodes[ni];
+                                if (nd.x < minX) minX = nd.x;
+                                if (nd.y < minY) minY = nd.y;
+                                if (nd.x > maxX) maxX = nd.x;
+                                if (nd.y > maxY) maxY = nd.y;
+                            }
+                            const sx = Math.max(0, Math.floor(((minX - padFbo) * viewScale + viewX)));
+                            const sy = Math.max(0, Math.floor(((minY - padFbo) * viewScale + viewY)));
+                            const sr = Math.min(width, Math.ceil(((maxX + padFbo) * viewScale + viewX)));
+                            const sb = Math.min(height, Math.ceil(((maxY + padFbo) * viewScale + viewY)));
+                            const sw = Math.max(16, sr - sx);
+                            const sh = Math.max(16, sb - sy);
+                            if (!cache._depthFilterRect) cache._depthFilterRect = new PIXI.Rectangle(sx, sy, sw, sh);
+                            else {
+                                cache._depthFilterRect.x = sx;
+                                cache._depthFilterRect.y = sy;
+                                cache._depthFilterRect.width = sw;
+                                cache._depthFilterRect.height = sh;
+                            }
+                            targetDisplay.filterArea = cache._depthFilterRect;
+                            if (targetDisplay.filters !== depthBucket.filterArray) {
+                                targetDisplay.filters = depthBucket.filterArray;
+                            }
+                            if (isSimplePiece && cache.gfx && cache.gfx.tint !== undefined) {
+                                cache.gfx.tint = 0xffffff; // Darkening handled by FloorDepthFilter shader
+                            }
+                        } else {
+                            if (targetDisplay.filters) {
+                                targetDisplay.filters = null;
+                                targetDisplay.filterArea = null;
+                            }
+                            if (isSimplePiece && cache.gfx && cache.gfx.tint !== undefined) {
+                                cache.gfx.tint = sinkT.darkenTint;
+                            }
+                        }
+                    } else {
+                        if (targetDisplay.filters) {
+                            targetDisplay.filters = null;
+                            targetDisplay.filterArea = null;
+                        }
+                        if (isSimplePiece && cache.gfx && cache.gfx.tint !== undefined) {
+                            cache.gfx.tint = 0xffffff;
+                        }
                     }
                 }
 
@@ -625,18 +733,10 @@
         }
 
         renderRagdollShadow(ctx, piece) {
-            const baseShadX = 8.0;
-            const baseShadY = 10.5;
-            const floorOffsetRatio = 0.24;
-            const sinkProgress = Math.max(0, Math.min(1.0, piece.sinkElevation !== undefined ? piece.sinkElevation : (piece.life / (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 1.0))));
-            const currentElev = floorOffsetRatio + (1.0 - floorOffsetRatio) * Math.pow(sinkProgress, 1.3);
-            const offX = baseShadX * currentElev;
-            const offY = baseShadY * currentElev;
-
-            const fadeAlpha = piece.isDematerializing ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0;
-            const contactDarken = 1.0 + (1.0 - sinkProgress) * 0.25;
-            const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
-            const pieceShadAlpha = Math.max(0.02, Math.min(0.55, gOpacity * 0.75 * contactDarken * fadeAlpha));
+            const sinkT = PixiRagdollManager.computeSinkTransform(piece, 1.0, this._sinkTransformScratch);
+            const offX = sinkT.offX;
+            const offY = sinkT.offY;
+            const pieceShadAlpha = sinkT.pieceShadAlpha;
             const pieceShadColor = `rgba(15, 23, 42, ${pieceShadAlpha})`;
 
             this._tempShadowNodes.length = piece.nodes.length;

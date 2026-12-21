@@ -49,6 +49,15 @@
         aJustPressed: false,
         primaryPressed: false,
         secondaryPressed: false,
+        rtPressed: false,
+        lbPressed: false,
+        lmbPressed: false,
+        mouse4Pressed: false,
+        chargePressed: false,
+        chargeJustPressed: false,
+        chargeJustReleased: false,
+        cancelChargePressed: false,
+        cancelChargeJustPressed: false,
 
         mouseDown: false,
         cursorAlpha: 1.0,
@@ -56,7 +65,7 @@
         mouseX: null,
         mouseY: null,
 
-        activeDevice: 'gamepad', // 'gamepad' | 'kbm'
+        activeDevice: 'kbm', // 'gamepad' | 'kbm'
         connected: false
     };
 
@@ -75,6 +84,8 @@
     let _aimDeadzone = DEFAULT_AIM_DEADZONE;
     let _prevDashPressed = false;
     let _prevAPressed = false;
+    let _prevChargePressed = false;
+    let _prevCancelChargePressed = false;
     let _activeGamepadIndex = -1;
     let _eventsAttached = false;
     let _lastKbmActivityTime = 0;
@@ -242,19 +253,25 @@
 
     function _syncMouseButtonState(e, isDown) {
         if (e && typeof e.buttons === 'number') {
-            _mouseButtonsMask = e.buttons & 0x07;
-            _mouseDown = _mouseButtonsMask !== 0;
+            _mouseButtonsMask = e.buttons & 0x0F;
         } else {
             const btn = (e && typeof e.button === 'number') ? e.button : 0;
-            const bit = 1 << Math.max(0, Math.min(2, btn));
-            if (isDown) _mouseButtonsMask |= bit;
-            else _mouseButtonsMask &= ~bit;
-            _mouseDown = _mouseButtonsMask !== 0;
+            if (btn >= 0 && btn <= 3) {
+                const bit = 1 << btn;
+                if (isDown) _mouseButtonsMask |= bit;
+                else _mouseButtonsMask &= ~bit;
+            }
         }
+        _mouseDown = (_mouseButtonsMask & 0x07) !== 0;
         InputState.mouseDown = _mouseDown;
+        InputState.lmbPressed = (_mouseButtonsMask & 0x01) !== 0;
+        InputState.mouse4Pressed = (_mouseButtonsMask & 0x08) !== 0;
     }
 
     function _onMouseDown(e) {
+        if (e && e.button === 3 && typeof e.preventDefault === 'function') {
+            e.preventDefault();
+        }
         _syncMouseButtonState(e, true);
         _lastKbmActivityTime = _getNowMs();
     }
@@ -273,6 +290,17 @@
         _mouseButtonsMask = 0;
         _mouseDown = false;
         InputState.mouseDown = false;
+        InputState.lmbPressed = false;
+        InputState.mouse4Pressed = false;
+        InputState.rtPressed = false;
+        InputState.lbPressed = false;
+        InputState.chargePressed = false;
+        InputState.chargeJustPressed = false;
+        InputState.chargeJustReleased = false;
+        InputState.cancelChargePressed = false;
+        InputState.cancelChargeJustPressed = false;
+        _prevChargePressed = false;
+        _prevCancelChargePressed = false;
     }
 
     function attachEvents() {
@@ -331,8 +359,19 @@
         InputState.aJustPressed = false;
         InputState.primaryPressed = false;
         InputState.secondaryPressed = false;
+        InputState.rtPressed = false;
+        InputState.lbPressed = false;
+        InputState.lmbPressed = false;
+        InputState.mouse4Pressed = false;
+        InputState.chargePressed = false;
+        InputState.chargeJustPressed = false;
+        InputState.chargeJustReleased = false;
+        InputState.cancelChargePressed = false;
+        InputState.cancelChargeJustPressed = false;
         _prevDashPressed = false;
         _prevAPressed = false;
+        _prevChargePressed = false;
+        _prevCancelChargePressed = false;
         _mouseAimActive = false;
         _lastMouseX = null;
         _lastMouseY = null;
@@ -388,6 +427,8 @@
         let rawAimY = 0;
         let padDash = false;
         let padA = false;
+        let padRt = false;
+        let padLb = false;
         let padPrimary = false;
         let padSecondary = false;
         let hasPadInput = false;
@@ -407,8 +448,10 @@
             applyRadialDeadzone(rawAimX, rawAimY, _aimDeadzone, _rsScratch);
 
             padA = _isButtonPressed(pad, 0); // A button (explicit for UI prompts & confirmation)
-            padDash = _isButtonPressed(pad, 6) || _isButtonPressed(pad, 4) || padA; // LT / LB / A -> Boost / Dash
-            padPrimary = _isButtonPressed(pad, 7) || _isButtonPressed(pad, 5); // RT / RB -> Use / Shoot / Ink
+            padLb = _isButtonPressed(pad, 4); // LB (Left Bumper) -> Cancel dodgeball charge / dash
+            padRt = _isButtonPressed(pad, 7); // RT (Right Trigger) -> Charge/Throw dodgeball / Shoot
+            padDash = _isButtonPressed(pad, 6) || padLb || padA; // LT / LB / A -> Boost / Dash
+            padPrimary = padRt || _isButtonPressed(pad, 5); // RT / RB -> Use / Shoot / Ink
             padSecondary = _isButtonPressed(pad, 1) || _isButtonPressed(pad, 2); // B / X -> Secondary / Protect / Retract
 
             hasPadInput = (_lsScratch.mag > 0 || _rsScratch.mag > 0 || padDash || padPrimary || padSecondary);
@@ -556,6 +599,18 @@
             InputState.primaryPressed = kbmDash;
             InputState.secondaryPressed = kbmSecondary;
         }
+
+        InputState.rtPressed = Boolean(pad && padRt);
+        InputState.lbPressed = Boolean(pad && padLb);
+        InputState.lmbPressed = (_mouseButtonsMask & 0x01) !== 0;
+        InputState.mouse4Pressed = (_mouseButtonsMask & 0x08) !== 0;
+        InputState.chargePressed = (InputState.activeDevice === 'gamepad' && pad) ? InputState.rtPressed : InputState.lmbPressed;
+        InputState.chargeJustPressed = Boolean(InputState.chargePressed && !_prevChargePressed);
+        InputState.chargeJustReleased = Boolean(!InputState.chargePressed && _prevChargePressed);
+        _prevChargePressed = InputState.chargePressed;
+        InputState.cancelChargePressed = Boolean(InputState.lbPressed || InputState.mouse4Pressed);
+        InputState.cancelChargeJustPressed = Boolean(InputState.cancelChargePressed && !_prevCancelChargePressed);
+        _prevCancelChargePressed = InputState.cancelChargePressed;
 
         InputState.aPressed = Boolean(pad && padA);
         InputState.aJustPressed = Boolean(InputState.aPressed && !_prevAPressed);

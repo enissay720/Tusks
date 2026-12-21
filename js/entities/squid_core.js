@@ -232,6 +232,7 @@
             this.baseWidth = 18 * this.scale;
             this.mass = 1.4 * this.scale;
             this.depth = (typeof opts.depth === 'number') ? opts.depth : (0.85 + Math.random() * 0.35);
+            this.floorDepth = 0; // Unified depth-illusion coordinate (0 = active play plane, 100 = seabed)
 
             // Playable & entity-interface state (ambient fauna squids keep hasAI = false unless spawned with AI/isManual)
             this.isSquid = true;
@@ -2655,8 +2656,16 @@
 
             let cursorAngle = (this.hasAI && !this.isPlayer && typeof this.aiMoveAngle === 'number') ? this.aiMoveAngle : this.targetAngle;
             if (_sqAdvMode) {
+                const _sqHasMouseHist = Boolean(_sqInp && _sqInp.mouseX !== null);
+                const _sqMouseAimOk = _sqHasMouseHist
+                    ? Boolean(_sqInp.activeDevice === 'kbm' && typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive())
+                    : Boolean(!(_sqInp.activeDevice === 'gamepad' && _sqInp.connected));
                 if ((_sqInp.aimMag || 0) > 0.001) {
                     cursorAngle = _sqInp.aimAngle;
+                } else if (_sqMouseAimOk && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+                    const worldMouseX = mouse.x + camera.x;
+                    const worldMouseY = mouse.y + camera.y;
+                    cursorAngle = Math.atan2(worldMouseY - this.y, worldMouseX - this.x);
                 } else if ((_sqInp.moveMag || 0) > 0.001) {
                     cursorAngle = _sqInp.moveAngle;
                 } else {

@@ -32,6 +32,15 @@ function registerTests(ctx) {
             camera.x = 0;
             camera.y = 0;
             camera.zoom = 1.0;
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+                try { window.dispatchEvent({ type: 'mousemove', clientX: 900, clientY: 500 }); } catch (e) {}
+            }
+            if (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.reset === 'function') {
+                // Ensure mouse aim is active for headless reticle tests in Advanced Mode
+                if (typeof globalThis._mockMouseMoveForReticle === 'function') {
+                    globalThis._mockMouseMoveForReticle(900, 500);
+                }
+            }
 
             // 21AC-1. Initial Baseline Held Reticle (Gray, No Jiggle, System Cursor Hidden, Straight Dashed Line)
             const initDbReticle = getDodgeballReticleState(camera, dbHeldBall);
@@ -741,6 +750,70 @@ function registerTests(ctx) {
                 player = prevPlayer;
                 entities = prevEntities;
                 if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+            }
+        })();
+        `, sandbox);
+
+        // ================================================================
+        // [Test 21AI: Game Cursor Hue Sync with Direction Arrow]
+        // ================================================================
+        if (typeof sandbox.PixiOverlayManager === 'undefined') {
+            vm.runInContext(fs.readFileSync(path.join(rootDir, 'js/pixi/pixi_overlay_manager.js'), 'utf8'), sandbox, { filename: 'js/pixi/pixi_overlay_manager.js' });
+        }
+        vm.runInContext(`
+        (() => {
+            const prevPlayer = player;
+            const prevEntities = entities;
+            const prevRenderer = typeof rendererPixi !== 'undefined' ? rendererPixi : undefined;
+            const prevNav21AI = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+            try {
+                Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => [] }, configurable: true });
+                InputManager.reset();
+                InputManager.poll(0.016);
+                const om = new PixiOverlayManager();
+                const p = new Narwhal(true, 400, 400, 'HueSync', 'DEFAULT', false, 1);
+                p.isPlayer = true;
+                p.isDead = false;
+                p.color = '#e53935';
+                player = p;
+                entities = [p];
+                rendererPixi = { overlayManager: om };
+                const b = new Dodgeball(p.x, p.y);
+                b.attachTo(p);
+                b.spinCharge = 0.70;
+                const cam = { x: 0, y: 0, zoom: 1.0, width: 1280, height: 720 };
+                mouse.x = 800; mouse.y = 400;
+                const expectedRed = om._resolveWhaleArrowColorHex(p);
+                const retRed = getDodgeballReticleState(cam, b, 1280, 720);
+                testAssert(retRed && retRed.cursorColorHex === expectedRed,
+                    'Dodgeball cursor hue matches _resolveWhaleArrowColorHex(player) for #e53935');
+
+                // Change team/skin color -> cursor hue updates automatically from single source of truth
+                p.color = '#00acc1';
+                const expectedCyan = om._resolveWhaleArrowColorHex(p);
+                const retCyan = getDodgeballReticleState(cam, b, 1280, 720);
+                testAssert(retCyan && retCyan.cursorColorHex === expectedCyan && expectedCyan !== expectedRed,
+                    'Dodgeball cursor hue updates dynamically when player color changes');
+
+                // Verify Pixi vector fallback tints cursor arcs & arrowheads with cursorColorHex
+                const fillCols = [];
+                const mockG = {
+                    lineStyle: () => {},
+                    beginFill: (col) => { fillCols.push(col); },
+                    endFill: () => {},
+                    moveTo: () => {},
+                    lineTo: () => {},
+                    arc: () => {},
+                    drawPolygon: () => {}
+                };
+                renderPixiDodgeballReticle(mockG, cam, 1280, 720);
+                testAssert(fillCols.includes(expectedCyan) && fillCols.includes(0x000000),
+                    'renderPixiDodgeballReticle fills cursor arrow/arcs with arrow hue and preserves black outline');
+            } finally {
+                player = prevPlayer;
+                entities = prevEntities;
+                rendererPixi = prevRenderer;
+                if (prevNav21AI) Object.defineProperty(globalThis, 'navigator', prevNav21AI);
             }
         })();
         `, sandbox);

@@ -753,8 +753,48 @@ function registerTests(ctx) {
             defendingBot._dbWillInitiateDodge = true;
 
             AIDodgeball.updateBot(defendingBot, 0.016);
-            testAssert(defendingBot.retractWindupTimer > 0 || defendingBot.isRetracting === true, 'DodgeballAI initiates RMB dodge (startBotRetractWindup / retract) against incoming fast ball');
-            testAssert(defendingBot.dashWindupTimer === 0, 'DodgeballAI uses backward RMB dodge rather than forward dash windup');
+            testAssert(defendingBot.isRetracting === true || defendingBot.isDashing === true || defendingBot.retractWindupTimer > 0,
+                'DodgeballAI initiates omnidirectional/RMB dodge against incoming fast ball');
+            testAssert(defendingBot._hasAdvDashVector === true || defendingBot.dashWindupTimer === 0,
+                'DodgeballAI uses omnidirectional vector dash or backward RMB dodge rather than blind forward windup');
+
+            // Verify AI Offense revamps: no SPIN, uses CHARGE hold-to-charge, cancels when blocked or approaching 5s overhold
+            const offBot = spawnDodgeballBot(400, 500, 1);
+            offBot.isPlayer = false;
+            offBot.angle = 0;
+            offBot.ballPickupTimer = 0;
+            const oppBot = spawnDodgeballBot(1200, 500, 2);
+            oppBot.isPlayer = false;
+            oppBot.invulnTimer = 0;
+            oppBot.dodgeballPossessInvulnTimer = 0;
+            entities.length = 0;
+            entities.push(offBot, oppBot);
+            const offBall = new Dodgeball(offBot.x, offBot.y);
+            offBall.attachTo(offBot);
+            dodgeballs.length = 0;
+            dodgeballs.push(offBall);
+            AIDodgeball.updateOffense(offBot, 0.016, 2200, 1200, 1100, true);
+            testAssert(offBot._dbOffenseState === 'CHARGE' && offBot._dbHoldCharge === true,
+                'DodgeballAI offense enters hold-to-charge CHARGE state instead of legacy SPIN');
+
+            // Approaching 5.0s overhold guard forces tactical cancel before 5.0s depletion
+            offBall.chargeHoldElapsed = 4.65;
+            offBall.spinCharge = 1.0;
+            offBot._dbOffenseState = 'CHARGE';
+            offBot._dbCancelCharge = false;
+            AIDodgeball.updateOffense(offBot, 0.016, 2200, 1200, 1100, true);
+            testAssert(offBot._dbCancelCharge === true && offBot._dbHoldCharge === false,
+                'DodgeballAI offense cancels charge before 5.0s overhold depletion');
+
+            // Invulnerable target triggers tactical cancel
+            offBall.chargeHoldElapsed = 1.2;
+            offBall.spinCharge = 0.4;
+            offBot._dbOffenseState = 'CHARGE';
+            offBot._dbCancelCharge = false;
+            oppBot.invulnTimer = 2.0;
+            AIDodgeball.updateOffense(offBot, 0.016, 2200, 1200, 1100, true);
+            testAssert(offBot._dbCancelCharge === true && offBot._dbHoldCharge === false,
+                'DodgeballAI offense cancels charge tactically when target is invulnerable');
 
             // ================================================================
             // 10U. Dodgeball AI Wall Ball Retrieval Repositioning (Swim Away -> Prime -> Dash)
@@ -1037,14 +1077,15 @@ function registerTests(ctx) {
                 try {
                     for (let e of entities) {
                         if (e && !e.isDead && !e.isPlayer && e.isDodgeballAI) {
-                            AIDodgeball.updateBot(e, 0.016);
-                            e.update(0.016);
+                            e.update(0.016); // Calls AIDodgeball.updateBot internally
                         }
                     }
                     for (let b of dodgeballs) {
                         if (b && b.state === 'FIRED') shotsObserved++;
                         if (b) b.update(0.016);
                     }
+                    if (typeof siltParticles !== 'undefined') siltParticles.length = 0;
+                    if (typeof bubbleParticles !== 'undefined') bubbleParticles.length = 0;
                 } catch (err) {
                     simExceptions++;
                 }
@@ -1216,8 +1257,7 @@ function registerTests(ctx) {
             for (let tick = 0; tick < 80; tick++) {
                 for (const b of aiBots) {
                     if (b.heldDodgeball) continue; // Only measure dashes before picking up a ball
-                    AIDodgeball.updateBot(b, 0.016);
-                    b.update(0.016);
+                    b.update(0.016); // Calls AIDodgeball.updateBot internally
                     const nowDash = Boolean(b.isDashing || b.dashWindupTimer > 0);
                     if (nowDash && !wasDashingPrev.get(b)) {
                         dashCounts.set(b, dashCounts.get(b) + 1);
@@ -1225,6 +1265,8 @@ function registerTests(ctx) {
                     wasDashingPrev.set(b, nowDash);
                 }
                 for (const db of dodgeballs) db.update(0.016);
+                if (typeof siltParticles !== 'undefined') siltParticles.length = 0;
+                if (typeof bubbleParticles !== 'undefined') bubbleParticles.length = 0;
             }
             let allSingleOpeningDash = true;
             for (const b of aiBots) {

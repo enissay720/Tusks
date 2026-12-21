@@ -30,6 +30,27 @@ function syncDodgeballSystemCursor(shouldHide) {
     }
 }
 
+function _resolveCursorHueFromArrow(p) {
+    if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.overlayManager
+        && typeof rendererPixi.overlayManager._resolveWhaleArrowColorHex === 'function') {
+        return rendererPixi.overlayManager._resolveWhaleArrowColorHex(p);
+    }
+    if (typeof PixiOverlayManager !== 'undefined' && PixiOverlayManager && PixiOverlayManager.prototype
+        && typeof PixiOverlayManager.prototype._resolveWhaleArrowColorHex === 'function') {
+        return PixiOverlayManager.prototype._resolveWhaleArrowColorHex(p);
+    }
+    const raw = (p && (p.color || p.bodyColor || p.skinColor)) ? (p.color || p.bodyColor || p.skinColor) : '#1e88e5';
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof PixiUtils !== 'undefined' && typeof PixiUtils.hexToNumber === 'function') {
+        return PixiUtils.hexToNumber(raw, 0x1e88e5);
+    }
+    if (typeof raw === 'string') {
+        const parsed = parseInt(raw.replace('#', ''), 16);
+        if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0x1e88e5;
+}
+
 /**
  * Compute charge tier, projectile launch speed, speedball flag, color, and jiggle amplitude.
  * Green (0..0.50) -> Gray reticle & trajectory, no jiggle.
@@ -452,13 +473,14 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
     const _advInp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
     const _isAdvMode = Boolean(typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode() && _advInp);
     const _useAdvStickAim = Boolean(_isAdvMode && (_advInp.aimMag || 0) > 0.001);
-    const _isAdvGamepad = Boolean(_isAdvMode && _advInp.activeDevice === 'gamepad');
+    const _isAdvGamepad = Boolean(_isAdvMode && _advInp.activeDevice === 'gamepad' && _advInp.connected);
 
-    // Trajectory line ALWAYS stays strictly locked to the angle the whale's head/ball are facing — never wiggles.
+    // Trajectory line wobbles with live rockAngle (0 on green, oscillating up to ±0.05 yellow / ±0.08 red)
+    // so the dashed line matches the exact angle the dodgeball will fly when launched.
     const facingAngle = shooter.angle;
-    const trajectoryAngle = shooter.angle;
     const rockAngle = (typeof heldBall.getAimRockAngle === 'function') ? heldBall.getAimRockAngle() : 0.0;
     const aimAngle = facingAngle + rockAngle;
+    const trajectoryAngle = aimAngle;
     const stickAimAngle = _useAdvStickAim ? _advInp.aimAngle : shooter.angle;
 
     const animElapsed = (heldBall.reticleAnimElapsed !== undefined)
@@ -490,8 +512,9 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
     }
     shooter._dbAdvReticlePrevElapsed = animElapsed;
 
+    const _hasInputMouseHistory = Boolean(_advInp && _advInp.mouseX !== null);
     const _useAdvSnapFade = Boolean(
-        _isAdvMode && (_isAdvGamepad || (typeof InputManager.isMouseAimActive === 'function' && !InputManager.isMouseAimActive()))
+        _isAdvMode && (_isAdvGamepad || (_hasInputMouseHistory && typeof InputManager.isMouseAimActive === 'function' && !InputManager.isMouseAimActive()))
     );
 
     let retScreenX = mouse.x;
@@ -608,6 +631,7 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
         flightRange: telem.flightRange,
         colorHex: telem.colorHex,
         colorCss: telem.colorCss,
+        cursorColorHex: _resolveCursorHueFromArrow(shooter),
         fillColorHex: telem.colorHex,
         fillColorCss: telem.colorCss,
         collided: sampled.collided,
@@ -718,6 +742,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
     const alpha = ret.opacity;
     const trajAlpha = (ret.trajectoryOpacity !== undefined) ? ret.trajectoryOpacity : 0.80;
     const colorHex = ret.colorHex;
+    const cursorColorHex = (ret.cursorColorHex !== undefined) ? ret.cursorColorHex : colorHex;
     const dx1 = ret.dashX1;
     const dy1 = ret.dashY1;
     const dx2 = ret.dashX2;
@@ -750,7 +775,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
                 sp0.position.set(ret.cx, ret.cy);
                 sp0.rotation = spin;
                 sp0.scale.set(invAA, invAA);
-                sp0.tint = colorHex;
+                sp0.tint = cursorColorHex;
                 sp0.alpha = alpha;
             }
             const sp1 = PixiUtils.acquirePooledSprite(pool, texPack.arc);
@@ -758,7 +783,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
                 sp1.position.set(ret.cx, ret.cy);
                 sp1.rotation = spin + Math.PI;
                 sp1.scale.set(invAA, invAA);
-                sp1.tint = colorHex;
+                sp1.tint = cursorColorHex;
                 sp1.alpha = alpha;
             }
         }
@@ -825,8 +850,8 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
     }
     graphics.endFill();
 
-    // Pass 2: Colored interior arcs + pointed cursor tips
-    graphics.lineStyle(3.0, colorHex, alpha);
+    // Pass 2: Cursor-hue interior arcs + pointed cursor tips (synced to direction arrow hue)
+    graphics.lineStyle(3.0, cursorColorHex, alpha);
     if (hasArc) {
         graphics.moveTo(cx + Math.cos(baseAng0) * radius, cy + Math.sin(baseAng0) * radius);
         graphics.arc(cx, cy, radius, baseAng0, headAng0);
@@ -834,7 +859,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
         graphics.arc(cx, cy, radius, baseAng1, headAng1);
     }
     graphics.lineStyle(0);
-    graphics.beginFill(colorHex, alpha);
+    graphics.beginFill(cursorColorHex, alpha);
     _fillCursorArrowPoly(_dbArrowFillScratch0, ax0, ay0, headAng0, 8.2, 4.8, 5.4);
     _fillCursorArrowPoly(_dbArrowFillScratch1, ax1, ay1, headAng1, 8.2, 4.8, 5.4);
     if (hasPoly) {

@@ -48,7 +48,7 @@
     "advTurnSpeedDash": 7.2,
     "advSpeedCap": 680,
     "advMaxSpineBend": 0.42,
-    "controlMode": "simple",
+    "controlMode": "advanced",
     "advSwimStrafeMulti": 0.72,
     "advSwimBacktrackMulti": 0.48,
     "advDashStrafeMulti": 0.68,

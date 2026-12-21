@@ -201,9 +201,12 @@ function registerTests(ctx) {
                 setMockGamepad(makePad([0, 0, 0, 1], [])); // Right Stick down (+PI/2)
                 InputManager.poll();
                 const ret = getDodgeballReticleState({ x: 0, y: 0, zoom: 1.0 }, ball);
-                testAssert(Boolean(ret) && Math.abs(ret.trajectoryAngle - p.angle) < 1e-4, 'Dodgeball trajectory angle stays locked to whale head/ball angle (no rock wiggle)');
+                testAssert(Boolean(ret) && Math.abs(ret.trajectoryAngle - (p.angle + ball._rockAngleOverride)) < 1e-4, 'Dodgeball trajectory angle wobbles with live rockAngle (matches actual launch angle)');
                 testAssert(Boolean(ret) && Math.abs(ret.stickAimAngle - Math.PI / 2) < 1e-3, 'Dodgeball reticle position tracks Right Stick aimAngle in Advanced Mode');
-                testAssert(Boolean(ret) && ret.dashCount > 0 && Math.abs(ret.dashY2[ret.dashCount - 1] - ret.dashY1[0]) < 0.5, 'Dodgeball trajectory dashes remain strictly flat along head/ball facing angle');
+                const dashAng = (ret && ret.dashCount > 0)
+                    ? Math.atan2(ret.dashY2[ret.dashCount - 1] - ret.dashY1[0], ret.dashX2[ret.dashCount - 1] - ret.dashX1[0])
+                    : NaN;
+                testAssert(Boolean(ret) && ret.dashCount > 0 && Math.abs(dashAng - ret.trajectoryAngle) < 1e-3, 'Dodgeball trajectory dashes follow the wobbling trajectoryAngle');
                 const heldDist = Math.hypot(ret.rawMouseX - p.x, ret.rawMouseY - p.y);
 
                 // Release Right Stick -> reticle snaps back toward player and fades to 0 (never parks at mouse!)
@@ -282,41 +285,68 @@ function registerTests(ctx) {
                 InputManager.poll();
                 pdb.update(0.016);
                 testAssert(pdb.heldDodgeball === b && pdb.isDashing === true, 'Dodgeball: LT boosts/dashes without throwing held ball');
-                setMockGamepad(makePad([0, 0, 0, 0], [7])); // RT shoot
-                InputManager.poll();
+                setMockGamepad(makePad([0, 0, 0, 0], [7])); // Hold RT to charge
+                InputManager.poll(0.016);
                 pdb.update(0.016);
-                testAssert(pdb.heldDodgeball === null && b.state === 'FIRED', 'Dodgeball: RT shoots/throws held ball');
+                testAssert(pdb.heldDodgeball === b && b.isChargingHeld === true, 'Dodgeball: holding RT starts hold-to-charge');
+                setMockGamepad(makePad([0, 0, 0, 0], [])); // Release RT to throw
+                InputManager.poll(0.016);
+                pdb.update(0.016);
+                testAssert(pdb.heldDodgeball === null && b.state === 'FIRED', 'Dodgeball: releasing RT throws held ball');
 
-                // Right-stick-only charging in Advanced Mode + global yellow+ held trail FX
+                // Hold-to-charge (RT) + Cancel (LB) + world-space trail FX (spin must NOT charge)
                 const pSpin = new Narwhal(true, 900, 900, 'SpinPlayer', 'DEFAULT', false, 1);
                 const bSpin = new Dodgeball(pSpin.x, pSpin.y);
                 bSpin.attachTo(pSpin);
                 bSpin.spinCharge = 0.0;
+                pSpin.ballPickupTimer = 0;
+                pSpin.requireNewClickToThrow = false;
+                pSpin._prevRtDown = false;
                 pSpin.lastDodgeballAngle = 0;
                 pSpin.angle = 0;
                 entities = [pSpin]; player = pSpin;
                 // Left Stick only turning fast -> MUST NOT charge
                 setMockGamepad(makePad([0, -1, 0, 0], []));
-                InputManager.poll();
+                InputManager.poll(0.016);
                 for (let s = 0; s < 5; s++) {
                     pSpin.angle += 5.0 * 0.016;
                     pSpin.update(0.016);
                 }
                 testAssert(bSpin.spinCharge === 0 && pSpin.isDodgeballCharging === false, 'Advanced Dodgeball: Left Stick turning does NOT charge held ball');
-                // Right Stick turning fast -> DOES charge and records real world-space curved trail once yellow (> 0.50)
-                bSpin.spinCharge = 0.55;
+                // Right Stick turning without holding RT -> MUST NOT charge either
                 setMockGamepad(makePad([0, 0, 1, 0], []));
-                InputManager.poll();
+                InputManager.poll(0.016);
                 for (let s = 0; s < 6; s++) {
                     pSpin.angle += 5.0 * 0.016;
                     pSpin.update(0.016);
                     bSpin.update(0.016);
                 }
-                testAssert(bSpin.spinCharge > 0.50 && pSpin.isDodgeballCharging === true, 'Advanced Dodgeball: Right Stick turning charges held ball past yellow threshold');
-                testAssert(bSpin._heldTrailEmitting === true && bSpin._heldTrailActive === true && bSpin._heldTrailCount >= 3, 'Global Dodgeball: yellow+ held ball records curved world-space trail samples while spinning');
+                testAssert(bSpin.spinCharge === 0, 'Advanced Dodgeball: Right Stick spin alone does NOT charge held ball');
+                // Hold RT to charge past yellow threshold (> 0.50) and record world-space curved trail
+                bSpin.spinCharge = 0.65;
+                setMockGamepad(makePad([0, 0, 1, 0], [7]));
+                InputManager.poll(0.016);
+                for (let s = 0; s < 6; s++) {
+                    pSpin.angle += 5.0 * 0.016;
+                    pSpin.update(0.016);
+                    bSpin.update(0.016);
+                }
+                testAssert(bSpin.spinCharge > 0.50 && pSpin.isDodgeballCharging === true, 'Advanced Dodgeball: holding RT charges held ball past yellow threshold');
+                testAssert(bSpin._heldTrailEmitting === true && bSpin._heldTrailActive === true && bSpin._heldTrailCount >= 3, 'Global Dodgeball: yellow+ held ball records curved world-space trail samples while charging');
                 const savedSlotIdx = bSpin._heldTrailHead;
                 const savedSlotX = bSpin._heldTrailX[savedSlotIdx];
                 const savedSlotY = bSpin._heldTrailY[savedSlotIdx];
+                // Press LB to cancel charge cleanly without throwing or dashing
+                setMockGamepad(makePad([0, 0, 1, 0], [4, 7]));
+                InputManager.poll(0.016);
+                pSpin.update(0.05);
+                testAssert(bSpin.isCancelDecaying === true && pSpin.heldDodgeball === bSpin, 'Dodgeball: LB cancels active charge without throwing');
+                pSpin.update(0.2);
+                testAssert(bSpin.spinCharge === 0.0 && bSpin.isCancelDecaying === false && pSpin.heldDodgeball === bSpin, 'Dodgeball: LB cancel completes drain in 0.2s back to held state');
+                setMockGamepad(makePad([0, 0, 1, 0], []));
+                InputManager.poll(0.016);
+                pSpin.update(0.016);
+                testAssert(pSpin.heldDodgeball === bSpin && bSpin.state === 'CARRIED', 'Dodgeball: releasing RT after cancel does not throw');
 
                 // Reverse spin direction -> previously recorded world-space sample stays anchored (no instant snap/swap!)
                 pSpin.angle -= 5.0 * 0.016;
@@ -407,12 +437,12 @@ function registerTests(ctx) {
     testAssert(settingsHtml.includes('id="slAdvDashStrafe"') && settingsHtml.includes('id="slAdvDashBacktrack"'), 'Settings UI renders dash alignment sliders');
 
     const defaultCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'default_config.json'), 'utf8'));
-    testAssert(defaultCfg.variables.controlMode === 'simple', 'default_config.json defaults controlMode to simple');
+    testAssert(defaultCfg.variables.controlMode === 'advanced', 'default_config.json defaults controlMode to advanced (Classic deprecated)');
     testAssert(defaultCfg.variables.advSwimStrafeMulti === 0.72 && defaultCfg.variables.advSwimBacktrackMulti === 0.48, 'default_config.json includes swim alignment defaults');
     testAssert(defaultCfg.variables.advDashStrafeMulti === 0.68 && defaultCfg.variables.advDashBacktrackMulti === 1.0, 'default_config.json includes dash alignment defaults');
 
     const rawIndexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-    testAssert(rawIndexHtml.includes('id="bootupStepControls"') && rawIndexHtml.includes('id="optControlSimple"') && rawIndexHtml.includes('id="optControlAdvanced"'), 'index.html includes Bootup Wizard Step 4 control mode prompt');
+    testAssert(!rawIndexHtml.includes('id="bootupStepControls"') && !rawIndexHtml.includes('id="optControlSimple"'), 'index.html Bootup Wizard removes deprecated Classic/Advanced movement-mode picker');
 
     // 8. Terraria-style melee controller cursor & Left Stick direction arrow checks
     testAssert(settingsHtml.includes('id="cbControllerCursor"') && settingsHtml.includes('id="cbLeftStickArrow"'), 'Settings UI renders controller cursor and left-stick arrow toggles');
@@ -598,6 +628,69 @@ function registerTests(ctx) {
             }
         } finally {
             if (prevSettingsOpenFn) isSettingsOpen = prevSettingsOpenFn;
+            const omDash = new PixiOverlayManager();
+            omDash.dashThrustDistancePx = 22;
+            const prevDashPlayer = player;
+            const prevDashGameOver = isGameOver;
+            const prevDashPlacement = isPlacementMode;
+            const prevSettingsFnDash = (typeof isSettingsOpen === 'function') ? isSettingsOpen : null;
+            const prevArrowEnDash = (typeof leftStickArrowEnabled !== 'undefined') ? leftStickArrowEnabled : true;
+            try {
+                isGameOver = false;
+                isPlacementMode = false;
+                leftStickArrowEnabled = true;
+                if (typeof isSettingsOpen === 'function') isSettingsOpen = () => false;
+                const dp = new Narwhal(true, 400, 400, 'DashArrow', 'DEFAULT', false, 1);
+                dp.isPlayer = true;
+                dp.isDead = false;
+                dp.angle = 0;
+                dp.isDashing = false;
+                player = dp;
+                InputManager.reset();
+                Object.defineProperty(globalThis, 'navigator', {
+                    value: { getGamepads: () => [{ index: 0, connected: true, axes: [1, 0, 0, 0], buttons: [] }] },
+                    configurable: true
+                });
+                InputManager.poll(0.016);
+                const camDash = { x: 0, y: 0, zoom: 1.0 };
+                const baseSt = omDash.computeControllerIndicatorState(camDash, 1280, 720, null, 0.016);
+                const baseX = baseSt.arrowX;
+                dp.isDashing = true;
+                const startSt = omDash.computeControllerIndicatorState(camDash, 1280, 720, null, 0.25); // triggers at t=0, advances to 0.25
+                const startOff = startSt.arrowDashThrustOffset;
+                const peakSt = omDash.computeControllerIndicatorState(camDash, 1280, 720, null, 0.25);  // samples at t=0.25 (peak thrust), advances to 0.5
+                const peakOff = peakSt.arrowDashThrustOffset;
+                const peakX = peakSt.arrowX;
+                dp.isDashing = false;
+                const endSt = omDash.computeControllerIndicatorState(camDash, 1280, 720, null, 0.05);  // samples at t=0.5 (returned to baseline)
+                const endOff = endSt.arrowDashThrustOffset;
+                const endX = endSt.arrowX;
+                testAssert(startOff === 0, 'Arrow dash animation begins at 0 thrust offset (t=0.0s)');
+                testAssert(Math.abs(peakOff - 22) < 0.01 && Math.abs((peakX - baseX) - 22) < 0.5,
+                    'Arrow dash animation thrusts forward 22px at peak (t=0.25s)');
+                testAssert(Math.abs(endOff) < 0.01 && Math.abs(endX - baseX) < 0.5,
+                    'Arrow dash animation returns smoothly to baseline at t=0.5s');
+
+                // Verify arrow stays fixed strictly relative to rendered player screen position under dynamic zoom (0.97x) & shake
+                const zoomCam = { x: -240, y: 40, zoom: 0.97 };
+                const wcScale = 0.97;
+                const shakeX = 12, shakeY = -8;
+                const renderedPx = dp.x * wcScale + (-(zoomCam.x - shakeX) * wcScale + 640 * (1 - wcScale));
+                const renderedPy = dp.y * wcScale + (-(zoomCam.y - shakeY) * wcScale + 360 * (1 - wcScale));
+                const relSt = omDash.computeControllerIndicatorState(zoomCam, 1280, 720, null, 0.016, renderedPx, renderedPy, wcScale);
+                const expectedOrbit = ((dp.baseWidth || 28) * 1.45 + 20) * wcScale;
+                testAssert(
+                    Math.abs((relSt.arrowX - renderedPx) - Math.cos(relSt.arrowAngle) * expectedOrbit) < 0.01 &&
+                    Math.abs((relSt.arrowY - renderedPy) - Math.sin(relSt.arrowAngle) * expectedOrbit) < 0.01,
+                    'Navigation arrow stays fixed relative to rendered player position under dynamic dash zoom and shake'
+                );
+            } finally {
+                player = prevDashPlayer;
+                isGameOver = prevDashGameOver;
+                isPlacementMode = prevDashPlacement;
+                leftStickArrowEnabled = prevArrowEnDash;
+                if (prevSettingsFnDash) isSettingsOpen = prevSettingsFnDash;
+            }
             controlMode = prevControlMode;
             player = prevPlayer;
             controllerCursorEnabled = prevCursorEn;
@@ -1008,7 +1101,7 @@ function registerTests(ctx) {
                 camera.x = 0;
                 camera.y = 0;
 
-                // Spin mouse rapidly around player -> charges ball
+                // Hold LMB to charge ball; Mouse 4 cancels charge cleanly
                 InputManager.reset();
                 for (let i = 0; i < 20; i++) {
                     const ang = i * 0.45;
@@ -1019,7 +1112,60 @@ function registerTests(ctx) {
                     dbWhale.angle = ang;
                     dbWhale.update(0.016);
                 }
-                testAssert(chargeBall.spinCharge > 0.1, 'Advanced mouse spinning charges held dodgeball (charge=' + chargeBall.spinCharge.toFixed(3) + ')');
+                testAssert(chargeBall.spinCharge === 0, 'Mouse spinning alone does NOT charge held dodgeball');
+                emit('mousedown', { button: 0, buttons: 1 });
+                InputManager.poll(0.016);
+                for (let i = 0; i < 10; i++) dbWhale.update(0.05);
+                testAssert(chargeBall.spinCharge > 0.1, 'Holding LMB charges held dodgeball (charge=' + chargeBall.spinCharge.toFixed(3) + ')');
+                emit('mousedown', { button: 3, buttons: 9 });
+                InputManager.poll(0.016);
+                testAssert(InputManager.state.mouse4Pressed === true && InputManager.state.cancelChargeJustPressed === true, 'Mouse 4 press tracked in InputManager');
+                dbWhale.update(0.05);
+                emit('mouseup', { button: 3, buttons: 1 });
+                InputManager.poll(0.016);
+                testAssert(chargeBall.isCancelDecaying === true, 'Mouse 4 triggers cancel decay on held dodgeball');
+                // Release LMB right after Mouse 4 cancel -> MUST NOT shoot ball!
+                emit('mouseup', { button: 0, buttons: 0 });
+                InputManager.poll(0.016);
+                dbWhale.update(0.05);
+                testAssert(dbWhale.heldDodgeball === chargeBall && chargeBall.state === 'CARRIED',
+                    'Releasing LMB after Mouse 4 cancel does NOT shoot the ball');
+                // Finish cancel decay and verify overhold depletion release also does NOT shoot ball
+                dbWhale.update(0.25);
+                emit('mousedown', { button: 0, buttons: 1 });
+                InputManager.poll(0.016);
+                dbWhale.update(2.5);
+                testAssert(Math.abs(chargeBall.spinCharge - 1.0) < 0.001, 'Holding LMB reaches full 1.0 charge in 2.5s');
+                dbWhale.update(4.6); // total 7.1s -> fully depleted
+                testAssert(chargeBall.spinCharge === 0.0 && chargeBall.chargeDepleted === true,
+                    'Holding LMB past 7.0s fully depletes energy bar');
+                emit('mouseup', { button: 0, buttons: 0 });
+                InputManager.poll(0.016);
+                dbWhale.update(0.016);
+                testAssert(dbWhale.heldDodgeball === chargeBall && chargeBall.state === 'CARRIED',
+                    'Releasing LMB after overhold depletion does NOT shoot the ball');
+                emit('blur', {});
+                testAssert(InputManager.state.lmbPressed === false && InputManager.state.mouse4Pressed === false, 'Window blur clears LMB and Mouse 4 states');
+
+                // Unarmed player pressing LMB MUST still dash normally
+                const unarmedDashWhale = new Narwhal(true, 500, 500, 'UnarmedLmb', 'DEFAULT', false, 1);
+                unarmedDashWhale.isPlayer = true;
+                unarmedDashWhale.isDead = false;
+                unarmedDashWhale.heldDodgeball = null;
+                unarmedDashWhale._dbThrowDashLock = false;
+                unarmedDashWhale.chargeMeter = 2.0;
+                unarmedDashWhale.rmbDashBufferTimer = 0;
+                unarmedDashWhale.lmbDashBufferTimer = 0;
+                player = unarmedDashWhale;
+                emit('mousedown', { button: 0, buttons: 1 });
+                isInputDashing = true;
+                InputManager.poll(0.016);
+                unarmedDashWhale.update(0.016);
+                isInputDashing = false;
+                emit('mouseup', { button: 0, buttons: 0 });
+                testAssert(unarmedDashWhale.isDashing === true && unarmedDashWhale.chargeMeter === 1.0,
+                    'Unarmed KB/M player can still dash normally with LMB');
+                player = dbWhale;
 
                 // Let mouse go idle >= 0.1s while spinning angle via WASD-only -> does NOT charge
                 // While holding a dodgeball, mouse stays active up to 2.0s idle before being ignored
@@ -1028,6 +1174,8 @@ function registerTests(ctx) {
                 ball2.spinCharge = 0;
                 dbWhale.dodgeballChargeHoldTimer = 0;
                 dbWhale.lastDodgeballAngle = dbWhale.angle;
+                emit('mousemove', { clientX: 700, clientY: 500 });
+                InputManager.poll(0);
                 emit('keydown', { code: 'KeyW' });
                 for (let i = 0; i < 150; i++) InputManager.poll(0.01); // 1.50s idle -> still active while holding dodgeball
                 testAssert(InputManager.isMouseAimActive() === true, 'Holding dodgeball keeps mouse aim active at 1.5s idle (even with WASD held)');
@@ -1097,6 +1245,129 @@ function registerTests(ctx) {
                 emit('keyup', { code: 'KeyA' });
                 isInputRetracting = false;
                 testAssert(rmbWhale.heldDodgeball === rmbBall && rmbWhale.isRetracting === true && rmbWhale.isRmbDashing === true && rmbWhale.vx < 0, 'Advanced KB/M RMB while holding dodgeball becomes a backwards dash when pressing opposite aim');
+
+                // 3e. Advanced KB/M LMB while holding dodgeball: uncharged drop does NOT dash, charged throw DOES dash
+                const lmbWhale = new Narwhal(true, 500, 500, 'LmbTest', 'DEFAULT', false, 1);
+                lmbWhale.isPlayer = true;
+                lmbWhale.isDead = false;
+                lmbWhale.angle = 0;
+                lmbWhale.lastDodgeballAngle = 0;
+                lmbWhale.vx = 0;
+                lmbWhale.vy = 0;
+                lmbWhale.chargeMeter = 2.0;
+                const lmbBall = new Dodgeball(500, 500);
+                lmbBall.attachTo(lmbWhale);
+                lmbBall.spinCharge = 0.0; // Uncharged gentle drop
+                lmbWhale.ballPickupTimer = 0;
+                lmbWhale.requireNewClickToThrow = false;
+                lmbWhale.lmbDashBufferTimer = 0;
+                lmbWhale.rmbDashBufferTimer = 0;
+                lmbWhale._prevRtDown = false;
+                lmbWhale._dbThrowDashLock = false;
+                player = lmbWhale;
+                InputManager.reset();
+                mouse.x = 900;
+                mouse.y = 500;
+                emit('mousemove', { clientX: 900, clientY: 500 });
+                emit('mousedown', { button: 0, buttons: 1 });
+                InputManager.poll(0.016);
+                lmbWhale.update(0.016);
+                emit('mouseup', { button: 0, buttons: 0 });
+                InputManager.poll(0.016);
+                lmbWhale.update(0.016);
+                testAssert(
+                    lmbWhale.heldDodgeball === null && lmbWhale.isDashing === false && lmbWhale.isRetracting === false && lmbWhale.chargeMeter === 2.0,
+                    'Advanced KB/M LMB release with uncharged dodgeball drops ball without dashing or consuming charge'
+                );
+                // Keep Space/LMB held on the next frame -> still must NOT dash
+                emit('keydown', { code: 'Space' });
+                InputManager.poll(0.016);
+                lmbWhale.update(0.016);
+                testAssert(
+                    lmbWhale.isDashing === false && lmbWhale.chargeMeter === 2.0,
+                    'Keeping dash input held right after uncharged dodgeball drop does not trigger an erroneous dash'
+                );
+                // Release, attach a CHARGED ball, press & release LMB -> throws AND dashes!
+                emit('keyup', { code: 'Space' });
+                isInputDashing = false;
+                InputManager.poll(0.016);
+                lmbWhale.update(0.016);
+                const chargedLmbBall = new Dodgeball(500, 500);
+                chargedLmbBall.attachTo(lmbWhale);
+                chargedLmbBall.spinCharge = 0.45; // Charged throw
+                lmbWhale.ballPickupTimer = 0;
+                lmbWhale.requireNewClickToThrow = false;
+                lmbWhale.lmbDashBufferTimer = 0;
+                lmbWhale.rmbDashBufferTimer = 0;
+                lmbWhale._prevRtDown = false;
+                lmbWhale._dbThrowDashLock = false;
+                emit('mousedown', { button: 0, buttons: 1 });
+                InputManager.poll(0.016);
+                lmbWhale.update(0.016);
+                emit('mouseup', { button: 0, buttons: 0 });
+                InputManager.poll(0.016);
+                lmbWhale.update(0.016);
+                isInputDashing = false;
+                testAssert(
+                    lmbWhale.heldDodgeball === null && lmbWhale.isDashing === true && lmbWhale.vx > 0 && lmbWhale.chargeMeter === 2.0,
+                    'Advanced KB/M LMB release with charged dodgeball throws ball and performs ball.launch() charge-correlated dash without double-dashing or burning a charge'
+                );
+
+                // 3f. Throw dash ignores Advanced Mode facing/direction alignment penalties (even after a prior strafe dash or holding opposite WASD)
+                const refWhale = new Narwhal(true, 500, 500, 'ThrowRef', 'DEFAULT', false, 1);
+                refWhale.isPlayer = true; refWhale.isDead = false; refWhale.angle = 0; refWhale.lastDodgeballAngle = 0;
+                refWhale.vx = 0; refWhale.vy = 0; refWhale.chargeMeter = 2.0; refWhale.ballPickupTimer = 0;
+                refWhale.lmbDashBufferTimer = 0; refWhale.rmbDashBufferTimer = 0;
+                refWhale._hasAdvDashVector = false; refWhale._dashAlignMulti = 1.0;
+                const refBall = new Dodgeball(500, 500);
+                refBall.attachTo(refWhale); refBall.spinCharge = 0.65;
+                refWhale.ballPickupTimer = 0; refWhale.requireNewClickToThrow = false;
+                refWhale.lmbDashBufferTimer = 0; refWhale.rmbDashBufferTimer = 0;
+                refWhale._prevRtDown = false; refWhale._dbThrowDashLock = false;
+                player = refWhale;
+                InputManager.reset();
+                mouse.x = 900; mouse.y = 500;
+                emit('mousemove', { clientX: 900, clientY: 500 });
+                emit('mousedown', { button: 0, buttons: 1 });
+                InputManager.poll(0.016);
+                refWhale.update(0.016);
+                emit('mouseup', { button: 0, buttons: 0 });
+                InputManager.poll(0.016);
+                refWhale.update(0.016);
+                const refVx = refWhale.vx;
+
+                const misWhale = new Narwhal(true, 500, 500, 'ThrowMis', 'DEFAULT', false, 1);
+                misWhale.isPlayer = true; misWhale.isDead = false; misWhale.angle = 0; misWhale.lastDodgeballAngle = 0;
+                misWhale.vx = 0; misWhale.vy = 0; misWhale.chargeMeter = 2.0; misWhale.ballPickupTimer = 0;
+                misWhale.lmbDashBufferTimer = 0; misWhale.rmbDashBufferTimer = 0;
+                // Simulate stale penalized strafe dash state before throwing while strafing/holding S
+                misWhale._hasAdvDashVector = true; misWhale._dashAlignMulti = 0.50; misWhale._dashDirX = 0; misWhale._dashDirY = 1;
+                const misBall = new Dodgeball(500, 500);
+                misBall.attachTo(misWhale); misBall.spinCharge = 0.65;
+                misWhale.ballPickupTimer = 0; misWhale.requireNewClickToThrow = false;
+                misWhale.lmbDashBufferTimer = 0; misWhale.rmbDashBufferTimer = 0;
+                misWhale._prevRtDown = false; misWhale._dbThrowDashLock = false;
+                player = misWhale;
+                InputManager.reset();
+                mouse.x = 900; mouse.y = 500;
+                emit('mousemove', { clientX: 900, clientY: 500 });
+                emit('keydown', { code: 'KeyS' });
+                emit('mousedown', { button: 0, buttons: 1 });
+                InputManager.poll(0.016);
+                misWhale.update(0.016);
+                misWhale.vx = 0;
+                misWhale.vy = 0;
+                emit('mouseup', { button: 0, buttons: 0 });
+                InputManager.poll(0.016);
+                misWhale.update(0.016);
+                emit('keyup', { code: 'KeyS' });
+                testAssert(
+                    misWhale._hasAdvDashVector === false
+                    && misWhale._dashAlignMulti === 1.0
+                    && Math.abs(misWhale.vx - refVx) < 2.0
+                    && Math.abs(misWhale.vy) < 4.0,
+                    'Dodgeball throw dash ignores movement alignment penalties and stale strafe dash vectors'
+                );
             } finally {
                 if (prevDbBalls) dodgeballs = prevDbBalls;
             }

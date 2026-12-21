@@ -18,5 +18,6 @@ runUnitFixesModules([
     require('./unit/dodgeball_fx_and_corpses.test.js'),
     require('./unit/simplex_noise_integration.test.js'),
     require('./unit/advanced_movement_system.test.js'),
-    require('./unit/squid_creature.test.js')
+    require('./unit/squid_creature.test.js'),
+    require('./unit/tusk_combat_fx_and_physics.test.js')
 ]);

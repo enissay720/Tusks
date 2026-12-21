@@ -4,6 +4,47 @@ var _DB_AFTERIMAGE_SCALES = [0.95, 0.88, 0.80, 0.71];
 var _DB_AFTERIMAGE_ALPHAS = [0.36, 0.24, 0.14, 0.07];
 var _DB_HELD_TRAIL_MAX_LIFE = 0.187;
 var _DB_HELD_TRAIL_SLOTS = 16;
+var _dbViewX = 0;
+var _dbViewY = 0;
+var _dbViewScale = 1.0;
+var _dbHasViewTransform = false;
+var _dbDepthVisualsScratch = { floorDepth: 0, depthRatio: 0, darken: 1, darkenTint: 0xffffff, blurAmount: 0, warpStrength: 0 };
+
+function setDodgeballViewTransform(wcX, wcY, wcScale = 1.0) {
+    _dbViewX = (typeof wcX === 'number' && Number.isFinite(wcX)) ? wcX : 0;
+    _dbViewY = (typeof wcY === 'number' && Number.isFinite(wcY)) ? wcY : 0;
+    _dbViewScale = (typeof wcScale === 'number' && Number.isFinite(wcScale) && wcScale > 0) ? wcScale : 1.0;
+    _dbHasViewTransform = true;
+}
+
+function _readDodgeballFloorDepthVisuals(b) {
+    const fd = (b && typeof b.getFloorDepth === 'function')
+        ? b.getFloorDepth()
+        : ((b && typeof b.floorDepth === 'number') ? b.floorDepth : 100);
+    if (typeof computeFloorDepthVisuals === 'function') {
+        return computeFloorDepthVisuals(fd, _dbDepthVisualsScratch);
+    }
+    const clamped = Math.max(0, Math.min(100, fd));
+    const t = clamped * 0.01;
+    const darken = 1.0 - 0.18 * t;
+    const c = Math.max(0, Math.min(255, Math.round(255 * darken)));
+    _dbDepthVisualsScratch.floorDepth = clamped;
+    _dbDepthVisualsScratch.depthRatio = t;
+    _dbDepthVisualsScratch.darken = darken;
+    _dbDepthVisualsScratch.darkenTint = (c << 16) | (c << 8) | c;
+    _dbDepthVisualsScratch.blurAmount = t * 0.42;
+    _dbDepthVisualsScratch.warpStrength = t * 0.65;
+    return _dbDepthVisualsScratch;
+}
+
+function _darkenDbColor(hex, factor) {
+    if (typeof darkenHexColor === 'function') return darkenHexColor(hex, factor);
+    const f = Math.max(0, Math.min(1, factor));
+    const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * f)));
+    const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 255) * f)));
+    const bl = Math.min(255, Math.max(0, Math.round((hex & 255) * f)));
+    return (r << 16) | (g << 8) | bl;
+}
 
 // Lazy GPU-baked sprite textures for Dodgeballs & SpeedBall afterimages (eliminates per-frame CPU tessellation)
 var _dbSpriteTextures = null;
@@ -101,12 +142,13 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
             if (!b || b.isDead || b.x < viewL || b.x > viewR || b.y < viewT || b.y > viewB) continue;
 
             const elev = (typeof b.getShadowElevation === 'function') ? b.getShadowElevation() : b.getElevation();
+            const depthVis = _readDodgeballFloorDepthVisuals(b);
             const r = b.radius;
             const shadOffX = 1.0 + 32.0 * elev;
             const shadOffY = 3.5 + 44.0 * elev;
             const radX = r * (1.02 + 0.38 * elev);
             const radY = r * (0.62 + 0.32 * elev);
-            const alpha = Math.max(0.12, 0.46 * (1.0 - 0.45 * elev));
+            const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.depthRatio)));
 
             if (b.isSpeedBall || b.speedBall) {
                 const spd = Math.hypot(b.vx || 0, b.vy || 0);
@@ -162,12 +204,13 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
         if (!b || b.isDead || b.x < viewL || b.x > viewR || b.y < viewT || b.y > viewB) continue;
 
         const elev = (typeof b.getShadowElevation === 'function') ? b.getShadowElevation() : b.getElevation();
+        const depthVis = _readDodgeballFloorDepthVisuals(b);
         const r = b.radius;
         const shadOffX = 1.0 + 32.0 * elev;
         const shadOffY = 3.5 + 44.0 * elev;
         const radX = r * (1.02 + 0.38 * elev);
         const radY = r * (0.62 + 0.32 * elev);
-        const alpha = Math.max(0.12, 0.46 * (1.0 - 0.45 * elev));
+        const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.depthRatio)));
 
         // SpeedBall / Held World-Space Curved Shadow Afterimages (PixiJS WebGL)
         if (b.isSpeedBall || b.speedBall) {
@@ -243,6 +286,18 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
 
     const pool = graphics._projSpritePool;
     const texPack = pool ? _ensureDodgeballSpriteTextures() : null;
+    const viewW = width || 1920;
+    const viewH = height || 1080;
+    const nowSec = (typeof performance !== 'undefined' && performance.now ? performance.now() * 0.001 : Date.now() * 0.001);
+    const warpStrengthCfg = (typeof waterWarpStrength !== 'undefined') ? waterWarpStrength : 0.50;
+    const warpSpeedCfg = (typeof waterWarpSpeed !== 'undefined') ? waterWarpSpeed : 1.0;
+    const warpFreqCfg = (typeof waterWarpFrequency !== 'undefined') ? waterWarpFrequency : 1.0;
+    const viewScale = _dbHasViewTransform ? _dbViewScale : 1.0;
+    const viewX = _dbHasViewTransform ? _dbViewX : -camX;
+    const viewY = _dbHasViewTransform ? _dbViewY : -camY;
+    const DepthFilterCls = (typeof FloorDepthFilter === 'function')
+        ? FloorDepthFilter
+        : ((typeof globalThis !== 'undefined' && typeof globalThis.FloorDepthFilter === 'function') ? globalThis.FloorDepthFilter : null);
     if (pool && texPack && texPack.neutral && typeof PixiUtils !== 'undefined' && PixiUtils.acquirePooledSprite) {
         const invBaseR = 1.0 / (texPack.baseR * (texPack.aaScale || 1));
         for (let i = 0; i < dodgeballs.length; i++) {
@@ -250,6 +305,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
             if (!b || b.isDead || b.x < viewL || b.x > viewR || b.y < viewT || b.y > viewB) continue;
 
             const elev = (b.state === 'CARRIED' && typeof b.getShadowElevation === 'function') ? b.getShadowElevation() : b.getElevation();
+            const depthVis = _readDodgeballFloorDepthVisuals(b);
             const renderScale = 1.0 + 0.18 * elev;
             const r = b.radius * renderScale;
             const rx = b.x - 4.0 * elev;
@@ -314,13 +370,42 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                 spBall.position.set(rx, ry);
                 spBall.rotation = b.rotation || 0;
                 spBall.scale.set(scaleFactor, scaleFactor);
+                if (depthVis.depthRatio > 0.005) {
+                    const depthBucket = (DepthFilterCls && typeof DepthFilterCls.getSharedBucket === 'function')
+                        ? DepthFilterCls.getSharedBucket(depthVis.floorDepth, nowSec, warpStrengthCfg, warpSpeedCfg, warpFreqCfg, viewW, viewH)
+                        : null;
+                    if (depthBucket && depthBucket.filterArray && typeof PIXI !== 'undefined' && PIXI.Rectangle) {
+                        const padFbo = r + 20;
+                        const sx = Math.max(0, Math.floor(((rx - padFbo) * viewScale + viewX)));
+                        const sy = Math.max(0, Math.floor(((ry - padFbo) * viewScale + viewY)));
+                        const sr = Math.min(viewW, Math.ceil(((rx + padFbo) * viewScale + viewX)));
+                        const sb = Math.min(viewH, Math.ceil(((ry + padFbo) * viewScale + viewY)));
+                        const sw = Math.max(16, sr - sx);
+                        const sh = Math.max(16, sb - sy);
+                        if (!b._depthFilterRect) b._depthFilterRect = new PIXI.Rectangle(sx, sy, sw, sh);
+                        else {
+                            b._depthFilterRect.x = sx;
+                            b._depthFilterRect.y = sy;
+                            b._depthFilterRect.width = sw;
+                            b._depthFilterRect.height = sh;
+                        }
+                        spBall.filterArea = b._depthFilterRect;
+                        spBall.filters = depthBucket.filterArray;
+                        spBall.tint = 0xffffff; // Darkening handled by FloorDepthFilter shader
+                    } else {
+                        spBall.tint = depthVis.darkenTint;
+                    }
+                }
             }
 
             const spHl = PixiUtils.acquirePooledSprite(pool, texPack.highlight);
             if (spHl) {
                 spHl.position.set(rx - r * 0.30, ry - r * 0.30);
                 spHl.scale.set(scaleFactor, scaleFactor);
-                spHl.alpha = 0.28 + 0.12 * elev;
+                spHl.alpha = (0.28 + 0.12 * elev) * (1.0 - 0.65 * depthVis.depthRatio);
+                if (depthVis.depthRatio > 0.005) {
+                    spHl.tint = depthVis.darkenTint;
+                }
             }
         }
         return;
@@ -331,6 +416,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
         if (!b || b.isDead || b.x < viewL || b.x > viewR || b.y < viewT || b.y > viewB) continue;
 
         const elev = (b.state === 'CARRIED' && typeof b.getShadowElevation === 'function') ? b.getShadowElevation() : b.getElevation();
+        const depthVis = _readDodgeballFloorDepthVisuals(b);
         const renderScale = 1.0 + 0.18 * elev;
         const r = b.radius * renderScale;
         const rx = b.x - 4.0 * elev;
@@ -344,6 +430,10 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
         } else if (b.team === 2) {
             fillHex = 0xdc2626;
             seamHex = 0x991b1b;
+        }
+        if (depthVis.depthRatio > 0.005) {
+            fillHex = _darkenDbColor(fillHex, depthVis.darken);
+            seamHex = _darkenDbColor(seamHex, depthVis.darken);
         }
 
         // 0. SpeedBall / Held World-Space Curved Afterimages (PixiJS WebGL)
@@ -398,9 +488,9 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
         graphics.drawCircle(rx, ry, r);
         graphics.endFill();
 
-        // 2. Soft Highlight
+        // 2. Soft Highlight (attenuated proportionally as floorDepth increases)
         graphics.lineStyle(0);
-        graphics.beginFill(0xffffff, 0.28 + 0.12 * elev);
+        graphics.beginFill(0xffffff, (0.28 + 0.12 * elev) * (1.0 - 0.65 * depthVis.depthRatio));
         graphics.drawCircle(rx - r * 0.30, ry - r * 0.30, r * 0.38);
         graphics.endFill();
 

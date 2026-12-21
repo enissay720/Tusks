@@ -348,12 +348,15 @@
             this.bulbGlowFilter = null;
             this.forcefieldGlowFilter = null;
             this.dazeBlurFilter = null;
+            this.floorDepthFilter = null;
+            this._floorDepthActive = false;
 
             this.initUnifiedOceanicShader();
             this.initVignetteShader();
             this.initWaterWarpShader();
             this.initDazeBlurShader();
             this.initEnvBlurShader();
+            this.initFloorDepthShader();
             this.initPixiFilters();
             this.applyFilters();
         }
@@ -1199,16 +1202,18 @@
                     uniform vec4 inputSize;
                     uniform vec4 outputFrame;
                     uniform float uBlurAmount;
+                    uniform float uFloorDepth;
 
                     void main(void) {
                         vec4 center = texture2D(uSampler, vTextureCoord);
-                        if (uBlurAmount <= 0.001) {
+                        float effBlur = max(uBlurAmount, clamp(uFloorDepth, 0.0, 1.0) * 0.42);
+                        if (effBlur <= 0.001) {
                             gl_FragColor = center;
                             return;
                         }
                         // Fast 4-tap bilinear Gaussian (3x3 [1,2,1; 2,4,2; 1,2,1]/16)
-                        float t = clamp(uBlurAmount * 8.0, 0.0, 1.0);
-                        float radius = 0.5 + max(0.0, uBlurAmount - 0.125) * 10.0;
+                        float t = clamp(effBlur * 8.0, 0.0, 1.0);
+                        float radius = 0.5 + max(0.0, effBlur - 0.125) * 10.0;
                         vec2 texelStep = inputSize.zw * radius;
                         vec2 maxUv = max(vec2(0.0), outputFrame.zw * inputSize.zw - inputSize.zw * 0.5);
                         vec4 blurAcc = (
@@ -1222,7 +1227,8 @@
                 `;
 
                 this.envBlurFilter = new PIXI.Filter(null, fragmentShader, {
-                    uBlurAmount: 0.0
+                    uBlurAmount: 0.0,
+                    uFloorDepth: 0.0
                 });
                 this._envFilterArray = [this.envBlurFilter];
             } catch (err) {
@@ -1230,6 +1236,49 @@
                 this.envBlurFilter = null;
                 this._envFilterArray = null;
             }
+        }
+
+        /**
+         * Shared unified floorDepth depth-illusion shader (reuses FloorDepthFilter from pixi_volumetric_shader.js).
+         */
+        initFloorDepthShader() {
+            const DepthCls = (typeof FloorDepthFilter === 'function')
+                ? FloorDepthFilter
+                : ((typeof globalThis !== 'undefined' && typeof globalThis.FloorDepthFilter === 'function') ? globalThis.FloorDepthFilter : null);
+            if (!DepthCls) return;
+            try {
+                this.floorDepthFilter = new DepthCls(0);
+            } catch (err) {
+                console.warn('[PixiOverlayManager] FloorDepth Shader compile fallback:', err);
+                this.floorDepthFilter = null;
+            }
+        }
+
+        /**
+         * Apply unified floorDepth water ripple, depth blur, and slight darkening to a target container.
+         * Cleanly bypasses container filters when floorDepth <= 0.5.
+         */
+        updateFloorDepth(targetContainer, floorDepth = 0, screenRect = null, width = 1920, height = 1080) {
+            if (!targetContainer) return;
+            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? Math.max(0, Math.min(100, floorDepth)) : 0;
+            const active = (fd > 0.5 && this.floorDepthFilter && this.floorDepthFilter.filter && this.floorDepthFilter.filterArray);
+            if (!active) {
+                if (this._floorDepthActive || targetContainer.filters !== null) {
+                    targetContainer.filters = null;
+                    targetContainer.filterArea = null;
+                    this._floorDepthActive = false;
+                }
+                return;
+            }
+            const warpStrength = (typeof waterWarpStrength !== 'undefined') ? waterWarpStrength : 0.50;
+            const warpSpeed = (typeof waterWarpSpeed !== 'undefined') ? waterWarpSpeed : 1.0;
+            const warpFreq = (typeof waterWarpFrequency !== 'undefined') ? waterWarpFrequency : 1.0;
+            this.floorDepthFilter.update(fd, this.internalTime, warpStrength, warpSpeed, warpFreq, width, height);
+            if (screenRect) targetContainer.filterArea = screenRect;
+            if (targetContainer.filters !== this.floorDepthFilter.filterArray) {
+                targetContainer.filters = this.floorDepthFilter.filterArray;
+            }
+            this._floorDepthActive = true;
         }
 
         /**
@@ -1341,10 +1390,12 @@
                     uniform float uStrength;
                     uniform float uSpeed;
                     uniform float uFrequency;
+                    uniform float uFloorDepth;
                     uniform vec2 uResolution;
 
                     void main(void) {
-                        if (uStrength <= 0.0001) {
+                        float effStrength = max(uStrength, clamp(uFloorDepth, 0.0, 1.0) * 0.65);
+                        if (effStrength <= 0.0001) {
                             gl_FragColor = texture2D(uSampler, vTextureCoord);
                             return;
                         }
@@ -1358,7 +1409,7 @@
                         distortion.y = cos(coord.x * uFrequency * 16.0 + time * 1.4) * sin(coord.y * uFrequency * 10.0 + time * 1.1);
 
                         // Dynamic wave warp vector scaled by strength (0.003 so that 50% strength equals the original 10% distortion baseline)
-                        vec2 warpOffset = distortion * (0.003 * uStrength);
+                        vec2 warpOffset = distortion * (0.003 * effStrength);
 
                         // Underwater chromatic dispersion (refraction bends wavelengths slightly differently)
                         vec2 redCoord   = clamp(coord + warpOffset * 1.15, 0.0, 1.0);
@@ -1379,6 +1430,7 @@
                     uStrength: 0.50,
                     uSpeed: 1.0,
                     uFrequency: 1.0,
+                    uFloorDepth: 0.0,
                     uResolution: [1920, 1080]
                 });
                 this.waterWarpFilter.enabled = false;
@@ -2117,12 +2169,16 @@
             return 0x1e88e5;
         }
 
+        triggerArrowDashAnim() {
+            this._arrowDashAnimElapsed = 0.0;
+        }
+
         /**
          * Computes zero-allocation screen-space state for:
          *  - Hollow-ring melee controller cursor (darkens for 0.25s on RT press, toggleable)
          *  - Classic small Left Stick arrow (90% black outline + semi-transparent whale-hue fill, toggleable)
          */
-        computeControllerIndicatorState(camera, width, height, out) {
+        computeControllerIndicatorState(camera, width, height, out, dtOverride, optScreenX, optScreenY, optZoom) {
             if (!this._ctrlIndScratch) {
                 this._ctrlIndScratch = {
                     cursorVisible: false,
@@ -2137,6 +2193,8 @@
                     arrowAngle: 0,
                     arrowAlpha: 0,
                     arrowColorHex: 0x1e88e5,
+                    arrowDashAnimElapsed: -1,
+                    arrowDashThrustOffset: 0,
                     mouseCursorVisible: false,
                     mouseCursorHideSystem: false,
                     mouseCursorX: 0,
@@ -2152,6 +2210,8 @@
             res.arrowVisible = false;
             res.cursorAlpha = 0;
             res.arrowAlpha = 0;
+            res.arrowDashAnimElapsed = -1;
+            res.arrowDashThrustOffset = 0;
             res.cursorTint = 0xd4d4d4;
             res.cursorDarkened = false;
             res.mouseCursorVisible = false;
@@ -2173,10 +2233,12 @@
                 this._ctrlCursorDarkenTimer = 0;
                 this._ctrlPrevRtPressed = false;
                 this._mouseCursorReticleFade = 0;
+                this._arrowDashAnimElapsed = -1;
+                this._prevPlayerDashing = false;
                 return res;
             }
 
-            const dt = 0.016;
+            const dt = (typeof dtOverride === 'number' && Number.isFinite(dtOverride) && dtOverride >= 0) ? dtOverride : 0.016;
 
             // 3. Custom in-game mouse cursor (Advanced Movement Mode, gameplay only)
             // Smoothly fade out whenever another reticle (dodgeball, harpoon, or controller melee ring) is displayed.
@@ -2231,9 +2293,18 @@
 
             const camX = (camera && camera.x !== undefined) ? camera.x : 0;
             const camY = (camera && camera.y !== undefined) ? camera.y : 0;
-            const zoom = Math.max(0.01, (camera && camera.zoom !== undefined) ? camera.zoom : 1.0);
-            const pScreenX = (p.x - camX) * zoom;
-            const pScreenY = (p.y - camY) * zoom;
+            const zoom = Math.max(0.01, (typeof optZoom === 'number' && Number.isFinite(optZoom))
+                ? optZoom
+                : ((camera && camera.zoom !== undefined) ? camera.zoom : 1.0));
+            const safeViewW = (typeof width === 'number' && width > 0) ? width : 0;
+            const safeViewH = (typeof height === 'number' && height > 0) ? height : 0;
+            // Anchor strictly to the rendered worldContainer screen position (matching dynamic zoom pivot & shake)
+            const pScreenX = (typeof optScreenX === 'number' && Number.isFinite(optScreenX))
+                ? optScreenX
+                : ((p.x - camX) * zoom + safeViewW * 0.5 * (1.0 - zoom));
+            const pScreenY = (typeof optScreenY === 'number' && Number.isFinite(optScreenY))
+                ? optScreenY
+                : ((p.y - camY) * zoom + safeViewH * 0.5 * (1.0 - zoom));
 
             const cursorEnabled = (typeof controllerCursorEnabled === 'undefined') ? true : Boolean(controllerCursorEnabled);
             const arrowEnabled = (typeof leftStickArrowEnabled === 'undefined') ? true : Boolean(leftStickArrowEnabled);
@@ -2270,7 +2341,43 @@
                 res.cursorAlpha = 0.92 * this._ctrlCursorAlpha;
             }
 
-            // 2. Classic small orbiting arrow showing Left Stick direction
+            // 2. Classic small orbiting arrow showing Left Stick direction + 1.0s dash thrust-and-return animation
+            const isDashingNow = Boolean(p.isDashing || p.isRetracting || p.isBoosting);
+            if (isDashingNow && !this._prevPlayerDashing) {
+                this._arrowDashAnimElapsed = 0.0;
+            }
+            this._prevPlayerDashing = isDashingNow;
+
+            let arrowDashThrustOffset = 0.0;
+            const maxThrustPx = (typeof this.dashThrustDistancePx === 'number' && Number.isFinite(this.dashThrustDistancePx))
+                ? this.dashThrustDistancePx
+                : 22.0;
+            if (this._arrowDashAnimElapsed !== undefined && this._arrowDashAnimElapsed >= 0.0) {
+                const t = this._arrowDashAnimElapsed;
+                const thrustDur = 0.25;
+                const returnDur = 0.25;
+                const totalDur = thrustDur + returnDur;
+                if (t <= totalDur) {
+                    let normCurve = 0.0;
+                    if (t <= thrustDur) {
+                        const u = t / thrustDur;
+                        normCurve = 1.0 - (1.0 - u) * (1.0 - u); // Ease-out 0 -> 1 over 0.25s
+                    } else {
+                        const u = (t - thrustDur) / returnDur;
+                        const easeInOut = u < 0.5 ? (2.0 * u * u) : (1.0 - Math.pow(-2.0 * u + 2.0, 2) * 0.5);
+                        normCurve = 1.0 - easeInOut; // Ease-in-out 1 -> 0 over 0.25s
+                    }
+                    arrowDashThrustOffset = normCurve * maxThrustPx;
+                    res.arrowDashAnimElapsed = t;
+                    res.arrowDashThrustOffset = arrowDashThrustOffset;
+                    this._arrowDashAnimElapsed = t + dt;
+                } else {
+                    this._arrowDashAnimElapsed = -1;
+                    res.arrowDashAnimElapsed = -1;
+                    res.arrowDashThrustOffset = 0.0;
+                }
+            }
+
             const hasStickMove = Boolean((inp.moveMag || 0) > 0.001);
             if (arrowEnabled && hasStickMove) {
                 this._ctrlArrowAngle = inp.moveAngle;
@@ -2279,7 +2386,7 @@
                 this._ctrlArrowAlpha = Math.max(0.0, (this._ctrlArrowAlpha || 0) - dt / 0.12);
             }
             if (arrowEnabled && this._ctrlArrowAlpha > 0.005) {
-                const orbitDist = ((p.baseWidth || 28) * 1.45 + 20) * zoom;
+                const orbitDist = ((p.baseWidth || 28) * 1.45 + 20 + arrowDashThrustOffset) * zoom;
                 const ang = (this._ctrlArrowAngle !== undefined) ? this._ctrlArrowAngle : p.angle;
                 res.arrowVisible = true;
                 res.arrowAngle = ang;
@@ -2467,9 +2574,9 @@
          * Renders the hollow-ring melee controller cursor, classic Left Stick arrow,
          * and "Controller detected!" DOM popup using pure PixiJS WebGL pooled sprites.
          */
-        renderControllerIndicators(graphics, camera, width, height) {
+        renderControllerIndicators(graphics, camera, width, height, dtOverride, optScreenX, optScreenY, optZoom) {
             this.updateControllerDetectedPopup(camera, width, height);
-            const st = this.computeControllerIndicatorState(camera, width, height);
+            const st = this.computeControllerIndicatorState(camera, width, height, null, dtOverride, optScreenX, optScreenY, optZoom);
             const hideSys = Boolean(st.mouseCursorHideSystem);
             if (typeof globalThis !== 'undefined') {
                 globalThis._advCustomCursorActive = hideSys;
@@ -2615,6 +2722,13 @@
                 }
                 this.envBlurFilter = null;
                 this._envFilterArray = null;
+            }
+            if (this.floorDepthFilter) {
+                if (typeof this.floorDepthFilter.destroy === 'function') {
+                    this.floorDepthFilter.destroy();
+                }
+                this.floorDepthFilter = null;
+                this._floorDepthActive = false;
             }
             if (this.vignetteSprite) {
                 if (this.vignetteSprite.parent) this.vignetteSprite.parent.removeChild(this.vignetteSprite);

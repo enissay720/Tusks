@@ -145,12 +145,12 @@
                 ? (isHomeLeft ? bot._dbPickupX > cx - buffer : bot._dbPickupX < cx + buffer)
                 : isWithinCenterline15;
 
-            // Initialize Offense Spin-Aim State Machine
-            if (!bot._dbOffenseState) {
-                bot._dbOffenseState = 'SPIN';
-                bot._dbSpinTimer = 0.0;
+            // Initialize Offense Hold-to-Charge & Aim State Machine (legacy spin-to-charge removed)
+            if (!bot._dbOffenseState || bot._dbOffenseState === 'SPIN') {
+                bot._dbOffenseState = 'CHARGE';
+                bot._dbChargeTimer = 0.0;
                 bot._dbAimTimer = 0.0;
-                bot._dbSpinDir = (Math.random() < 0.5 ? 1 : -1);
+                bot._dbBlockedChargeTimer = 0.0;
                 const initTarget = this.selectBestOffensiveTarget(bot);
                 bot._dbTargetCharge = this.computeDesiredShotCharge(bot, initTarget, arenaW, arenaH);
                 bot._dbRetreatingFromCenterline = Boolean(isWithinCenterline15 || wasPickedNearCenterline);
@@ -176,43 +176,77 @@
                 bot._dbTargetCharge = Math.max(bot._dbTargetCharge || 0, dynamicWant);
             }
 
-            // 1. STATE: 'SPIN' (Rapid angular pirouette in narwhal_physics.js builds ball.spinCharge)
-            if (bot._dbOffenseState === 'SPIN') {
-                bot._dbSpinTimer = (bot._dbSpinTimer || 0) + dt;
-                const currentCharge = ball.spinCharge || 0;
-                const reqCharge = (bot._dbTargetCharge !== undefined) ? bot._dbTargetCharge : 0.74;
+            const overholdGuardSec = 4.55; // Hard release/cancel window strictly before 5.0s overhold depletion
+            const holdElapsed = (typeof ball.chargeHoldElapsed === 'number') ? ball.chargeHoldElapsed : (bot._dbChargeTimer || 0);
+            const currentCharge = Math.max(0, Math.min(1.0, ball.spinCharge || 0));
+            const curTelem = this.getEffectiveChargeTelemetry(ball, currentCharge);
+            const targetIsInvuln = Boolean(target && (target.invulnTimer > 0 || target.dodgeballPossessInvulnTimer > 0));
 
-                // Minimum charge needed for actual distance so shot doesn't hit floor short of target
+            // 1. STATE: 'CHARGE' (Hold-to-charge over 3.0s window while continuously tracking target — zero spinning)
+            if (bot._dbOffenseState === 'CHARGE') {
+                bot._dbChargeTimer = (bot._dbChargeTimer || 0) + dt;
+                const reqCharge = Math.max(0.18, (bot._dbTargetCharge !== undefined) ? bot._dbTargetCharge : 0.74);
                 const targetDist = target ? Math.hypot(target.x - bot.x, target.y - bot.y) : 600;
-                const currentTelem = this.getEffectiveChargeTelemetry(ball, currentCharge);
-                const rangeSufficient = (currentTelem.flightRange >= targetDist * 1.12);
+                const rangeSufficient = (curTelem.flightRange >= targetDist * 1.12);
 
-                const targetIsInvuln = Boolean(target && (target.invulnTimer > 0 || target.dodgeballPossessInvulnTimer > 0));
-                const readyToAim = !targetIsInvuln && currentCharge > 0.01 && (
+                // Continuously track & aim at target while holding charge
+                if (target) {
+                    const trackTraj = this.findClearShotTrajectory(bot, target, arenaW, arenaH, cx, isHomeLeft, curTelem.projectedSpeed);
+                    const rockAng = this.getDeterministicRockAngle(ball, currentCharge);
+                    bot.targetAngle = this.normalizeAngle(trackTraj.aimAngle - rockAng * 0.75);
+
+                    if (trackTraj.isBlocked || targetIsInvuln) {
+                        bot._dbBlockedChargeTimer = (bot._dbBlockedChargeTimer || 0) + dt;
+                    } else {
+                        bot._dbBlockedChargeTimer = 0.0;
+                    }
+                } else {
+                    bot._dbBlockedChargeTimer = (bot._dbBlockedChargeTimer || 0) + dt;
+                }
+
+                // Tactical charge cancel (LB / Mouse 4 equivalent): abort before wasting shot or hitting overhold decay
+                if ((targetIsInvuln || bot._dbBlockedChargeTimer >= 0.35 || holdElapsed >= overholdGuardSec) && currentCharge > 0.05 && !ball.isCancelDecaying) {
+                    bot._dbHoldCharge = false;
+                    bot._dbCancelCharge = true;
+                    bot._dbChargeTimer = 0.0;
+                    bot._dbBlockedChargeTimer = 0.0;
+                    if (target && !bot._dbRetreatingFromCenterline) {
+                        this.steerTowardGoodShootingAngle(bot, target, dt, arenaW, arenaH, cx, isHomeLeft, curTelem.isSpeedBall, curTelem.flightRange);
+                    }
+                    _applyOffenseTerritory(this, bot, dt, arenaW, arenaH, cx, isHomeLeft, 1.0);
+                    return;
+                }
+
+                // Hold charge button while waiting for desired charge level (unless currently in 0.2s cancel decay)
+                if (!ball.isCancelDecaying && !ball.chargeDepleted) {
+                    bot._dbHoldCharge = true;
+                } else {
+                    bot._dbHoldCharge = false;
+                }
+
+                const readyToAim = !targetIsInvuln && !ball.isCancelDecaying && currentCharge > 0.01 && (
                     currentCharge >= reqCharge ||
                     (currentCharge >= 0.70 && rangeSufficient) ||
-                    (reqCharge <= 0.20 && currentCharge > 0.05 && rangeSufficient && bot._dbSpinTimer >= 0.08) ||
-                    (bot._dbSpinTimer >= 1.25 && rangeSufficient)
+                    (reqCharge <= 0.25 && currentCharge >= 0.15 && rangeSufficient) ||
+                    (holdElapsed >= 3.25 && rangeSufficient)
                 );
 
                 if (readyToAim) {
                     bot._dbOffenseState = 'AIM';
                     bot._dbAimTimer = 0.0;
                 } else {
-                    bot.targetAngle = this.normalizeAngle(bot.angle + bot._dbSpinDir * 2.5);
                     if (target && !bot._dbRetreatingFromCenterline) {
-                        this.steerTowardGoodShootingAngle(bot, target, dt, arenaW, arenaH, cx, isHomeLeft, currentTelem.isSpeedBall, currentTelem.flightRange);
+                        this.steerTowardGoodShootingAngle(bot, target, dt, arenaW, arenaH, cx, isHomeLeft, curTelem.isSpeedBall, curTelem.flightRange);
                     }
                     _applyOffenseTerritory(this, bot, dt, arenaW, arenaH, cx, isHomeLeft, 1.0);
                     return;
                 }
             }
 
-            // 2. STATE: 'AIM' (Ballistic lead aiming, rock compensation, clear lane search & release)
+            // 2. STATE: 'AIM' (Ballistic lead aiming, rock compensation, clear lane search & release/cancel before 5.0s)
             if (bot._dbOffenseState === 'AIM') {
                 bot._dbAimTimer = (bot._dbAimTimer || 0) + dt;
-                const currentCharge = ball.spinCharge || 0;
-                const telem = this.getEffectiveChargeTelemetry(ball, currentCharge);
+                const telem = curTelem;
 
                 _applyOffenseTerritory(this, bot, dt, arenaW, arenaH, cx, isHomeLeft, 0.94);
 
@@ -220,23 +254,30 @@
                 const greenLaneBlocked = target ? this.isShotTrajectoryBlocked(bot.x, bot.y, target.x, target.y, bot, arenaW, arenaH, false) : false;
                 const speedLaneClear = target ? !this.isShotTrajectoryBlocked(bot.x, bot.y, target.x, target.y, bot, arenaW, arenaH, true) : false;
 
-                // Re-enter SPIN if shot cannot reach target before floor touchdown OR needs Speedball to bypass blockers OR charge decayed low
+                // Keep holding trigger while finalizing aim before 5.0s overhold start
+                bot._dbHoldCharge = Boolean(!ball.isCancelDecaying && !ball.chargeDepleted && holdElapsed < overholdGuardSec);
+
+                // Re-enter CHARGE if shot cannot reach target before floor touchdown OR needs Speedball to bypass blockers
                 const shortRangeForTarget = target && (telem.flightRange < Math.min(1820, targetDist * 1.06));
                 const needSpeedBypass = Boolean(target && !telem.isSpeedBall && greenLaneBlocked && speedLaneClear);
-                if (!bot._dbRetreatingFromCenterline && (shortRangeForTarget || needSpeedBypass || currentCharge <= 0.01 || (bot._dbAimTimer > 0.65 && currentCharge < 0.20))) {
-                    // Only re-spin if we haven't stalled in AIM forever (always re-spin if at 0 charge so shot won't drop)
-                    if (bot._dbAimTimer < 0.75 || shortRangeForTarget || currentCharge <= 0.01) {
-                        bot._dbTargetCharge = this.computeDesiredShotCharge(bot, target, arenaW, arenaH);
-                        bot._dbOffenseState = 'SPIN';
-                        bot._dbSpinTimer = 0.0;
-                        return;
-                    }
+                if (!bot._dbRetreatingFromCenterline && (shortRangeForTarget || needSpeedBypass || currentCharge <= 0.01)) {
+                    bot._dbTargetCharge = this.computeDesiredShotCharge(bot, target, arenaW, arenaH);
+                    bot._dbOffenseState = 'CHARGE';
+                    bot._dbChargeTimer = 0.0;
+                    return;
                 }
 
-                // Wait patiently inside 0.5s hold/gentle re-spin if target is currently invulnerable
-                if (target && (target.invulnTimer > 0 || target.dodgeballPossessInvulnTimer > 0)) {
-                    const desiredAngle = Math.atan2(target.y - bot.y, target.x - bot.x);
-                    bot.targetAngle = desiredAngle;
+                // Cancel charge cleanly if target becomes invulnerable while we're holding high charge
+                if (targetIsInvuln) {
+                    if (target) {
+                        bot.targetAngle = Math.atan2(target.y - bot.y, target.x - bot.x);
+                    }
+                    if (holdElapsed >= 3.8 || currentCharge >= 0.85) {
+                        bot._dbHoldCharge = false;
+                        bot._dbCancelCharge = true;
+                        bot._dbOffenseState = 'CHARGE';
+                        bot._dbChargeTimer = 0.0;
+                    }
                     return;
                 }
 
@@ -245,9 +286,15 @@
                 const desiredAimAngle = trajectory.aimAngle;
                 const isTrajectoryBlocked = trajectory.isBlocked;
 
+                // Track sustained blocked lane -> tactical charge cancel
+                if (isTrajectoryBlocked) {
+                    bot._dbBlockedChargeTimer = (bot._dbBlockedChargeTimer || 0) + dt;
+                } else {
+                    bot._dbBlockedChargeTimer = 0.0;
+                }
+
                 // Account for Yellow (5%) / Red (8%) reticle rocking phase
                 const rockAngle = this.getDeterministicRockAngle(ball, currentCharge);
-                // Compensate partially for rock angle so actual launch direction (bot.angle + rockAngle) locks onto target
                 bot.targetAngle = this.normalizeAngle(desiredAimAngle - rockAngle * 0.75);
 
                 const actualShotAngle = this.normalizeAngle(bot.angle + rockAngle);
@@ -278,14 +325,24 @@
                     (bot.y + Math.sin(bot.angle) * (tuskReach + lungeWallMargin * 0.4) > 48) &&
                     (bot.y + Math.sin(bot.angle) * (tuskReach + lungeWallMargin * 0.4) < arenaH - 48);
 
+                // Hard cancel before 5.0s overhold decay if lane blocked or unsafe
+                if ((isTrajectoryBlocked && bot._dbBlockedChargeTimer >= 0.30) || (holdElapsed >= overholdGuardSec && (isTrajectoryBlocked || !launchCrossesCenterSafe || !launchWallSafe))) {
+                    bot._dbHoldCharge = false;
+                    bot._dbCancelCharge = true;
+                    bot._dbOffenseState = 'CHARGE';
+                    bot._dbChargeTimer = 0.0;
+                    bot._dbBlockedChargeTimer = 0.0;
+                    return;
+                }
+
                 // Cannot fire while retreating from centerline, within 15% of centerline, trajectory blocked, or aimed into wall
                 let canFire = false;
                 if (!bot._dbRetreatingFromCenterline && !isStillNearCenterline && !isTrajectoryBlocked && target && launchCrossesCenterSafe && launchWallSafe && currentCharge > 0.01) {
-                    // Tighter accuracy tolerance at longer distance to eliminate missed Yellow/Red rock shots
                     const alignTol = (targetDist > 900) ? 0.22 : this.AIM_ALIGN_THRESHOLD;
                     const errToCheck = (Math.abs(rockAngle) > 0.001) ? actualShotError : rawHeadingDiff;
-
-                    if (inPreferredZone) {
+                    if (holdElapsed >= overholdGuardSec) {
+                        canFire = true; // Hard release before 5.0s overhold depletion
+                    } else if (inPreferredZone) {
                         canFire = (errToCheck < alignTol) || (errToCheck < 0.34 && bot._dbAimTimer > 0.42);
                     } else {
                         canFire = (errToCheck < alignTol && bot._dbAimTimer > 0.22) || (errToCheck < 0.35 && bot._dbAimTimer > 0.50);
@@ -301,9 +358,13 @@
                 }
 
                 if (canFire && bot.ballPickupTimer <= 0) {
+                    bot._dbHoldCharge = false;
+                    bot._dbCancelCharge = false;
                     bot.dashWindupTimer = 0;
                     bot.startBotDashWindup();
                     bot._dbOffenseState = null;
+                    bot._dbChargeTimer = 0.0;
+                    bot._dbBlockedChargeTimer = 0.0;
                     bot._dbRetreatingFromCenterline = false;
                     bot._dbPickupX = undefined;
                     return;

@@ -26,6 +26,8 @@ const _bloodPool = [];
 const _electricZapPool = [];
 const _sliceSwoopPool = [];
 const _inkCloudPool = [];
+const _matterSplatterPool = [];
+const MATTER_SPLATTER_MAX_POOL = 240;
 const INK_CLOUD_MAX_PARTICLES = 180;
 const _inkCurrentScratch = { vx: 0, vy: 0 };
 
@@ -131,6 +133,134 @@ function getPooledSliceSwoopParticle(x, y, vx, vy, color, curveRate, size, life,
         return sp;
     }
     return new SliceSwoopParticle(x, y, vx, vy, color, curveRate, size, life, isTusk, cutAngle);
+}
+
+function recycleBodyMatterSplatter(p) {
+    if (p && p.isMatterSplatter && _matterSplatterPool.length < MATTER_SPLATTER_MAX_POOL) {
+        _matterSplatterPool.push(p);
+    }
+}
+
+function getPooledBodyMatterSplatter(x, y, vx, vy, color, opts) {
+    if (_matterSplatterPool.length > 0) {
+        const sp = _matterSplatterPool.pop();
+        sp.init(x, y, vx, vy, color, opts);
+        return sp;
+    }
+    return new BodyMatterSplatterParticle(x, y, vx, vy, color, opts);
+}
+
+/**
+ * BodyMatterSplatterParticle
+ * Physics-driven irregular organic/mechanical body matter chunk ejected when a whale segment is sliced.
+ * Supports obstacle & entity collisions (probabilistic per particle) and two endings:
+ *   - 'fade': smoothly dissolves in open water as velocity decays / lifetime expires
+ *   - 'drop_fade': settles onto the seabed layer, holds briefly, then fades out
+ */
+class BodyMatterSplatterParticle {
+    constructor(x, y, vx, vy, color, opts) {
+        this.init(x, y, vx, vy, color, opts);
+    }
+    init(x, y, vx, vy, color, opts) {
+        const o = opts || {};
+        this.isMatterSplatter = true;
+        this.x = x;
+        this.y = y;
+        this.vx = vx;
+        this.vy = vy;
+        this.color = color || '#ef4444';
+        this.isMechanical = Boolean(o.isMechanical);
+        this.size = (o.size !== undefined) ? o.size : (3.6 + Math.random() * 4.4);
+        this.angle = (o.angle !== undefined) ? o.angle : (Math.random() * Math.PI * 2);
+        this.spin = (o.spin !== undefined) ? o.spin : ((Math.random() - 0.5) * 9.0);
+        // 0..3 organic irregular blobs/chunks, 4..5 mechanical plate/shard chunks
+        this.shapeVariant = (o.shapeVariant !== undefined)
+            ? o.shapeVariant
+            : (this.isMechanical ? (4 + (Math.floor(Math.random() * 2))) : Math.floor(Math.random() * 4));
+        this.endingMode = o.endingMode || (Math.random() < 0.5 ? 'drop_fade' : 'fade');
+        this.canCollide = (o.canCollide !== undefined) ? Boolean(o.canCollide) : (Math.random() < 0.65);
+
+        const baseLife = (this.endingMode === 'drop_fade')
+            ? (1.65 + Math.random() * 1.15)
+            : (0.75 + Math.random() * 0.65);
+        this.maxLife = (o.life !== undefined) ? Math.max(0.05, o.life) : baseLife;
+        this.life = this.maxLife;
+        this.fadeDur = Math.min(this.maxLife * 0.45, (this.endingMode === 'drop_fade') ? 0.55 : 0.42);
+        this.settleDelay = (this.endingMode === 'drop_fade') ? (0.45 + Math.random() * 0.35) : 0;
+        this.settleProgress = 0; // 0 = water column, 1 = resting on seabed
+        this.settled = false;
+        this.sinkSpeed = 16 + Math.random() * 14;
+        this.dragFactor = this.isMechanical ? 2.4 : 3.2;
+        this.alpha = 0.96;
+        this.entityHitCooldown = 0;
+        return this;
+    }
+    update(dt) {
+        const stepDt = (dt > 0) ? dt : 0.016;
+        this.life -= stepDt;
+        if (this.entityHitCooldown > 0) {
+            this.entityHitCooldown = Math.max(0, this.entityHitCooldown - stepDt);
+        }
+
+        if (!this.settled) {
+            this.x += this.vx * stepDt;
+            this.y += this.vy * stepDt;
+            const drag = Math.exp(-this.dragFactor * stepDt);
+            this.vx *= drag;
+            this.vy *= drag;
+            this.angle += this.spin * stepDt;
+            this.spin *= Math.exp(-2.2 * stepDt);
+
+            if (this.endingMode === 'drop_fade') {
+                const elapsed = this.maxLife - Math.max(0, this.life);
+                if (elapsed >= this.settleDelay * 0.25) {
+                    const sinkDenom = Math.max(0.25, this.maxLife - this.fadeDur - this.settleDelay * 0.25);
+                    this.settleProgress = Math.min(1.0, this.settleProgress + stepDt / sinkDenom);
+                    this.y += this.sinkSpeed * (1.0 - this.settleProgress * 0.65) * stepDt;
+                    if (this.settleProgress >= 1.0) {
+                        this.settled = true;
+                        this.vx = 0;
+                        this.vy = 0;
+                        this.spin = 0;
+                    }
+                }
+            }
+
+            // Sea obstacle collisions (probabilistic per particle)
+            if (this.canCollide && typeof obstacles !== 'undefined' && obstacles && obstacles.length > 0) {
+                const candObs = (typeof getNearbyObstacles === 'function')
+                    ? getNearbyObstacles(this.x, this.y, this.size + 60)
+                    : obstacles;
+                for (let oIdx = 0; oIdx < candObs.length; oIdx++) {
+                    const obs = candObs[oIdx];
+                    if (!obs || typeof obs.resolveCircleCollision !== 'function') continue;
+                    const hit = obs.resolveCircleCollision(this.x, this.y, this.size * 0.7);
+                    if (hit) {
+                        this.x += hit.nx * hit.overlap;
+                        this.y += hit.ny * hit.overlap;
+                        const dot = this.vx * hit.nx + this.vy * hit.ny;
+                        if (dot < 0) {
+                            const bounce = this.isMechanical ? 1.55 : 1.25;
+                            const retain = this.isMechanical ? 0.62 : 0.42;
+                            this.vx = (this.vx - bounce * dot * hit.nx) * retain;
+                            this.vy = (this.vy - bounce * dot * hit.ny) * retain;
+                            this.spin = -this.spin * 0.6;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Smooth fade-out at end of lifetime
+        const rem = Math.max(0, this.life);
+        if (rem < this.fadeDur && this.fadeDur > 0.001) {
+            const t = rem / this.fadeDur;
+            this.alpha = 0.96 * t * t;
+        } else {
+            this.alpha = 0.96;
+        }
+    }
 }
 
 class Spark {

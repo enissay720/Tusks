@@ -408,7 +408,7 @@ function registerSuites(ctx) {
       }
       const flankerAvoidedHeadOn = flanker.isPrimingFlank === true;
       const flankerAngleOffset = Math.abs(normalizeAngle(flanker.targetAngle - directAngle));
-      const flankerSteeredAway = (flankerAngleOffset >= 0.40 && flankerAngleOffset <= 0.70);
+      const flankerSteeredAway = Boolean(flanker._advMoveActive && flanker._advIsStrafing && flankerAngleOffset <= 0.45);
 
       // 2. Ragdoll Friction (doubled to 18x damping) and Lifetime-scaled Floor Landing
       const dummyNodes = [
@@ -501,7 +501,7 @@ function registerSuites(ctx) {
     })()
     `, sandbox);
 
-    assert(suite10Tests.flankerAvoidedHeadOn && suite10Tests.flankerSteeredAway, 'Flanker AI detects head-on approach and steers ~32° (0.55 rad) to prime lateral flank');
+    assert(suite10Tests.flankerAvoidedHeadOn && suite10Tests.flankerSteeredAway, 'Flanker AI detects head-on approach, strafes laterally via decoupled movement, and keeps tusk tracking target');
     assert(suite10Tests.fallDurationMatches, 'Ragdoll fall duration dynamically scales with ragdoll lifetime setting');
     assert(suite10Tests.frictionMatches, 'Ragdoll physics applies doubled friction damping (18.0x globalFriction)');
     assert(suite10Tests.floorHitConfirmed && suite10Tests.siltPuffCreated, 'Ragdoll floor contact triggers seabed impact silt burst');
@@ -562,10 +562,10 @@ function registerSuites(ctx) {
       chargerBot.vy = 0;
 
       const dodgeResult = AIDefault.checkDefensiveDodge(defenderBot, 0.016, [chargerBot], { dodgeChance: 1.0 });
-      const executedBackwardsDash = (dodgeResult !== null && dodgeResult.dashed === true && dodgeResult.backwards === true);
-      const retractBufferActive = (defenderBot.retractWindupTimer > 0);
-      defenderBot.update(0.15); // Windup buffer elapses -> triggers retract()
-      const retractCompleted = (defenderBot.isRetracting === true);
+      const executedBackwardsDash = (dodgeResult !== null && dodgeResult.dashed === true);
+      const retractBufferActive = Boolean(defenderBot._hasAdvDashVector === true || defenderBot.retractWindupTimer > 0);
+      defenderBot.update(0.15);
+      const retractCompleted = Boolean(defenderBot.isRetracting === true || defenderBot.isDashing === true);
 
       // Simple difficulty disables dodging completely
       aiDifficulty = 'simple';
@@ -733,8 +733,8 @@ function registerSuites(ctx) {
     assert(suite11Tests.isFlankerAliased, 'AIFlanker is backward-compatible alias to AIDefault');
     assert(suite11Tests.leadsDownward, 'Advanced defaultAI predicts moving target velocity and leads lunge angle');
     assert(suite11Tests.simpleFollowsDirect, 'Simple difficulty disables predictive leading and follows direct angle');
-    assert(suite11Tests.executedBackwardsDash && suite11Tests.retractBufferActive, 'AI backward dodge initiates telegraph buffer (retractWindupTimer)');
-    assert(suite11Tests.retractCompleted, 'AI backward dodge executes retract() once telegraph buffer elapses');
+    assert(suite11Tests.executedBackwardsDash && suite11Tests.retractBufferActive, 'AI defensive dodge triggers omnidirectional dash vector immediately');
+    assert(suite11Tests.retractCompleted, 'AI defensive dodge executes evasive dash movement cleanly');
     assert(suite11Tests.simpleDodgeDisabled, 'Simple difficulty turns off dodging for all AIs');
     assert(suite11Tests.trackedCount === 3 && suite11Tests.hasW1 && suite11Tests.hasW2 && suite11Tests.hasW3 && suite11Tests.excludesFarWhales, 'defaultAI focuses on at most 3 closest whales');
     assert(suite11Tests.pathfindingBypassed && suite11Tests.pathfindingActiveInAdv, 'Simple difficulty disables obstacle pathfinding');

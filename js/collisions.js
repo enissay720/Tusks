@@ -50,9 +50,10 @@ function resolveCollisions() {
     }
 
     const needBloodQuery = Boolean(count > 5 && typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodCollisionsOn !== 'undefined' && bloodCollisionsOn && typeof bloodDroplets !== 'undefined' && bloodDroplets && bloodDroplets.length > 0);
+    const needSplatterQuery = Boolean(count > 5 && typeof particles !== 'undefined' && particles && particles.length > 0);
     const needRagdollQuery = Boolean(count > 5 && typeof ragdollCollisionsOn !== 'undefined' && ragdollCollisionsOn && typeof ragdollPieces !== 'undefined' && ragdollPieces && ragdollPieces.length > 0);
     const needInkQuery = Boolean(count > 5 && typeof inkParticles !== 'undefined' && inkParticles && inkParticles.length > 0);
-    if ((needBloodQuery || needRagdollQuery || needInkQuery) && typeof rebuildEntitySpatialIndex === 'function') {
+    if ((needBloodQuery || needSplatterQuery || needRagdollQuery || needInkQuery) && typeof rebuildEntitySpatialIndex === 'function') {
         rebuildEntitySpatialIndex(alive);
     }
 
@@ -123,10 +124,25 @@ function resolveCollisions() {
                             }
                         }
 
-                        a.vx -= nx * push * 6 * weightA;
-                        a.vy -= ny * push * 6 * weightA;
-                        b.vx += nx * push * 6 * weightB;
-                        b.vy += ny * push * 6 * weightB;
+                        const pushForceX = nx * push * 6;
+                        const pushForceY = ny * push * 6;
+                        a.vx -= pushForceX * weightA;
+                        a.vy -= pushForceY * weightA;
+                        b.vx += pushForceX * weightB;
+                        b.vy += pushForceY * weightB;
+
+                        // Direct segment displacement & rotational torque so off-center impacts twist both head and body
+                        const segDisp = overlap * 0.14;
+                        na.x -= nx * segDisp * massWeightA;
+                        na.y -= ny * segDisp * massWeightA;
+                        nb.x += nx * segDisp * massWeightB;
+                        nb.y += ny * segDisp * massWeightB;
+                        if (typeof a.applyCollisionTorque === 'function') {
+                            a.applyCollisionTorque(na.x, na.y, -pushForceX * weightA, -pushForceY * weightA, 2.2);
+                        }
+                        if (typeof b.applyCollisionTorque === 'function') {
+                            b.applyCollisionTorque(nb.x, nb.y, pushForceX * weightB, pushForceY * weightB, 2.2);
+                        }
 
                         a.bumpMemoryTimer = 1.5;
                         a.lastBumpedEntity = b;
@@ -175,6 +191,58 @@ function resolveCollisions() {
                         break;
                     }
                 }
+            }
+        }
+    }
+    // 4b. Body Matter Splatter Particle vs Live Entity Collisions (probabilistic per chunk)
+    if (typeof particles !== 'undefined' && particles && particles.length > 0) {
+        for (let pIdx = 0; pIdx < particles.length; pIdx++) {
+            const chunk = particles[pIdx];
+            if (!chunk || !chunk.isMatterSplatter || chunk.life <= 0 || chunk.settled || !chunk.canCollide || chunk.entityHitCooldown > 0) continue;
+
+            const candEnts = (count > 5 && typeof getNearbyEntities === 'function')
+                ? getNearbyEntities(chunk.x, chunk.y, 160)
+                : alive;
+
+            for (let eIdx = 0; eIdx < candEnts.length; eIdx++) {
+                const ent = candEnts[eIdx];
+                if (!ent || ent.isDead || !ent.nodes || ent.nodes.length === 0) continue;
+                if (ent._bbMinX !== undefined) {
+                    const cr = chunk.size || 4;
+                    if (chunk.x + cr < ent._bbMinX || chunk.x - cr > ent._bbMaxX || chunk.y + cr < ent._bbMinY || chunk.y - cr > ent._bbMaxY) {
+                        continue;
+                    }
+                }
+
+                let bounced = false;
+                for (let nIdx = 0; nIdx < ent.nodes.length; nIdx++) {
+                    const node = ent.nodes[nIdx];
+                    const r = (node.radius || 12) + (chunk.size || 4) * 0.7;
+                    const dx = chunk.x - node.x;
+                    if (dx > r || dx < -r) continue;
+                    const dy = chunk.y - node.y;
+                    if (dy > r || dy < -r) continue;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 < r * r && d2 > 0.0001) {
+                        const d = Math.sqrt(d2);
+                        const nx = dx / d;
+                        const ny = dy / d;
+                        chunk.x = node.x + nx * (r + 1.0);
+                        chunk.y = node.y + ny * (r + 1.0);
+                        const dot = chunk.vx * nx + chunk.vy * ny;
+                        if (dot < 0) {
+                            const bounce = chunk.isMechanical ? 1.5 : 1.25;
+                            const retain = chunk.isMechanical ? 0.62 : 0.45;
+                            chunk.vx = (chunk.vx - bounce * dot * nx) * retain + (ent.vx || 0) * 0.30;
+                            chunk.vy = (chunk.vy - bounce * dot * ny) * retain + (ent.vy || 0) * 0.30;
+                            chunk.spin = -chunk.spin * 0.55;
+                        }
+                        chunk.entityHitCooldown = 0.08;
+                        bounced = true;
+                        break;
+                    }
+                }
+                if (bounced) break;
             }
         }
     }

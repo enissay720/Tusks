@@ -235,6 +235,10 @@
         sp.tint = 0xffffff;
         sp.alpha = 1.0;
         sp.rotation = 0;
+        if (sp.filters !== null && sp.filters !== undefined) {
+            sp.filters = null;
+            sp.filterArea = null;
+        }
         if (sp.scale.x !== 1 || sp.scale.y !== 1) sp.scale.set(1, 1);
         if (sp.anchor.x !== 0.5 || sp.anchor.y !== 0.5) sp.anchor.set(0.5, 0.5);
         pool.idx++;

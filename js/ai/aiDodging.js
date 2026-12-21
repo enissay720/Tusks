@@ -182,6 +182,24 @@ var AIDodging = {
         var threatAnalysis = this.findMostUrgentCharge(bot, candidateEntities, options);
         if (!threatAnalysis) return null;
 
+        // Decoupled lateral strafe away from incoming threat while tracking escape heading
+        var dodgeDx = Math.cos(threatAnalysis.dodgeAngle);
+        var dodgeDy = Math.sin(threatAnalysis.dodgeAngle);
+        var dAlignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
+            ? MovementSystem.computeAlignmentDot(dodgeDx, dodgeDy, bot.angle || 0)
+            : (dodgeDx * Math.cos(bot.angle || 0) + dodgeDy * Math.sin(bot.angle || 0));
+        bot._advMoveActive = true;
+        bot._advMoveX = dodgeDx;
+        bot._advMoveY = dodgeDy;
+        bot._advMoveMag = 1.0;
+        bot._advMoveAngle = threatAnalysis.dodgeAngle;
+        bot._advAlignDot = dAlignDot;
+        bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+            ? MovementSystem.getSwimSpeedMultiplier(dAlignDot)
+            : 0.72;
+        bot._advIsStrafing = (Math.abs(dAlignDot) <= 0.65);
+        bot._advIsBacktracking = (dAlignDot < -0.25);
+
         // Steer laterally towards escape angle
         bot.targetAngle = threatAnalysis.dodgeAngle;
 
@@ -245,7 +263,15 @@ var AIDodging = {
                 // 2. Backward separation is greater than forward separation and path is clear
                 var preferBackwardDash = canBackwardsDash && backClearWall && backClearObs && (faceThreatDiff < 1.15 || distBack >= distFwd);
 
-                if (preferBackwardDash) {
+                if (typeof bot.dashInDirection === 'function') {
+                    var isRev = (dAlignDot < -0.25);
+                    if (bot.dashInDirection(dodgeDx, dodgeDy)) {
+                        didDash = true;
+                        didBackwardsDash = isRev;
+                        bot.lastDodgeTime = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+                        bot.isDodging = true;
+                    }
+                } else if (preferBackwardDash) {
                     if (!bot.isPlayer && typeof bot.startBotRetractWindup === 'function') {
                         bot.startBotRetractWindup();
                     } else {

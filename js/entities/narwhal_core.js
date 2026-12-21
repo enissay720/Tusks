@@ -72,6 +72,7 @@ class Narwhal {
         this.despawnTimer = null;
         this.maxDespawnTimer = advReinforceLifespan;
         this.fadeAlpha = 1.0;
+        this.floorDepth = 0; // Unified depth-illusion coordinate (0 = active play plane, 100 = seabed)
         this._isEvacuatingMine = false;
 
         this.health = 1;
@@ -116,6 +117,7 @@ class Narwhal {
         this.angle = Math.random() * Math.PI * 2;
         this.targetAngle = this.angle;
         this.angularVelocity = 0;
+        this._impactSpinVel = 0;
         this.swimPhase = Math.random() * 10;
         this.invulnTimer = advSpawnInvuln;
 
@@ -158,6 +160,7 @@ class Narwhal {
         this.tipSpeed = 0;
         this.clashSurgeTimer = 0;
         this.tuskClashFxCooldown = 0;
+        this.hitstopFrames = 0;
 
         // Modular Projectile & Harpoon Whale Architecture
         this.isHarpoonWhale = false;
@@ -294,6 +297,8 @@ class Narwhal {
         this.dodgeballBarFade = 0.0;
         this.isDodgeballCharging = false;
         this.dodgeballChargeHoldTimer = 0.0;
+        this._dbHoldCharge = false;
+        this._dbCancelCharge = false;
         this.lastDodgeballAngle = this.angle;
         this.lastDodgeballCharge = 0.0;
         this._lastTrackedDbCharge = 0.0;
@@ -577,6 +582,29 @@ class Narwhal {
         if (headSlot.holdTimer > 0) return 1.0;
         const dissolveP = Math.max(0.0, Math.min(1.0, (headSlot.dissolveTimer || 0) / 1.0));
         return Math.max(0.0, 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP));
+    }
+
+    /**
+     * Applies an off-center collision torque impulse so impacts (including on no-AI/passive whales)
+     * rotate and tilt the head and propagate organically down the trailing spine chain.
+     */
+    applyCollisionTorque(hitX, hitY, forceX, forceY, scale = 1.0) {
+        if (this.isDead || this.isMothership) return;
+        const rx = hitX - this.x;
+        const ry = hitY - this.y;
+        const torque = rx * forceY - ry * forceX;
+        if (torque === 0) return;
+
+        const mass = (typeof this.getDensity === 'function') ? this.getDensity() : 1.0;
+        const bodyLen = Math.max(40, (this.nodes ? this.nodes.length : 11) * (this.segmentDist || 12) * 0.55);
+        const inertia = Math.max(600, mass * bodyLen * bodyLen * 0.42);
+        const dAngVel = (torque / inertia) * scale;
+        const maxSpin = 12.0;
+
+        this.angularVelocity = Math.max(-maxSpin, Math.min(maxSpin, (this.angularVelocity || 0) + dAngVel));
+        if (this.isPlayer) {
+            this._impactSpinVel = Math.max(-maxSpin, Math.min(maxSpin, (this._impactSpinVel || 0) + dAngVel));
+        }
     }
 
 }

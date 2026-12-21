@@ -392,6 +392,150 @@ function registerTests(ctx) {
             testAssert(typeof propNormalMappingEnabled !== 'undefined', 'propNormalMappingEnabled registered in config.js');
             testAssert(typeof propLightingReliefStrength !== 'undefined', 'propLightingReliefStrength registered in config.js');
             testAssert(propLightingReliefStrength === 1.0, 'propLightingReliefStrength defaults to 1.0');
+
+            // 20G. Unified floorDepth Depth Illusion Schema, Shaders & Visuals
+            console.log('\\n[Test 20G: Unified floorDepth Depth Illusion Schema, Shaders & Visuals]');
+            testAssert(clampFloorDepth(-25) === 0 && clampFloorDepth(50) === 50 && clampFloorDepth(140) === 100,
+                'clampFloorDepth clamps values strictly into [0, 100]');
+            testAssert(Math.abs(floorDepthToRatio(0) - 0) < 1e-6 && Math.abs(floorDepthToRatio(50) - 0.5) < 1e-6 && Math.abs(floorDepthToRatio(100) - 1.0) < 1e-6,
+                'floorDepthToRatio normalizes [0, 100] -> [0, 1]');
+
+            const vis0 = computeFloorDepthVisuals(0, {});
+            const vis50 = computeFloorDepthVisuals(50, {});
+            const vis100 = computeFloorDepthVisuals(100, {});
+            testAssert(vis0.darken === 1.0 && vis50.darken < vis0.darken && vis100.darken < vis50.darken,
+                'computeFloorDepthVisuals scales darkening proportionally with floorDepth');
+            testAssert(vis0.blurAmount === 0 && vis50.blurAmount > 0 && vis100.blurAmount > vis50.blurAmount,
+                'computeFloorDepthVisuals scales depth blur proportionally with floorDepth');
+            testAssert(vis0.warpStrength === 0 && vis50.warpStrength > 0 && vis100.warpStrength > vis50.warpStrength,
+                'computeFloorDepthVisuals scales water ripple warp proportionally with floorDepth');
+
+            // Live entities default to floorDepth = 0
+            const liveWhale = new Narwhal(false, 200, 200, 'DepthWhale', 'DEFAULT', false, 1);
+            testAssert(liveWhale.floorDepth === 0, 'Live Narwhal defaults to floorDepth = 0');
+            if (typeof Squid === 'function') {
+                const liveSquid = new Squid(220, 220);
+                testAssert(liveSquid.floorDepth === 0, 'Live Squid defaults to floorDepth = 0');
+            }
+
+            // SeveredPart starts at 0, increases smoothly while sinking, and settles at 100 on seabed contact
+            const depthRag = new SeveredPart(
+                [{ x: 300, y: 300, vx: 0, vy: 0, radius: 14, angle: 0 }],
+                '#38bdf8', { x: 0, y: 0 }, 0, true, false, 30, 24
+            );
+            testAssert(depthRag.floorDepth === 0, 'Newly severed SeveredPart starts at floorDepth = 0');
+            depthRag.update(0.25);
+            testAssert(depthRag.floorDepth > 0 && depthRag.floorDepth < 100,
+                'Sinking SeveredPart advances floorDepth continuously between 0 and 100 (' + depthRag.floorDepth.toFixed(1) + ')');
+            for (let step = 0; step < 80 && !depthRag.hasHitFloor; step++) depthRag.update(0.05);
+            testAssert(depthRag.hasHitFloor === true && depthRag.floorDepth === 100,
+                'Settled SeveredPart reaches floorDepth = 100');
+
+            // Dodgeball corpse swim-exit reverses floorDepth smoothly back to 0
+            depthRag.isDodgeballCorpse = true;
+            depthRag.startDodgeballSwimExit();
+            for (let step = 0; step < 20 && depthRag.isGettingUp; step++) depthRag.updateDodgeballSwimExit(0.05);
+            testAssert(depthRag.floorDepth === 0 && depthRag.sinkElevation === 1.0,
+                'Dodgeball corpse swim-exit restores floorDepth back to 0');
+
+            // PixiRagdollManager.computeSinkTransform derives directly from floorDepth
+            const RagMgrCls = typeof PixiRagdollManager === 'function' ? PixiRagdollManager : sandbox.PixiRagdollManager;
+            const st0 = RagMgrCls.computeSinkTransform({ floorDepth: 0 }, 1.0);
+            const st50 = RagMgrCls.computeSinkTransform({ floorDepth: 50 }, 1.0);
+            const st100 = RagMgrCls.computeSinkTransform({ floorDepth: 100 }, 1.0);
+            testAssert(st0.zScale === 1.0 && st50.zScale < 1.0 && Math.abs(st100.zScale - 0.85) < 1e-6,
+                'computeSinkTransform derives zScale directly from piece.floorDepth');
+            testAssert(st0.darken === 1.0 && st100.darken < st50.darken && st100.blurAmount > st50.blurAmount && st100.warpStrength > st50.warpStrength,
+                'computeSinkTransform exposes proportional darken, blurAmount, and warpStrength from floorDepth');
+
+            // Dodgeball floorDepth mapping: stationary = 100, carried = 0, peak thrown = 0, slowing ramps -> 100
+            const dbTest = new Dodgeball(500, 500);
+            testAssert(dbTest.floorDepth === 100 && dbTest.getFloorDepth() === 100,
+                'Stationary stray Dodgeball sits at floorDepth = 100');
+            dbTest.vx = 600; dbTest.vy = 0;
+            const dbMidStrayFd = dbTest.getFloorDepth();
+            testAssert(dbMidStrayFd > 0 && dbMidStrayFd < 100,
+                'Moving stray Dodgeball interpolates floorDepth between 0 and 100 (' + dbMidStrayFd.toFixed(1) + ')');
+            dbTest.state = 'FIRED';
+            dbTest.hasTouchedGround = false;
+            dbTest.vx = 1800; dbTest.vy = 0;
+            testAssert(dbTest.getFloorDepth() === 0, 'Peak-speed thrown Dodgeball sits at floorDepth = 0');
+            dbTest.vx = 500;
+            const dbSlowFiredFd = dbTest.getFloorDepth();
+            testAssert(dbSlowFiredFd > 0 && dbSlowFiredFd < 100,
+                'Decelerating thrown Dodgeball ramps floorDepth upward (' + dbSlowFiredFd.toFixed(1) + ')');
+            dbTest.attachTo(liveWhale);
+            testAssert(dbTest.floorDepth === 0 && dbTest.getFloorDepth() === 0,
+                'Held (CARRIED) Dodgeball sits at floorDepth = 0');
+
+            // renderPixiDodgeballs vector fallback darkens color & attenuates highlight from floorDepth
+            const prevDbList = dodgeballs.slice();
+            dodgeballs.length = 0;
+            const dbDark = new Dodgeball(600, 600);
+            dbDark.team = 1; dbDark.state = 'NEUTRAL'; dbDark.hasTouchedGround = true; dbDark.vx = 0; dbDark.vy = 0;
+            const dbBright = new Dodgeball(660, 600);
+            dbBright.team = 1; dbBright.state = 'FIRED'; dbBright.hasTouchedGround = false; dbBright.vx = 1800; dbBright.vy = 0;
+            const captureDbRender = (ball) => {
+                dodgeballs.length = 0;
+                dodgeballs.push(ball);
+                const fills = [];
+                const mockG = {
+                    lineStyle() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, endFill() {},
+                    beginFill(color, alpha) { fills.push({ color, alpha }); },
+                    drawCircle() {}
+                };
+                renderPixiDodgeballs(mockG, { x: 0, y: 0 }, 1920, 1080);
+                return fills;
+            };
+            const darkFills = captureDbRender(dbDark);
+            const brightFills = captureDbRender(dbBright);
+            dodgeballs.length = 0;
+            for (let di = 0; di < prevDbList.length; di++) dodgeballs.push(prevDbList[di]);
+            testAssert(darkFills.length >= 2 && brightFills.length >= 2 &&
+                darkFills[0].color < brightFills[0].color && darkFills[1].alpha < brightFills[1].alpha,
+                'renderPixiDodgeballs darkens fill and softens highlight proportionally to floorDepth');
+
+            // Shared FloorDepthFilter & WhaleVolumetricFilter uFloorDepth uniform
+            const DepthFilterCls = typeof FloorDepthFilter === 'function' ? FloorDepthFilter : sandbox.FloorDepthFilter;
+            testAssert(typeof DepthFilterCls === 'function', 'FloorDepthFilter class exists and is callable');
+            const fdFilter = new DepthFilterCls(0);
+            testAssert(fdFilter.filter !== null && fdFilter.filter.uniforms.uFloorDepth === 0,
+                'FloorDepthFilter compiles with normalized uFloorDepth = 0');
+            fdFilter.update(75, 1.5, 0.5, 1.0, 1.0, 1280, 720);
+            testAssert(Math.abs(fdFilter.filter.uniforms.uFloorDepth - 0.75) < 1e-6,
+                'FloorDepthFilter.update normalizes floorDepth 75 -> 0.75');
+            testAssert(DepthFilterCls.getSharedBucket(0) === null, 'getSharedBucket returns null at floorDepth = 0');
+            const bkt20 = DepthFilterCls.getSharedBucket(18, 1.0, 0.5, 1.0, 1.0, 1280, 720);
+            const bkt100 = DepthFilterCls.getSharedBucket(100, 1.0, 0.5, 1.0, 1.0, 1280, 720);
+            testAssert(bkt20 && bkt100 && bkt20 !== bkt100 &&
+                Math.abs(bkt20.filter.uniforms.uFloorDepth - 0.2) < 1e-6 &&
+                Math.abs(bkt100.filter.uniforms.uFloorDepth - 1.0) < 1e-6,
+                'FloorDepthFilter.getSharedBucket returns independent quantized depth buckets');
+            DepthFilterCls.resetSharedBuckets();
+
+            volFilter.update({ floorDepth: 40, angle: 0 }, 512, 0.016, 0);
+            testAssert(Math.abs(volFilter.filter.uniforms.uFloorDepth - 0.4) < 1e-6,
+                'WhaleVolumetricFilter.update syncs normalized uFloorDepth from entity');
+            volFilter.updateForRagdoll({ floorDepth: 85, angle: 0, nodes: [] }, 512, 0.016);
+            testAssert(Math.abs(volFilter.filter.uniforms.uFloorDepth - 0.85) < 1e-6,
+                'WhaleVolumetricFilter.updateForRagdoll syncs normalized uFloorDepth from ragdoll piece');
+
+            // PixiOverlayManager shared floorDepth uniforms & bypass
+            const OverlayCls = typeof PixiOverlayManager === 'function' ? PixiOverlayManager : sandbox.PixiOverlayManager;
+            const testOverlay = new OverlayCls(null, null, null);
+            testAssert(testOverlay.waterWarpFilter && testOverlay.waterWarpFilter.uniforms.uFloorDepth === 0.0,
+                'PixiOverlayManager waterWarpFilter exposes normalized uFloorDepth uniform');
+            testAssert(testOverlay.envBlurFilter && testOverlay.envBlurFilter.uniforms.uFloorDepth === 0.0,
+                'PixiOverlayManager envBlurFilter exposes normalized uFloorDepth uniform');
+            const fakeLayer = { filters: null, filterArea: null };
+            testOverlay.updateFloorDepth(fakeLayer, 80, null, 1280, 720);
+            testAssert(Array.isArray(fakeLayer.filters) && fakeLayer.filters.length === 1 &&
+                Math.abs(testOverlay.floorDepthFilter.filter.uniforms.uFloorDepth - 0.8) < 1e-6,
+                'PixiOverlayManager.updateFloorDepth applies shader filter for floorDepth > 0');
+            testOverlay.updateFloorDepth(fakeLayer, 0, null, 1280, 720);
+            testAssert(fakeLayer.filters === null && fakeLayer.filterArea === null,
+                'PixiOverlayManager.updateFloorDepth cleanly bypasses filters at floorDepth = 0');
+            testOverlay.destroy();
     })()`, sandbox);
 
     const RendererPixiClass = require(path.join(rootDir, 'js/renderer_pixi.js'));

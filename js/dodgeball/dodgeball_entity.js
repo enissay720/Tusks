@@ -18,6 +18,14 @@ class Dodgeball {
         this.hasHitBorderOrWhaleOrTusk = false;
         this.spinCharge = 0.0;  // 0.0 -> 1.0
         this.chargeHoldTimer = 0.0;
+        this.isChargingHeld = false;
+        this.chargeHoldElapsed = 0.0;
+        this.isCancelDecaying = false;
+        this.cancelDecayStartCharge = 0.0;
+        this.cancelDecayElapsed = 0.0;
+        this.chargeDepleted = false;
+        this._suppressReleaseThrow = false;
+        this._chargeSteppedByCarrier = false;
         this.chargeTier = 'GREEN';
         this.rotation = 0.0;
         this.spinSpeed = 0.0;
@@ -25,6 +33,7 @@ class Dodgeball {
         this.siltTimer = 0.0;
         this.wasHighElev = false;
         this.hasTouchedGround = true;
+        this.floorDepth = 100; // Unified depth-illusion coordinate (0 = held/peak-speed, 100 = stationary/stray on seabed)
         this._carryLiftProgress = 1.0;
         this._carryStartElev = 0.0;
         this._groundTouchBlend = 1.0;
@@ -75,7 +84,7 @@ class Dodgeball {
         if (this.state !== 'FIRED') return false;
         const curSpeed = Math.hypot(this.vx || 0, this.vy || 0);
         const speedThreshold = (typeof DODGEBALL_SPEEDBALL_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_THRESHOLD : 1400;
-        const dropThreshold = (typeof DODGEBALL_SPEEDBALL_DROP_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_DROP_THRESHOLD : 800;
+        const dropThreshold = (typeof DODGEBALL_SPEEDBALL_DROP_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_DROP_THRESHOLD : speedThreshold;
         if (curSpeed >= speedThreshold) {
             this._isSpeedBall = true;
         } else if (curSpeed < dropThreshold) {
@@ -126,6 +135,14 @@ class Dodgeball {
         this.thrower = null;
         this.carrier = null;
         this.spinCharge = 0.0;
+        this.isChargingHeld = false;
+        this.chargeHoldElapsed = 0.0;
+        this.isCancelDecaying = false;
+        this.cancelDecayStartCharge = 0.0;
+        this.cancelDecayElapsed = 0.0;
+        this.chargeDepleted = false;
+        this._suppressReleaseThrow = false;
+        this._chargeSteppedByCarrier = false;
         this.chargeTier = 'GREEN';
         this.reticleRockPhase = 0.0;
         this.reticleRockElapsed = 0.0;
@@ -134,6 +151,7 @@ class Dodgeball {
         this.hasHitBorderOrWhaleOrTusk = true;
         this.wasHighElev = false;
         this.hasTouchedGround = true;
+        this.syncFloorDepth();
         this.clearHeldTrail();
     }
 
@@ -255,6 +273,33 @@ class Dodgeball {
     }
 
     /**
+     * Compute normalized floorDepth in [0, 100] aligned with elevation/motion state:
+     * - CARRIED (held) balls sit at 0 (active play plane).
+     * - FIRED airborne balls map peak getElevation() (1.0) -> 0 and slow/falling -> 100.
+     * - NEUTRAL/stray grounded balls map stationary -> 100 and fast rolling -> 0 via getShadowElevation().
+     */
+    getFloorDepth() {
+        let depth = 100;
+        if (this.state === 'CARRIED' && this.carrier) {
+            depth = 0;
+        } else if (this.state === 'FIRED' && !this.hasTouchedGround) {
+            const elev = Math.max(0, Math.min(1.0, this.getElevation()));
+            depth = (1.0 - elev) * 100;
+        } else {
+            const shElev = Math.max(0, this.getShadowElevation());
+            const norm = Math.max(0, Math.min(1.0, shElev / 0.72));
+            depth = (1.0 - norm) * 100;
+        }
+        this.floorDepth = depth <= 0 ? 0 : (depth >= 100 ? 100 : depth);
+        return this.floorDepth;
+    }
+
+    /** Synchronize cached this.floorDepth from current state and velocity. */
+    syncFloorDepth() {
+        return this.getFloorDepth();
+    }
+
+    /**
      * Return team color hex
      */
     getColor() {
@@ -300,6 +345,7 @@ class Dodgeball {
             prev.vy = (whale.vy || 0) * 0.75;
             prev.hasTouchedGround = true;
             prev.wasHighElev = false;
+            if (typeof prev.syncFloorDepth === 'function') prev.syncFloorDepth();
         }
 
         const prePickupElev = (typeof this.getShadowElevation === 'function') ? this.getShadowElevation() : 0.0;
@@ -317,6 +363,14 @@ class Dodgeball {
         this.throwerGraceTimer = 0;
         this.spinCharge = 0.0;
         this.chargeHoldTimer = 0.0;
+        this.isChargingHeld = false;
+        this.chargeHoldElapsed = 0.0;
+        this.isCancelDecaying = false;
+        this.cancelDecayStartCharge = 0.0;
+        this.cancelDecayElapsed = 0.0;
+        this.chargeDepleted = false;
+        this._suppressReleaseThrow = false;
+        this._chargeSteppedByCarrier = false;
         whale.dodgeballChargeHoldTimer = 0.0;
         this.chargeTier = 'GREEN';
         this._dropper = null;
@@ -326,6 +380,7 @@ class Dodgeball {
         this.spinSpeed = 0;
         this.wasHighElev = false;
         this.hasTouchedGround = false;
+        this.floorDepth = 0;
         this.clearHeldTrail();
 
         // Reset aim reticle animation timers on catch
@@ -422,6 +477,125 @@ class Dodgeball {
     }
 
     /**
+     * Begin a hold-to-charge cycle while the ball is carried (RT / LMB held).
+     */
+    beginCharge() {
+        if (this.state !== 'CARRIED' || this.isCancelDecaying || this.chargeDepleted) return false;
+        if (!this.isChargingHeld) {
+            this.isChargingHeld = true;
+            this.chargeHoldElapsed = 0.0;
+        }
+        return true;
+    }
+
+    /**
+     * Cancel active dodgeball charge (LB / Mouse 4). Rapidly drains energy bar to 0 over 0.2s
+     * and returns to the uncharged held state without throwing.
+     */
+    cancelCharge() {
+        if (this.state !== 'CARRIED') return false;
+        if (this.isCancelDecaying) return false;
+        const curCharge = Math.max(0, Math.min(1.0, this.spinCharge || 0));
+        if (curCharge <= 0.0001 && !this.isChargingHeld) return false;
+        this.isCancelDecaying = true;
+        this.cancelDecayStartCharge = curCharge;
+        this.cancelDecayElapsed = 0.0;
+        this.isChargingHeld = false;
+        this.chargeHoldElapsed = 0.0;
+        this._suppressReleaseThrow = true;
+        return true;
+    }
+
+    /**
+     * Handle releasing RT / LMB while carrying a dodgeball.
+     * - After LB / Mouse 4 cancel OR full overhold depletion: NEVER throws; stays held for a fresh hold/release cycle.
+     * - During charging / full hold / active overhold decay (before depletion): launches with current charge.
+     */
+    releaseCharge(shouldLaunch = true) {
+        if (this.state !== 'CARRIED') return false;
+        this.isChargingHeld = false;
+        this.chargeHoldElapsed = 0.0;
+        if (this.isCancelDecaying || this.chargeDepleted || this._suppressReleaseThrow) {
+            this.chargeDepleted = false;
+            if (!this.isCancelDecaying) {
+                this._suppressReleaseThrow = false;
+            }
+            return false;
+        }
+        if (!shouldLaunch || !this.carrier) return false;
+        this.launch();
+        return true;
+    }
+
+    /**
+     * Explicit hold-to-charge, overhold decay, and cancel-decay state machine.
+     * - 0.0s -> 2.5s held: linear ramp 0.0 -> 1.0
+     * - 2.5s -> 5.0s held: holds at 1.0
+     * - 5.0s -> 7.0s held: linear overhold depletion 1.0 -> 0.0 (2.0s)
+     * - On cancel (LB / Mouse 4): linear depletion current -> 0.0 over 0.2s, back to held state
+     * - Releasing RT / LMB after cancel or full overhold depletion does NOT shoot the ball.
+     */
+    stepChargeState(dt, isHoldActive, cancelTriggered = false) {
+        if (this.state !== 'CARRIED') return;
+        const safeDt = (typeof dt === 'number' && dt > 0) ? dt : 0;
+        const chargeDur = (typeof DODGEBALL_CHARGE_DURATION_SEC !== 'undefined') ? DODGEBALL_CHARGE_DURATION_SEC : 2.5;
+        const overholdStart = (typeof DODGEBALL_OVERHOLD_START_SEC !== 'undefined') ? DODGEBALL_OVERHOLD_START_SEC : 5.0;
+        const overholdDecayDur = (typeof DODGEBALL_OVERHOLD_DECAY_DURATION_SEC !== 'undefined') ? DODGEBALL_OVERHOLD_DECAY_DURATION_SEC : 2.0;
+        const cancelDecayDur = (typeof DODGEBALL_CANCEL_DECAY_DURATION_SEC !== 'undefined') ? DODGEBALL_CANCEL_DECAY_DURATION_SEC : 0.2;
+
+        if (cancelTriggered && !this.isCancelDecaying && ((this.spinCharge || 0) > 0.0001 || this.isChargingHeld)) {
+            this.cancelCharge();
+        }
+
+        if (this.isCancelDecaying) {
+            this.cancelDecayElapsed += safeDt;
+            const ratio = cancelDecayDur > 0 ? Math.min(1.0, this.cancelDecayElapsed / cancelDecayDur) : 1.0;
+            this.spinCharge = Math.max(0.0, this.cancelDecayStartCharge * (1.0 - ratio));
+            if (ratio >= 1.0 - 1e-6 || this.spinCharge <= 0.0001) {
+                this.spinCharge = 0.0;
+                this.isCancelDecaying = false;
+                this.cancelDecayStartCharge = 0.0;
+                this.cancelDecayElapsed = 0.0;
+                this.chargeHoldElapsed = 0.0;
+                this.chargeDepleted = Boolean(isHoldActive);
+                this._suppressReleaseThrow = true;
+            }
+        } else if (isHoldActive) {
+            if (!this.chargeDepleted) {
+                if (!this.isChargingHeld && this.chargeHoldElapsed <= 0 && (this.spinCharge || 0) > 0.0001) {
+                    this.chargeHoldElapsed = Math.min(chargeDur, this.spinCharge * chargeDur);
+                }
+                this.isChargingHeld = true;
+                this.chargeHoldElapsed += safeDt;
+                if (this.chargeHoldElapsed <= chargeDur) {
+                    this.spinCharge = Math.min(1.0, this.chargeHoldElapsed / chargeDur);
+                } else if (this.chargeHoldElapsed <= overholdStart) {
+                    this.spinCharge = 1.0;
+                } else if (this.chargeHoldElapsed < overholdStart + overholdDecayDur) {
+                    const overT = this.chargeHoldElapsed - overholdStart;
+                    this.spinCharge = Math.max(0.0, 1.0 - overT / overholdDecayDur);
+                } else {
+                    this.spinCharge = 0.0;
+                    this.chargeDepleted = true;
+                    this.isChargingHeld = false;
+                    this._suppressReleaseThrow = true;
+                }
+            }
+        } else {
+            this.isChargingHeld = false;
+            this.chargeHoldElapsed = 0.0;
+            this.chargeDepleted = false;
+            if (!this._chargeSteppedByCarrier) {
+                this._suppressReleaseThrow = false;
+            }
+        }
+
+        const c = Math.max(0, Math.min(1.0, this.spinCharge || 0));
+        this.spinCharge = c;
+        this.chargeTier = (c <= 0.50) ? 'GREEN' : (c <= 0.80 ? 'YELLOW' : 'RED');
+    }
+
+    /**
      * Launch / fire ball from carrier
      */
     launch() {
@@ -453,6 +627,13 @@ class Dodgeball {
             this.throwerGraceTimer = 0;
             this.carrier = null;
             this.spinCharge = 0.0;
+            this.isChargingHeld = false;
+            this.chargeHoldElapsed = 0.0;
+            this.isCancelDecaying = false;
+            this.cancelDecayStartCharge = 0.0;
+            this.cancelDecayElapsed = 0.0;
+            this.chargeDepleted = false;
+            this._chargeSteppedByCarrier = false;
             this.chargeTier = 'GREEN';
             this.isSpeedBall = false;
             this.canCounterKillThrower = false;
@@ -467,6 +648,7 @@ class Dodgeball {
             this.vx = (carrier.vx || 0) * 0.35 + Math.cos(dropAngle) * 28 + perpX * 72;
             this.vy = (carrier.vy || 0) * 0.35 + Math.sin(dropAngle) * 28 + perpY * 72;
             this.spinSpeed = sideSign * 2.2;
+            this.syncFloorDepth();
 
             if (carrier) {
                 carrier.lastThrownDodgeball = null;
@@ -496,6 +678,8 @@ class Dodgeball {
             carrier._dbRetreatingFromCenterline = false;
             carrier.isDashing = false;
             carrier.dashTimer = 0;
+            carrier._hasAdvDashVector = false;
+            carrier._dashAlignMulti = 1.0;
             carrier.isBoosting = false;
             carrier.dodgeballThrowAnimTimer = 0.0;
             carrier.dodgeballThrowAnimStrength = 0.0;
@@ -555,6 +739,7 @@ class Dodgeball {
         this._overrideSpeedBall = undefined;
         const speedThreshold = (typeof DODGEBALL_SPEEDBALL_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_THRESHOLD : 1400;
         this._isSpeedBall = (speed >= speedThreshold);
+        this.syncFloorDepth();
 
         // Track thrown ball on all carriers so the energy gauge follows the thrown ball while fading out
         if (carrier) {
@@ -582,6 +767,15 @@ class Dodgeball {
         carrier.dodgeballChargeHoldTimer = 0.0;
         carrier.isDodgeballCharging = false;
         this.chargeHoldTimer = 0.0;
+        this.isChargingHeld = false;
+        this.chargeHoldElapsed = 0.0;
+        this.isCancelDecaying = false;
+        this.cancelDecayStartCharge = 0.0;
+        this.cancelDecayElapsed = 0.0;
+        this.chargeDepleted = false;
+        this._suppressReleaseThrow = false;
+        this._chargeSteppedByCarrier = false;
+        this.spinCharge = 0.0;
         carrier._dbPickupX = undefined;
         carrier._dbPickupY = undefined;
         carrier._dbRetreatingFromCenterline = false;
@@ -608,6 +802,10 @@ class Dodgeball {
 
         if (dashStrength > 0.02) {
             carrier.isDashing = true;
+            carrier._hasAdvDashVector = false;
+            carrier._dashAlignMulti = 1.0;
+            carrier._dashDirX = Math.cos(carrier.angle);
+            carrier._dashDirY = Math.sin(carrier.angle);
             const baseDuration = (typeof advDashDuration !== 'undefined') ? advDashDuration : 0.38;
             carrier.dashTimer = baseDuration * (0.45 + 0.55 * dashStrength);
             carrier.dashWindupTimer = 0;
@@ -747,8 +945,16 @@ class Dodgeball {
                 this.spinCharge = 0;
                 this.hasTouchedGround = true;
                 this.wasHighElev = false;
+                this.syncFloorDepth();
                 this.clearHeldTrail();
                 return;
+            }
+
+            // Step hold-to-charge state machine when update() is called directly without carrier physics driving it
+            if (this._chargeSteppedByCarrier) {
+                this._chargeSteppedByCarrier = false;
+            } else if (this.isChargingHeld || this.isCancelDecaying) {
+                this.stepChargeState(dt, Boolean(this.isChargingHeld), false);
             }
 
             // Snap to carrier tusk tip
@@ -756,8 +962,9 @@ class Dodgeball {
             this.x = tusk.tipX;
             this.y = tusk.tipY;
             this.rotation = this.carrier.angle;
-            // Record real world-space curved trail while charge is yellow+ and whale is spinning
-            this.stepHeldTrail(dt, Boolean((this.spinCharge || 0) > 0.50 && this._dbIsSpinningFast));
+            // Record real world-space curved trail while charge is yellow+ and actively charging/cancelling
+            this.stepHeldTrail(dt, Boolean((this.spinCharge || 0) > 0.50 && (this.isChargingHeld || this.isCancelDecaying)));
+            this.floorDepth = 0;
             return;
         }
 
@@ -779,11 +986,9 @@ class Dodgeball {
 
             const curSpeed = Math.hypot(this.vx, this.vy);
 
-            // Update speedBall status dynamically:
-            // "gives balls 'speedBall' status, this status is given if the ball is going very fast."
-            // "New rule, a speedball must fall under 800 px/s to lose its speedball status"
+            // Update speedBall status dynamically: same threshold to gain and lose speedball status
             const speedThreshold = (typeof DODGEBALL_SPEEDBALL_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_THRESHOLD : 1400;
-            const dropThreshold = (typeof DODGEBALL_SPEEDBALL_DROP_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_DROP_THRESHOLD : 800;
+            const dropThreshold = (typeof DODGEBALL_SPEEDBALL_DROP_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_DROP_THRESHOLD : speedThreshold;
             if (curSpeed >= speedThreshold) {
                 this._isSpeedBall = true;
             } else if (curSpeed < dropThreshold) {
@@ -972,7 +1177,10 @@ class Dodgeball {
         }
 
         // 5. Whale Collisions
-        if (typeof entities === 'undefined' || !entities || entities.length === 0) return;
+        if (typeof entities === 'undefined' || !entities || entities.length === 0) {
+            this.syncFloorDepth();
+            return;
+        }
 
         // A. FIRED State Combat Collisions
         if (this.state === 'FIRED') {
@@ -1033,6 +1241,13 @@ class Dodgeball {
                                 held.state = 'NEUTRAL';
                                 held.team = 0;
                                 held.spinCharge = 0.0;
+                                held.isChargingHeld = false;
+                                held.chargeHoldElapsed = 0.0;
+                                held.isCancelDecaying = false;
+                                held.cancelDecayStartCharge = 0.0;
+                                held.cancelDecayElapsed = 0.0;
+                                held.chargeDepleted = false;
+                                held._chargeSteppedByCarrier = false;
                                 held.chargeTier = 'GREEN';
                                 held.isSpeedBall = false;
                                 held.vx = this.vx * 0.40;
@@ -1485,5 +1700,6 @@ class Dodgeball {
                 }
             }
         }
+        this.syncFloorDepth();
     }
 }

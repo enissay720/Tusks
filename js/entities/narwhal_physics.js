@@ -12,6 +12,10 @@ const _advIntentScratch = {
 
 Narwhal.prototype.update = function(dt) {
     this.updateTick = (this.updateTick || 0) + 1;
+    if (this.hitstopFrames > 0) {
+        this.hitstopFrames--;
+        return;
+    }
     if (this.isRobo && (typeof this.fuel !== 'number' || typeof this.maxFuel !== 'number')) {
         this.makeRobo();
     }
@@ -137,10 +141,14 @@ Narwhal.prototype.update = function(dt) {
             const isAdvMode = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.isAdvancedControlMode === 'function')
                 ? MovementSystem.isAdvancedControlMode()
                 : (typeof controlMode !== 'undefined' && controlMode === 'advanced');
+            const _hasMouseHist = Boolean(inp && inp.mouseX !== null);
+            const _mouseAimLive = _hasMouseHist
+                ? Boolean(typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive())
+                : Boolean(typeof mouse !== 'undefined' && mouse && Number.isFinite(mouse.x) && Number.isFinite(mouse.y));
             const useAdvMoveLook = Boolean(
                 isAdvMode && inp && (
-                    inp.activeDevice === 'gamepad'
-                    || (typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && !InputManager.isMouseAimActive())
+                    (inp.activeDevice === 'gamepad' && inp.connected)
+                    || !_mouseAimLive
                     || (!this.heldDodgeball && inp.cursorAlpha !== undefined && inp.cursorAlpha <= 0.0)
                 )
             );
@@ -280,78 +288,65 @@ Narwhal.prototype.update = function(dt) {
         this._inkAvoidTimer = Math.max(0, this._inkAvoidTimer - dt);
     }
 
-    // Dodgeball spin-charge & HUD force bar telemetry
+    // Dodgeball hold-to-charge, overhold decay, cancel decay & HUD force bar telemetry
     if (this.ballPickupTimer > 0) {
         this.ballPickupTimer = Math.max(0, this.ballPickupTimer - dt);
     }
+    const _dbInpState = (this.isPlayer && typeof InputManager !== 'undefined' && InputManager && InputManager.state)
+        ? InputManager.state
+        : null;
     if (this.isPlayer && this.requireNewClickToThrow) {
-        if (typeof isInputDashing !== 'undefined' && !isInputDashing) {
+        const anyChargeHeld = _dbInpState ? Boolean(_dbInpState.chargePressed) : (typeof isInputDashing !== 'undefined' && isInputDashing);
+        if (!anyChargeHeld) {
             this.requireNewClickToThrow = false;
         }
     }
 
     if (this.heldDodgeball) {
+        const ball = this.heldDodgeball;
         this._dbHudAnimElapsed = (this._dbHudAnimElapsed || 0) + dt;
-        if (this.lastDodgeballAngle === undefined) this.lastDodgeballAngle = this.angle;
-        const normAngDiff = (typeof normalizeAngle === 'function')
-            ? normalizeAngle(this.angle - this.lastDodgeballAngle)
-            : (this.angle - this.lastDodgeballAngle);
-        const dAng = Math.abs(normAngDiff);
-        const angularSpeed = dt > 0 ? (dAng / dt) : 0;
         this.lastDodgeballAngle = this.angle;
 
-        // In Advanced Mode, Right Stick or active mouse aiming charges the held dodgeball (Left Stick / WASD-only turning does not).
-        const _dbAdvInp = (this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode() && typeof InputManager !== 'undefined' && InputManager)
-            ? InputManager.state
-            : null;
-        const _dbMouseAimCharging = Boolean(
-            _dbAdvInp && _dbAdvInp.activeDevice === 'kbm'
-            && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive()
-        );
-        const _canSpinCharge = _dbAdvInp ? ((_dbAdvInp.aimMag || 0) > 0.001 || _dbMouseAimCharging) : true;
-
-        // Tight fast spinning threshold
-        if (_canSpinCharge && angularSpeed >= 1.8) {
-            const spinIntensity = Math.min(1.0, (angularSpeed - 1.8) / 4.2);
-            this.heldDodgeball.spinCharge = Math.min(1.0, this.heldDodgeball.spinCharge + (0.35 + 0.65 * spinIntensity) * dt * 0.85);
-            this.dodgeballBarFade = Math.min(1.0, (this.dodgeballBarFade || 0) + dt / 0.35);
-            this.isDodgeballCharging = true;
-            const holdDuration = (typeof DODGEBALL_CHARGE_HOLD_DURATION !== 'undefined') ? DODGEBALL_CHARGE_HOLD_DURATION : 0.5;
-            this.dodgeballChargeHoldTimer = holdDuration;
-            if (this.heldDodgeball) this.heldDodgeball.chargeHoldTimer = holdDuration;
-        } else {
-            this.isDodgeballCharging = false;
-            if (this.dodgeballChargeHoldTimer === undefined) this.dodgeballChargeHoldTimer = 0;
-            if (this.heldDodgeball && this.heldDodgeball.chargeHoldTimer !== undefined && this.heldDodgeball.chargeHoldTimer > this.dodgeballChargeHoldTimer) {
-                this.dodgeballChargeHoldTimer = this.heldDodgeball.chargeHoldTimer;
-            }
-            if (this.dodgeballChargeHoldTimer > 0) {
-                // Energy bar keeps its charge for 0.5 seconds longer until it starts losing charge
-                if (dt <= this.dodgeballChargeHoldTimer) {
-                    this.dodgeballChargeHoldTimer -= dt;
-                    if (this.heldDodgeball) this.heldDodgeball.chargeHoldTimer = this.dodgeballChargeHoldTimer;
-                } else {
-                    const excessDt = dt - this.dodgeballChargeHoldTimer;
-                    this.dodgeballChargeHoldTimer = 0;
-                    if (this.heldDodgeball) this.heldDodgeball.chargeHoldTimer = 0;
-                    this.heldDodgeball.spinCharge = Math.max(0.0, this.heldDodgeball.spinCharge - excessDt * 0.75);
-                    if (this.heldDodgeball.spinCharge <= 0.02) {
-                        this.dodgeballBarFade = Math.max(0.0, (this.dodgeballBarFade || 0) - excessDt / 0.8);
-                    }
-                }
+        let holdActive = false;
+        let cancelTriggered = false;
+        if (this.isPlayer) {
+            if (_dbInpState) {
+                holdActive = Boolean(_dbInpState.chargePressed && !this.requireNewClickToThrow && !this.isDead);
+                cancelTriggered = Boolean(_dbInpState.cancelChargeJustPressed || _dbInpState.cancelChargePressed);
             } else {
-                // Stopped spinning and 0.5s hold timer expired: charge drops and bar fades out cleanly
-                this.heldDodgeball.spinCharge = Math.max(0.0, this.heldDodgeball.spinCharge - dt * 0.75);
-                if (this.heldDodgeball.spinCharge <= 0.02) {
-                    this.dodgeballBarFade = Math.max(0.0, (this.dodgeballBarFade || 0) - dt / 0.8);
-                }
+                holdActive = Boolean(typeof isInputDashing !== 'undefined' && isInputDashing && !this.requireNewClickToThrow && !this.isDead);
+                cancelTriggered = false;
             }
+        } else {
+            holdActive = Boolean(this._dbHoldCharge && !this.isDead);
+            cancelTriggered = Boolean(this._dbCancelCharge);
+            this._dbCancelCharge = false;
         }
-        // Mark active fast spin for Dodgeball.stepHeldTrail() (world-space curved trail once charge > 0.50)
-        const isSpinningFastForDb = Boolean(angularSpeed >= 1.8);
-        this.heldDodgeball._dbIsSpinningFast = isSpinningFastForDb;
-        this.heldDodgeball._heldTrailEmitting = Boolean(this.heldDodgeball.spinCharge > 0.50 && isSpinningFastForDb);
-        this._lastTrackedDbCharge = this.heldDodgeball.spinCharge || 0;
+
+        // Latch cancel/depleted state BEFORE stepChargeState clears it on the release frame
+        this._dbWasCancelOrDepleted = Boolean(ball.isCancelDecaying || ball.chargeDepleted || ball._suppressReleaseThrow);
+
+        if (typeof ball.stepChargeState === 'function') {
+            ball.stepChargeState(dt, holdActive, cancelTriggered);
+            ball._chargeSteppedByCarrier = true;
+        }
+        // If cancel was triggered on this exact tick, ensure release throw is suppressed
+        if (ball.isCancelDecaying || ball.chargeDepleted || ball._suppressReleaseThrow) {
+            this._dbWasCancelOrDepleted = true;
+        }
+
+        const curCharge = Math.max(0, Math.min(1.0, ball.spinCharge || 0));
+        this.isDodgeballCharging = Boolean(ball.isChargingHeld && !ball.isCancelDecaying);
+        this.dodgeballChargeHoldTimer = ball.chargeHoldElapsed || 0.0;
+        if (this.isDodgeballCharging || ball.isCancelDecaying || curCharge > 0.01) {
+            this.dodgeballBarFade = Math.min(1.0, (this.dodgeballBarFade || 0) + dt / 0.25);
+        } else {
+            this.dodgeballBarFade = Math.max(0.0, (this.dodgeballBarFade || 0) - dt / 0.45);
+        }
+
+        ball._dbIsSpinningFast = false;
+        ball._heldTrailEmitting = Boolean(curCharge > 0.50 && (ball.isChargingHeld || ball.isCancelDecaying));
+        this._lastTrackedDbCharge = curCharge;
     } else if (this.dodgeballBarFade > 0) {
         // After firing or releasing: energy bar follows thrown ball and fades out 30% faster (2.6/s vs 2.0/s)
         this.isDodgeballCharging = false;
@@ -704,9 +699,13 @@ Narwhal.prototype.update = function(dt) {
             this._advIsBacktracking = advIntent.isBacktracking;
             this._advIsClassicSteer = advIntent.isClassicSteer;
 
+            const _hasMouseAimHist = Boolean(inp && inp.mouseX !== null);
+            const _mouseAimSteerOk = _hasMouseAimHist
+                ? Boolean(inp.activeDevice === 'kbm' && typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive())
+                : Boolean(inp && !(inp.activeDevice === 'gamepad' && inp.connected));
             if (advIntent.hasAim) {
                 this.targetAngle = advIntent.aimAngle;
-            } else if (inp && inp.activeDevice === 'kbm' && typeof InputManager !== 'undefined' && InputManager && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive() && (Boolean(this.heldDodgeball) || inp.cursorAlpha === undefined || inp.cursorAlpha > 0.0) && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
+            } else if (_mouseAimSteerOk && (Boolean(this.heldDodgeball) || !inp || inp.cursorAlpha === undefined || inp.cursorAlpha > 0.0) && typeof mouse !== 'undefined' && typeof camera !== 'undefined') {
                 this.targetAngle = angleBetween(this.x, this.y, mouse.x + camera.x, mouse.y + camera.y);
             } else if (advIntent.hasMove) {
                 // Smoothly realign head and body to Left Stick when Right Stick is released
@@ -732,7 +731,7 @@ Narwhal.prototype.update = function(dt) {
             this.targetAngle = angleBetween(this.x, this.y, worldMouseX, worldMouseY);
         }
 
-        const isAdvGamepad = Boolean(isAdvPlayer && inp && inp.activeDevice === 'gamepad');
+        const isAdvGamepad = Boolean(isAdvPlayer && inp && inp.activeDevice === 'gamepad' && inp.connected);
         const effectiveDashPressed = isAdvPlayer ? Boolean(isInputDashing || advIntent.dashPressed) : Boolean(isInputDashing); // LT / Space / LMB = Boost / Dash
         const effectiveUsePressed = isAdvPlayer ? Boolean(advIntent.primaryPressed) : false; // RT = Use / Shoot
         const effectiveRetractPressed = isAdvPlayer ? Boolean(isInputRetracting || advIntent.secondaryPressed) : Boolean(isInputRetracting);
@@ -977,20 +976,54 @@ Narwhal.prototype.update = function(dt) {
             }
         } else {
             if (isAdvGamepad && this.heldDodgeball) {
-                // Dodgeball on Gamepad: RT shoots/throws ball, LT boosts/dashes without throwing!
-                if (effectiveUsePressed && !this._prevRtDown && !this.isDead) {
-                    this.throwHeldDodgeball();
+                // Dodgeball on Gamepad: Hold RT to charge, release RT to throw, press LB to cancel charge, LT/A dashes without throwing!
+                const rtDownNow = Boolean(inp && inp.rtPressed);
+                const lbCancelNow = Boolean(inp && (inp.lbPressed || inp.cancelChargeJustPressed));
+                if (this._prevRtDown && !rtDownNow && !this.isDead && !this.requireNewClickToThrow) {
+                    const b = this.heldDodgeball;
+                    if (!b.isCancelDecaying && !b.chargeDepleted && !b._suppressReleaseThrow && !this._dbWasCancelOrDepleted) {
+                        this.throwHeldDodgeball();
+                    } else {
+                        b.chargeDepleted = false;
+                        if (!b.isCancelDecaying) {
+                            b._suppressReleaseThrow = false;
+                        }
+                    }
                 }
-                this._prevRtDown = effectiveUsePressed;
-                if (effectiveDashPressed && this.rmbDashBufferTimer <= 0) {
+                this._dbWasCancelOrDepleted = false;
+                this._prevRtDown = rtDownNow;
+                // Do not dash if LB is being pressed purely to cancel dodgeball charge
+                const padNonCancelDash = Boolean(effectiveDashPressed && !(lbCancelNow && (this.heldDodgeball.isCancelDecaying || this.heldDodgeball.spinCharge > 0 || this.heldDodgeball.isChargingHeld)));
+                if (padNonCancelDash && this.rmbDashBufferTimer <= 0) {
                     this.dash(true);
                 }
             } else {
-                if (isAdvPlayer && this.heldDodgeball && effectiveUsePressed && !this._prevRtDown && !this.isDead) {
-                    this.throwHeldDodgeball();
+                const hadHeldBallAtInput = Boolean(this.heldDodgeball);
+                const chargeHeldNow = inp
+                    ? Boolean(inp.chargePressed)
+                    : Boolean(effectiveUsePressed || (typeof isInputDashing !== 'undefined' && isInputDashing));
+                if (!effectiveDashPressed && !chargeHeldNow) {
+                    this._dbThrowDashLock = false;
                 }
-                this._prevRtDown = effectiveUsePressed;
-                if (effectiveDashPressed && this.rmbDashBufferTimer <= 0) {
+                if (this.heldDodgeball && this._prevRtDown && !chargeHeldNow && !this.isDead && !this.requireNewClickToThrow) {
+                    const b = this.heldDodgeball;
+                    if (!b.isCancelDecaying && !b.chargeDepleted && !b._suppressReleaseThrow && !this._dbWasCancelOrDepleted) {
+                        if (this.throwHeldDodgeball() && !isAdvGamepad) {
+                            this._dbThrowDashLock = true;
+                        }
+                    } else {
+                        b.chargeDepleted = false;
+                        if (!b.isCancelDecaying) {
+                            b._suppressReleaseThrow = false;
+                        }
+                    }
+                }
+                this._dbWasCancelOrDepleted = false;
+                this._prevRtDown = chargeHeldNow;
+                // ball.launch() already handles the charge-correlated throw dash (and skips dashing for 0-charge drops).
+                // Suppress extra LMB dash only while holding/charging/releasing a dodgeball so LMB still dashes normally when unarmed.
+                const suppressAdvKbmBallDash = Boolean(isAdvPlayer && !isAdvGamepad && (hadHeldBallAtInput || this._dbThrowDashLock));
+                if (effectiveDashPressed && this.rmbDashBufferTimer <= 0 && !suppressAdvKbmBallDash) {
                     this.dash(Boolean(isAdvGamepad && this.heldDodgeball));
                 }
             }
@@ -1028,12 +1061,23 @@ Narwhal.prototype.update = function(dt) {
                 this.angularVelocity = turnDelta / dt;
             }
         }
+        // Apply decaying passive collision torque spin on top of player facing so impacts visibly tilt/spin
+        if (Math.abs(this._impactSpinVel || 0) > 0.005) {
+            this.angle = normalizeAngle(this.angle + this._impactSpinVel * dt);
+            this.angularVelocity = (this.angularVelocity || 0) + this._impactSpinVel;
+            this._impactSpinVel *= Math.exp(-5.5 * dt);
+            if (Math.abs(this._impactSpinVel) <= 0.005) this._impactSpinVel = 0;
+        }
     } else {
         this._advMoveActive = false;
+        this._advMoveMag = 0;
         this._advIsPivoting = false;
         this._advIsStrafing = false;
         this._advIsBacktracking = false;
-        this._hasAdvDashVector = false;
+        this._advIsClassicSteer = false;
+        if (!this.isDashing && !this.isRetracting) {
+            this._hasAdvDashVector = false;
+        }
         this.updateAI(dt);
 
         if (!this._isEvacuatingMine && (this.isRobo || (this.archetype && (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER')))) {
@@ -1041,14 +1085,7 @@ Narwhal.prototype.update = function(dt) {
         }
 
         if (!this.isNoAI && this.disorientTimer <= 0 && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
-            if (this.isDodgeballAI && this.heldDodgeball && this._dbOffenseState === 'SPIN') {
-                const spinDir = (this._dbSpinDir !== undefined) ? this._dbSpinDir : 1;
-                const targetSpinSpeed = spinDir * 6.8;
-                const curAngVel = this.angularVelocity || 0;
-                const spinRamp = Math.min(1.0, 12.0 * dt);
-                this.angularVelocity = curAngVel + (targetSpinSpeed - curAngVel) * spinRamp;
-                this.angle = normalizeAngle(this.angle + this.angularVelocity * dt);
-            } else {
+            {
                 let diff = normalizeAngle(this.targetAngle - this.angle);
                 if (Math.abs(diff) > 0.45 && !this.isRobo && !this.isMothership && !this.isDodgeballAI) {
                     diff += Math.sign(diff) * (0.22 + (Math.random() - 0.5) * 0.08);
@@ -1068,6 +1105,11 @@ Narwhal.prototype.update = function(dt) {
                     this.angle = normalizeAngle(this.angle + this.angularVelocity * dt);
                 }
             }
+        } else if (Math.abs(this.angularVelocity || 0) > 0.005) {
+            // Passive / no-AI / dazed whales integrate and damp external collision angular impulse
+            this.angle = normalizeAngle(this.angle + this.angularVelocity * dt);
+            this.angularVelocity *= Math.exp(-4.6 * dt);
+            if (Math.abs(this.angularVelocity) <= 0.005) this.angularVelocity = 0;
         }
     }
 
@@ -1222,13 +1264,13 @@ Narwhal.prototype.update = function(dt) {
         this.vy = 0;
         this.isDashing = false;
         this.dashWindupTimer = 0;
-    } else if (this.isPlayer && this._advMoveActive && this.isRetracting && this._hasAdvDashVector && !isPlayerRoboProtecting) {
+    } else if (this._advMoveActive && this.isRetracting && this._hasAdvDashVector && !isPlayerRoboProtecting) {
         const revMulti = (this._dashAlignMulti !== undefined) ? this._dashAlignMulti : 1.0;
         const revDashThrust = advDashThrust * factionDashMulti * revMulti * this.speedMulti * globalBaseSpeed * dynamicHealingMulti * factionAccelMulti * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti;
         this.vx += (this._dashDirX || -Math.cos(this.angle)) * revDashThrust * dt;
         this.vy += (this._dashDirY || -Math.sin(this.angle)) * revDashThrust * dt;
     } else if (!this.isRetracting && !this.isNoAI && !isPlayerRoboProtecting) {
-        if (this.isPlayer && this._advMoveActive) {
+        if (this._advMoveActive) {
             if (this.isDashing) {
                 const useClassicFwd = !this._hasAdvDashVector;
                 const ddx = useClassicFwd ? Math.cos(this.angle) : (this._dashDirX !== undefined ? this._dashDirX : Math.cos(this.angle));

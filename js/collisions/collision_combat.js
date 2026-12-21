@@ -26,25 +26,145 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 : lineIntersect(tuskA.rootX, tuskA.rootY, tuskA.tipX, tuskA.tipY, tuskB.rootX, tuskB.rootY, tuskB.tipX, tuskB.tipY);
 
             if (hit) {
-                if (typeof sfx !== 'undefined' && sfx) {
-                    if (typeof sfx.playClashAt === 'function') sfx.playClashAt(hit.x, hit.y);
-                    else if (typeof sfx.playClash === 'function') sfx.playClash();
+                // Separation normal (a -> b) & relative closing velocity along collision axis
+                const sepDx = b.x - a.x;
+                const sepDy = b.y - a.y;
+                const sepLen = Math.max(0.001, Math.hypot(sepDx, sepDy));
+                const sepNx = sepDx / sepLen;
+                const sepNy = sepDy / sepLen;
+                const relClosing = (a.vx - b.vx) * sepNx + (a.vy - b.vy) * sepNy;
+
+                // Prevent phantom multi-frame re-clash:
+                // 1) while overlapping tusks are already separating from knockback, OR
+                // 2) immediately after one whale was dazed by the pair's recent clash
+                const alreadyDazedPair = (a.disorientTimer > 0 || b.disorientTimer > 0) &&
+                    (a.tuskClashFxCooldown > 0 && b.tuskClashFxCooldown > 0);
+                if (!a.isDashing && !b.isDashing && (relClosing < -5 || alreadyDazedPair)) {
+                    const hasDensitySep = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled);
+                    const mA = (hasDensitySep && typeof a.getDensity === 'function') ? a.getDensity() : 1.0;
+                    const mB = (hasDensitySep && typeof b.getDensity === 'function') ? b.getDensity() : 1.0;
+                    const totM = Math.max(0.001, mA + mB);
+                    const sepDist = 3.5;
+                    a.x -= sepNx * sepDist * (mB / totM);
+                    a.y -= sepNy * sepDist * (mB / totM);
+                    b.x += sepNx * sepDist * (mA / totM);
+                    b.y += sepNy * sepDist * (mA / totM);
+                    continue;
                 }
 
-                // 1. Calculate speeds and total impact closing velocity
+                // 1. Compute Kinetic Energy for each whale: E_k = speed * mass * tuskRotationalForce
+                const cutSpeedThresh = Math.max(1, (typeof sliceSpeedThresholdSetting !== 'undefined' ? sliceSpeedThresholdSetting : 220) * (typeof globalBaseSpeed !== 'undefined' ? globalBaseSpeed : 1.0));
+                const cutThreshold = cutSpeedThresh; // Baseline energy required to cut a standard segment (mass=1, rotForce=1)
+
                 const speedA = Math.hypot(a.vx, a.vy);
                 const speedB = Math.hypot(b.vx, b.vy);
                 const relVx = a.vx - b.vx;
                 const relVy = a.vy - b.vy;
                 const totalImpactSpeed = Math.max(80, Math.hypot(relVx, relVy));
 
-                // Trigger tusk clash slipstream crescent surge on both whales on collision (active for 2 seconds)
-                a.clashSurgeTimer = 2.0;
-                b.clashSurgeTimer = 2.0;
+                // Exclude retreating/recoil velocity moving away from the contact point from offensive E_k
+                const toHitAX = hit.x - a.x;
+                const toHitAY = hit.y - a.y;
+                const toHitALen = Math.max(0.001, Math.hypot(toHitAX, toHitAY));
+                const towardHitA = (a.vx * toHitAX + a.vy * toHitAY) / toHitALen;
+
+                const toHitBX = hit.x - b.x;
+                const toHitBY = hit.y - b.y;
+                const toHitBLen = Math.max(0.001, Math.hypot(toHitBX, toHitBY));
+                const towardHitB = (b.vx * toHitBX + b.vy * toHitBY) / toHitBLen;
+
+                // Dazed whales and non-dashing whales moving away from the contact contribute zero offensive speed
+                const effSpeedA = (a.disorientTimer > 0) ? 0 : (a.isDashing ? Math.max(speedA, cutSpeedThresh) : (towardHitA >= -5 ? speedA : 0));
+                const effSpeedB = (b.disorientTimer > 0) ? 0 : (b.isDashing ? Math.max(speedB, cutSpeedThresh) : (towardHitB >= -5 ? speedB : 0));
+
+                const hasDensity = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled);
+                const massA = (hasDensity && typeof a.getDensity === 'function') ? a.getDensity() : 1.0;
+                const massB = (hasDensity && typeof b.getDensity === 'function') ? b.getDensity() : 1.0;
+
+                // Dazed whales tumbling from prior knockback do not gain offensive rotational E_k bonus
+                const angVelA = (a.disorientTimer > 0) ? 0 : Math.abs(a.angularVelocity || 0);
+                const angVelB = (b.disorientTimer > 0) ? 0 : Math.abs(b.angularVelocity || 0);
+                const tuskRotForceA = 1.0 + Math.min(2.5, angVelA * ((a.tuskLength || 52) / 52.0) * 0.35);
+                const tuskRotForceB = 1.0 + Math.min(2.5, angVelB * ((b.tuskLength || 52) / 52.0) * 0.35);
+
+                const ekA = effSpeedA * massA * tuskRotForceA;
+                const ekB = effSpeedB * massB * tuskRotForceB;
+                const impactEnergy = Math.max(ekA, ekB);
+
                 if (typeof a.triggerReflexBlink === 'function') a.triggerReflexBlink(0.2);
                 if (typeof b.triggerReflexBlink === 'function') b.triggerReflexBlink(0.2);
+
+                // Combat Hit Gating: neither whale meets the segment-cut threshold -> pure elastic/positional separation
+                const isCombatHit = (a.isDashing || ekA >= cutThreshold) || (b.isDashing || ekB >= cutThreshold);
+                if (!isCombatHit) {
+                    const sepAng = Math.atan2(b.y - a.y, b.x - a.x);
+                    const nx = Math.cos(sepAng);
+                    const ny = Math.sin(sepAng);
+                    const totalMass = Math.max(0.001, massA + massB);
+                    const shareA = massB / totalMass;
+                    const shareB = massA / totalMass;
+                    const sepDist = 3.5;
+
+                    a.x -= nx * sepDist * shareA;
+                    a.y -= ny * sepDist * shareA;
+                    b.x += nx * sepDist * shareB;
+                    b.y += ny * sepDist * shareB;
+
+                    const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+                    if (vn < 0) {
+                        const imp = -vn * 1.15;
+                        const dvAx = -nx * imp * shareA;
+                        const dvAy = -ny * imp * shareA;
+                        const dvBx = nx * imp * shareB;
+                        const dvBy = ny * imp * shareB;
+                        a.vx += dvAx;
+                        a.vy += dvAy;
+                        b.vx += dvBx;
+                        b.vy += dvBy;
+                        if (typeof a.applyCollisionTorque === 'function') a.applyCollisionTorque(hit.x, hit.y, dvAx, dvAy, 2.4);
+                        if (typeof b.applyCollisionTorque === 'function') b.applyCollisionTorque(hit.x, hit.y, dvBx, dvBy, 2.4);
+                    } else {
+                        const nudge = 18;
+                        a.vx -= nx * nudge * shareA;
+                        a.vy -= ny * nudge * shareA;
+                        b.vx += nx * nudge * shareB;
+                        b.vy += ny * nudge * shareB;
+                        if (typeof a.applyCollisionTorque === 'function') a.applyCollisionTorque(hit.x, hit.y, -nx * nudge * shareA, -ny * nudge * shareA, 2.0);
+                        if (typeof b.applyCollisionTorque === 'function') b.applyCollisionTorque(hit.x, hit.y, nx * nudge * shareB, ny * nudge * shareB, 2.0);
+                    }
+
+                    // Physical contact electric SFX still fires when touching a robo tusk
+                    if ((a.isRobo || b.isRobo) && electricEffectEnabled) {
+                        if (typeof sfx !== 'undefined' && sfx && typeof sfx.playElectricZapAt === 'function') {
+                            sfx.playElectricZapAt(hit.x, hit.y, 1.0, true);
+                        }
+                    }
+                    continue;
+                }
+
+                if (typeof sfx !== 'undefined' && sfx) {
+                    if (typeof sfx.playClashAt === 'function') sfx.playClashAt(hit.x, hit.y);
+                    else if (typeof sfx.playClash === 'function') sfx.playClash();
+                }
+
+                // Trigger tusk clash slipstream crescent surge on both whales on combat collision (active for 2 seconds)
+                a.clashSurgeTimer = 2.0;
+                b.clashSurgeTimer = 2.0;
                 if (typeof a.updateSlashHistory === 'function') a.updateSlashHistory(0.016, true);
                 if (typeof b.updateSlashHistory === 'function') b.updateSlashHistory(0.016, true);
+
+                // Compute unit tusk vectors for FX classification & orientation
+                const tAx = tuskA.tipX - tuskA.rootX;
+                const tAy = tuskA.tipY - tuskA.rootY;
+                const tALen = Math.max(0.001, Math.hypot(tAx, tAy));
+                const dirAX = tAx / tALen;
+                const dirAY = tAy / tALen;
+
+                const tBx = tuskB.tipX - tuskB.rootX;
+                const tBy = tuskB.tipY - tuskB.rootY;
+                const tBLen = Math.max(0.001, Math.hypot(tBx, tBy));
+                const dirBX = tBx / tBLen;
+                const dirBY = tBy / tBLen;
 
                 // Debounce clash FX per whale pair to strictly eliminate duplicate multi-frame stacking (only 1 strike FX per clash)
                 const canSpawnClashFX = (!a.tuskClashFxCooldown || a.tuskClashFxCooldown <= 0) && (!b.tuskClashFxCooldown || b.tuskClashFxCooldown <= 0);
@@ -68,15 +188,32 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         ));
                     }
 
-                    // Dedicated Tusk-to-Tusk Collision Strike FX: Swooping crescent like the Nike logo with motion trail (lasts 1.4s, exactly 1 rendered)
+                    // Select Tusk Combat FX Category ('slice', 'clash', or 'bash'), Variant, and Power Scale (max 1.0x)
                     const fnClashStrikeFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnTuskClashStrikeFX === 'function')
                         ? globalThis.spawnTuskClashStrikeFX
                         : (typeof window !== 'undefined' && typeof window.spawnTuskClashStrikeFX === 'function'
                             ? window.spawnTuskClashStrikeFX
                             : (typeof spawnTuskClashStrikeFX === 'function' ? spawnTuskClashStrikeFX : null));
                     if (fnClashStrikeFX) {
-                        const clashAngle = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI * 0.5;
-                        fnClashStrikeFX(hit.x, hit.y, clashAngle, totalImpactSpeed);
+                        const fnSelectFX = (typeof selectTuskCombatFXType === 'function') ? selectTuskCombatFXType : null;
+                        const fxChoice = fnSelectFX
+                            ? fnSelectFX(dirAX, dirAY, dirBX, dirBY, tuskRotForceA, tuskRotForceB, impactEnergy, cutThreshold)
+                            : { fxType: 'slice', variant: 0, powerScale: Math.max(0.42, Math.min(1.0, impactEnergy / (cutThreshold * 2.6))) };
+
+                        let fxAngle = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI * 0.5;
+                        if (fxChoice.fxType === 'bash') {
+                            // Bash FX runs along the struck (lower-E_k) tusk, perpendicular to the incoming rammer (matches sketch)
+                            fxAngle = (ekA >= ekB) ? Math.atan2(dirBY, dirBX) : Math.atan2(dirAY, dirAX);
+                        } else if (fxChoice.fxType === 'clash') {
+                            // Clash FX wings flare horizontally perpendicular to the converging tusks' bisector (matches sketch)
+                            const bisX = dirAX + dirBX;
+                            const bisY = dirAY + dirBY;
+                            const bisLen = Math.hypot(bisX, bisY);
+                            if (bisLen > 0.05) {
+                                fxAngle = Math.atan2(bisY, bisX) + Math.PI * 0.5;
+                            }
+                        }
+                        fnClashStrikeFX(hit.x, hit.y, fxAngle, totalImpactSpeed, fxChoice);
                     }
 
                     // PixiJS & GSAP Remastered Clash Integration
@@ -85,50 +222,59 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         if (rendererPixi.overlayManager) rendererPixi.overlayManager.triggerShockwave(hit.x, hit.y, 25, 140, 500, 380);
                         if (rendererPixi.particlesManager) rendererPixi.particlesManager.emitSparks(hit.x, hit.y, 16);
                     }
-                    // Physical velocity recoil impulse on both whales (zero-allocation physics response)
+                }
+
+                // Asymmetric Kinetic Energy Knockback Distribution:
+                // Scales purely from each whale's share of total E_k so hitting a stationary whale (ek=0) imparts ZERO knockback to the rammer
+                const totalEk = Math.max(0.001, ekA + ekB);
+                const factorA = (ekB / totalEk) * 2.0;
+                const factorB = (ekA / totalEk) * 2.0;
+
+                if (canSpawnClashFX) {
+                    // Physical velocity recoil impulse scaled by E_k share (zero recoil on attacker vs stationary target)
                     const ang = Math.atan2(b.y - a.y, b.x - a.x);
                     const recoilImpulse = 42;
-                    a.vx -= Math.cos(ang) * recoilImpulse;
-                    a.vy -= Math.sin(ang) * recoilImpulse;
-                    b.vx += Math.cos(ang) * recoilImpulse;
-                    b.vy += Math.sin(ang) * recoilImpulse;
+                    a.vx -= Math.cos(ang) * recoilImpulse * factorA;
+                    a.vy -= Math.sin(ang) * recoilImpulse * factorA;
+                    b.vx += Math.cos(ang) * recoilImpulse * factorB;
+                    b.vy += Math.sin(ang) * recoilImpulse * factorB;
                 }
 
                 const bounceAngleA = Math.atan2(a.y - hit.y, a.x - hit.x);
                 const bounceAngleB = Math.atan2(b.y - hit.y, b.x - hit.x);
 
-                // Asymmetric Dynamic Recoil:
-                // Slower narwhal absorbs more of the total impact velocity recoil
-                const avgSpeed = (speedA + speedB) * 0.5;
-                let speedRatioDiff = 0;
-                if (avgSpeed > 5) {
-                    speedRatioDiff = Math.max(-0.85, Math.min(0.85, (speedA - speedB) / (avgSpeed + 10)));
-                }
-
-                const factorA = Math.max(0.15, Math.min(1.85, 1.0 - speedRatioDiff));
-                const factorB = Math.max(0.15, Math.min(1.85, 1.0 + speedRatioDiff));
-
-                const densA = (typeof a.getDensity === 'function') ? a.getDensity() : 1.0;
-                const densB = (typeof b.getDensity === 'function') ? b.getDensity() : 1.0;
-
-                // Density-weighted Velocity & Momentum Transfer:
-                // Higher density whales inflict more velocity on opponents and resist recoil themselves
-                let massRatioA = 1.0;
-                let massRatioB = 1.0;
-                if (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled) {
-                    const kbExp = Math.max(0.2, Math.min(2.0, (typeof densityKnockbackMulti !== 'undefined' ? densityKnockbackMulti : 1.0)));
-                    massRatioA = Math.max(0.18, Math.min(3.5, Math.pow(densB / densA, kbExp)));
-                    massRatioB = Math.max(0.18, Math.min(3.5, Math.pow(densA / densB, kbExp)));
-                }
-
                 const baseRecoil = (180 + totalImpactSpeed * 0.35) * globalBounce * combatRecoilMulti;
-                const recoilA = baseRecoil * factorA * massRatioA;
-                const recoilB = baseRecoil * factorB * massRatioB;
+                const recoilA = baseRecoil * factorA;
+                const recoilB = baseRecoil * factorB;
 
-                a.vx += Math.cos(bounceAngleA) * recoilA;
-                a.vy += Math.sin(bounceAngleA) * recoilA;
-                b.vx += Math.cos(bounceAngleB) * recoilB;
-                b.vy += Math.sin(bounceAngleB) * recoilB;
+                const dvAx = Math.cos(bounceAngleA) * recoilA;
+                const dvAy = Math.sin(bounceAngleA) * recoilA;
+                const dvBx = Math.cos(bounceAngleB) * recoilB;
+                const dvBy = Math.sin(bounceAngleB) * recoilB;
+
+                a.vx += dvAx;
+                a.vy += dvAy;
+                b.vx += dvBx;
+                b.vy += dvBy;
+
+                // Separate overlapping tusks proportionally to asymmetric knockback share
+                const combatSepDist = 4.0;
+                a.x -= sepNx * combatSepDist * factorA;
+                a.y -= sepNy * combatSepDist * factorA;
+                b.x += sepNx * combatSepDist * factorB;
+                b.y += sepNy * combatSepDist * factorB;
+
+                // Apply rotational collision torque impulse using true relative impact force direction
+                // (using radial bounceAngle = a - hit produces (hit - a) x (a - hit) === 0!)
+                const relSpeedLen = Math.hypot(relVx, relVy);
+                const impNx = (relSpeedLen > 1.0) ? (relVx / relSpeedLen) : sepNx;
+                const impNy = (relSpeedLen > 1.0) ? (relVy / relSpeedLen) : sepNy;
+                if (typeof a.applyCollisionTorque === 'function') {
+                    a.applyCollisionTorque(hit.x, hit.y, -impNx * recoilA, -impNy * recoilA, 1.15);
+                }
+                if (typeof b.applyCollisionTorque === 'function') {
+                    b.applyCollisionTorque(hit.x, hit.y, impNx * recoilB, impNy * recoilB, 1.15);
+                }
 
                 const wasDashingA = a.isDashing;
                 const wasDashingB = b.isDashing;
@@ -143,58 +289,44 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     spawnSiltBurst(b.x, b.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9);
                 }
 
-                // Overhauled Daze System: Exactly 1 narwhal gets dazed in a clash.
-                // If a narwhal is dashing, they are guaranteed NOT to be dazed,
-                // unless the other whale is dashing and has higher total velocity (incorporating density).
-                const effVelA = speedA * densA;
-                const effVelB = speedB * densB;
-
-                let dazedWhale = null;
-                if (wasDashingA && wasDashingB) {
-                    // Both dashing: whale with lower effective velocity gets dazed
-                    if (effVelA > effVelB) {
+                // Revamped Daze Resolution Rules:
+                // - Single-Winner Rule: strictly ONE whale can be dazed (the one with lesser E_k)
+                // - Minimum Threshold: impact energy must be >= 1.5x the segment-cut threshold
+                const dazeThreshold = 1.5 * cutThreshold;
+                if (impactEnergy >= dazeThreshold) {
+                    let dazedWhale = null;
+                    if (ekA > ekB) {
                         dazedWhale = b;
-                    } else if (effVelB > effVelA) {
+                    } else if (ekB > ekA) {
                         dazedWhale = a;
                     } else {
                         dazedWhale = (Math.random() < 0.5) ? a : b;
                     }
-                } else if (wasDashingA && !wasDashingB) {
-                    // A is dashing, B is not: A is guaranteed not to be dazed
-                    dazedWhale = b;
-                } else if (!wasDashingA && wasDashingB) {
-                    // B is dashing, A is not: B is guaranteed not to be dazed
-                    dazedWhale = a;
-                } else {
-                    // Neither is dashing: whale with lower effective velocity gets dazed
-                    if (effVelA > effVelB) {
-                        dazedWhale = b;
-                    } else if (effVelB > effVelA) {
-                        dazedWhale = a;
+
+                    const baseStunA = a.isRobo ? advRoboClashStun : advClashStun;
+                    const baseStunB = b.isRobo ? advRoboClashStun : advClashStun;
+                    const impactScale = Math.max(0.65, Math.min(1.65, totalImpactSpeed / 320));
+                    const dazeReducExp = (typeof densityDazeDurationMulti !== 'undefined') ? densityDazeDurationMulti : 1.0;
+
+                    if (dazedWhale === a) {
+                        const durationScaleA = hasDensity
+                            ? Math.max(0.18, 1.0 / Math.pow(massA, dazeReducExp))
+                            : 1.0;
+                        a.disorientTimer = Math.max(0.06, Math.min(2.0, baseStunA * factorA * impactScale * durationScaleA));
+                        b.disorientTimer = 0;
+                        particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
                     } else {
-                        dazedWhale = (Math.random() < 0.5) ? a : b;
+                        const durationScaleB = hasDensity
+                            ? Math.max(0.18, 1.0 / Math.pow(massB, dazeReducExp))
+                            : 1.0;
+                        b.disorientTimer = Math.max(0.06, Math.min(2.0, baseStunB * factorB * impactScale * durationScaleB));
+                        a.disorientTimer = 0;
+                        particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
                     }
-                }
-
-                const baseStunA = a.isRobo ? advRoboClashStun : advClashStun;
-                const baseStunB = b.isRobo ? advRoboClashStun : advClashStun;
-                const impactScale = Math.max(0.65, Math.min(1.65, totalImpactSpeed / 320));
-                const dazeReducExp = (typeof densityDazeDurationMulti !== 'undefined') ? densityDazeDurationMulti : 1.0;
-
-                if (dazedWhale === a) {
-                    const durationScaleA = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled)
-                        ? Math.max(0.18, 1.0 / Math.pow(densA, dazeReducExp))
-                        : 1.0;
-                    a.disorientTimer = Math.max(0.06, Math.min(2.0, baseStunA * factorA * impactScale * durationScaleA));
-                    b.disorientTimer = 0;
-                    particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
                 } else {
-                    const durationScaleB = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled)
-                        ? Math.max(0.18, 1.0 / Math.pow(densB, dazeReducExp))
-                        : 1.0;
-                    b.disorientTimer = Math.max(0.06, Math.min(2.0, baseStunB * factorB * impactScale * durationScaleB));
+                    // Below 1.5x cut threshold: combat hit registered, but NO whale is dazed
                     a.disorientTimer = 0;
-                    particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
+                    b.disorientTimer = 0;
                 }
 
                 a.dashWindupTimer = 0;
@@ -409,8 +541,14 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         const kbExp = Math.max(0.2, Math.min(2.0, (typeof densityKnockbackMulti !== 'undefined' ? densityKnockbackMulti : 1.0)));
                         pushMulti = Math.max(0.20, Math.min(3.5, Math.pow(densAtk / densVic, kbExp)));
                     }
-                    victim.vx += Math.cos(pushAngle) * 160 * globalBounce * pushMulti;
-                    victim.vy += Math.sin(pushAngle) * 160 * globalBounce * pushMulti;
+                    const pushFx = Math.cos(pushAngle) * 160 * globalBounce * pushMulti;
+                    const pushFy = Math.sin(pushAngle) * 160 * globalBounce * pushMulti;
+                    victim.vx += pushFx;
+                    victim.vy += pushFy;
+                    if (typeof victim.applyCollisionTorque === 'function') {
+                        const hitPt = victim.nodes[Math.min(cutIndex, totalNodes - 1)] || victim;
+                        victim.applyCollisionTorque(hitPt.x, hitPt.y, pushFx, pushFy, 3.0);
+                    }
                     particles.push(_spawnSpark(tusk.tipX, tusk.tipY, (Math.random() - 0.5) * 60, (Math.random() - 0.5) * 60, '#ffffff'));
                     break;
                 }
@@ -555,14 +693,27 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         ));
                     }
 
-                    const fnSliceFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnSliceSwoopFX === 'function')
-                        ? globalThis.spawnSliceSwoopFX
-                        : (typeof window !== 'undefined' && typeof window.spawnSliceSwoopFX === 'function'
-                            ? window.spawnSliceSwoopFX
-                            : (typeof spawnSliceSwoopFX === 'function' ? spawnSliceSwoopFX : null));
-                    if (fnSliceFX) {
-                        const sliceCol = (headNode && headNode.color) ? headNode.color : (victim.color || '#ef4444');
-                        fnSliceFX(headNode.x, headNode.y, attacker.angle, sliceCol, false, 2, attackerSpeed);
+                    const fnSplatterFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnBodyMatterSplatterFX === 'function')
+                        ? globalThis.spawnBodyMatterSplatterFX
+                        : (typeof window !== 'undefined' && typeof window.spawnBodyMatterSplatterFX === 'function'
+                            ? window.spawnBodyMatterSplatterFX
+                            : (typeof spawnBodyMatterSplatterFX === 'function' ? spawnBodyMatterSplatterFX : null));
+                    const sliceCol = (headNode && headNode.color) ? headNode.color : (victim.color || '#ef4444');
+                    if (fnSplatterFX) {
+                        fnSplatterFX(headNode.x, headNode.y, attacker.angle, sliceCol, attacker.vx, attacker.vy, attackerSpeed, { isMechanical: isRoboVictim });
+                    }
+                    const fnSegCutFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnSegmentCutCombatFX === 'function')
+                        ? globalThis.spawnSegmentCutCombatFX
+                        : (typeof window !== 'undefined' && typeof window.spawnSegmentCutCombatFX === 'function'
+                            ? window.spawnSegmentCutCombatFX
+                            : (typeof spawnSegmentCutCombatFX === 'function' ? spawnSegmentCutCombatFX : null));
+                    if (fnSegCutFX) {
+                        const vHeadAng = (headNode && headNode.angle !== undefined) ? headNode.angle : (victim.angle || 0);
+                        const rotAtk = 1.0 + Math.min(2.5, Math.abs(attacker.angularVelocity || 0) * ((attacker.tuskLength || 52) / 52.0) * 0.35);
+                        const rotVic = 1.0 + Math.min(2.5, Math.abs(victim.angularVelocity || 0) * 0.25);
+                        const cutThresh = Math.max(1, sliceSpeedThresholdSetting * globalBaseSpeed);
+                        const fallbackAng = Math.atan2(headNode.y - attacker.y, headNode.x - attacker.x) + Math.PI * 0.5;
+                        fnSegCutFX(headNode.x, headNode.y, attacker.angle, Math.cos(vHeadAng), Math.sin(vHeadAng), rotAtk, rotVic, attackerSpeed, sliceCol, cutThresh, fallbackAng);
                     }
 
                     attacker.addKill();
@@ -650,15 +801,43 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     break;
                 }
 
-                // Swooping sliding motion particle FX with the color of the segment being sliced
-                const fnSliceFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnSliceSwoopFX === 'function')
-                    ? globalThis.spawnSliceSwoopFX
-                    : (typeof window !== 'undefined' && typeof window.spawnSliceSwoopFX === 'function'
-                        ? window.spawnSliceSwoopFX
-                        : (typeof spawnSliceSwoopFX === 'function' ? spawnSliceSwoopFX : null));
-                if (fnSliceFX) {
-                    const sliceCol = (hitNode && hitNode.color) ? hitNode.color : (victim.color || '#ef4444');
-                    fnSliceFX(hitNode.x, hitNode.y, attacker.angle, sliceCol, false, 2, attackerSpeed);
+                // Physics-driven body matter splatter FX inheriting the exact color of the sliced segment
+                const fnSplatterFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnBodyMatterSplatterFX === 'function')
+                    ? globalThis.spawnBodyMatterSplatterFX
+                    : (typeof window !== 'undefined' && typeof window.spawnBodyMatterSplatterFX === 'function'
+                        ? window.spawnBodyMatterSplatterFX
+                        : (typeof spawnBodyMatterSplatterFX === 'function' ? spawnBodyMatterSplatterFX : null));
+                const sliceCol = (hitNode && hitNode.color) ? hitNode.color : (victim.color || '#ef4444');
+                if (fnSplatterFX) {
+                    fnSplatterFX(hitNode.x, hitNode.y, attacker.angle, sliceCol, attacker.vx, attacker.vy, attackerSpeed, { isMechanical: isRoboVictim });
+                }
+                const fnSegCutFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnSegmentCutCombatFX === 'function')
+                    ? globalThis.spawnSegmentCutCombatFX
+                    : (typeof window !== 'undefined' && typeof window.spawnSegmentCutCombatFX === 'function'
+                        ? window.spawnSegmentCutCombatFX
+                        : (typeof spawnSegmentCutCombatFX === 'function' ? spawnSegmentCutCombatFX : null));
+                if (fnSegCutFX) {
+                    let segDirX = Math.cos(victim.angle || 0);
+                    let segDirY = Math.sin(victim.angle || 0);
+                    if (totalNodes >= 2) {
+                        const sIdxA = Math.min(hitSegIndex, totalNodes - 2);
+                        const sA = victim.nodes[sIdxA];
+                        const sB = victim.nodes[sIdxA + 1];
+                        if (sA && sB) {
+                            segDirX = sB.x - sA.x;
+                            segDirY = sB.y - sA.y;
+                        }
+                    }
+                    const rotAtk = 1.0 + Math.min(2.5, Math.abs(attacker.angularVelocity || 0) * ((attacker.tuskLength || 52) / 52.0) * 0.35);
+                    const rotVic = 1.0 + Math.min(2.5, Math.abs(victim.angularVelocity || 0) * 0.25);
+                    const cutThresh = Math.max(1, sliceSpeedThresholdSetting * globalBaseSpeed);
+                    const fallbackAng = Math.atan2(hitNode.y - attacker.y, hitNode.x - attacker.x) + Math.PI * 0.5;
+                    fnSegCutFX(hitNode.x, hitNode.y, attacker.angle, segDirX, segDirY, rotAtk, rotVic, attackerSpeed, sliceCol, cutThresh, fallbackAng);
+                }
+                if (typeof victim.applyCollisionTorque === 'function') {
+                    const sFx = Math.cos(attacker.angle) * Math.max(180, attackerSpeed * 0.5);
+                    const sFy = Math.sin(attacker.angle) * Math.max(180, attackerSpeed * 0.5);
+                    victim.applyCollisionTorque(hitNode.x, hitNode.y, sFx, sFy, 3.0);
                 }
 
                 const splitIdx = Math.max(2, Math.min(totalNodes - 1, cutIndex));
@@ -778,6 +957,10 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     victim.bleedTimer = bloodDurationSetting;
                     victim.recalculateNodeRadii();
                     victim.protectionTimer = advProtectionDuration;
+                    // FPS-scaled hitstop: 3 frames at 60 FPS, +1 frame per 10 FPS above 60 (uncapped 0 falls back to 120 FPS)
+                    const activeCap = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
+                    const effectiveFps = activeCap > 0 ? activeCap : 120;
+                    victim.hitstopFrames = 3 + Math.max(0, Math.floor((effectiveFps - 60) / 10));
                     if (victim.isZombie) {
                         victim.hasPermanentStump = false;
                     }

@@ -423,7 +423,7 @@ function registerSuites(ctx) {
         const rmTest = new PixiRagdollManager(null, null, 1, null);
         rmTest.hudGraphics = ragHudG;
         rmTest._drawHeadHud(headRagdoll, headRagdoll.nodes[0].x, headRagdoll.nodes[0].y);
-        deathHudDrawnClean = (ragHudG.rects.length === 3);
+        deathHudDrawnClean = (ragHudG.rects.length === 0);
       } catch (e) {
         deathHudDrawnClean = false;
       }
@@ -570,7 +570,7 @@ function registerSuites(ctx) {
     assert(suite33Tests.fishPushedWithoutDash && suite33Tests.fishWasKilled && suite33Tests.fishCreatedRagdollSegments && suite33Tests.fishRagdollDrawnClean && suite33Tests.fishReleased5Orbs, 'Fish require slashing force to sever, physically push on tusk contact without dash, render realistic body ragdolls, and drop 5 XP');
     assert(suite33Tests.crabPushedWithoutDash && suite33Tests.crabWasSliced && suite33Tests.crabHasCarapaceAndLegs && suite33Tests.crabReleased5Orbs, 'Crabs require slashing force to sever, physically push on tusk contact, separate carapace and legs, and drop 5 XP');
     assert(suite33Tests.faunaLevelScalingValid, 'Fauna drops 5 XP base, and for every level over 1 of the killer whale drops 1 more XP (+1 per Lv > 1)');
-    assert(suite33Tests.deathHudDrawnClean && suite33Tests.hasDeathHudBeforeBurst && suite33Tests.hudClearsOnBurst, 'Dash squares and name overlay follow whale head on death until body turns into orbs, then disappear');
+    assert(suite33Tests.deathHudDrawnClean && suite33Tests.hasDeathHudBeforeBurst && suite33Tests.hudClearsOnBurst, 'Dash squares are hidden on whale corpses while name metadata follows head until body turns into orbs');
     assert(suite33Tests.fishAteOrb, 'Fish and crabs go after and consume XP orbs when no whales are nearby');
     assert(suite33Tests.hasPixiXpRenderer, 'PixiJS WebGL renderer renders diverse orb shapes and tumbling fauna corpses');
     assert(suite33Tests.orbConsumedByMouth, 'XP orbs within tusk reach are magnetically attracted to the whale mouth and consumed upon contact');

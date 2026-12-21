@@ -37,6 +37,7 @@ class SeveredPart {
         this.pinnedToWhale = null;
         this.pinnedTimer = 0;
         this.sinkElevation = 1.0;
+        this.floorDepth = 0; // Unified depth-illusion coordinate (0 = newly severed at play plane, 100 = settled on seabed)
         this.fallDuration = Math.max(0.6, Math.min(3.2, this.life * 0.35));
         this.sinkSpeed = 1.0 / this.fallDuration;
         this.hasHitFloor = false;
@@ -368,6 +369,7 @@ class SeveredPart {
             if (!this.pinnedToWhale.isDead) {
                 this.pinnedTimer -= dt;
                 this.sinkElevation = 1.0;
+                this.floorDepth = 0;
                 const tusk = (typeof this.pinnedToWhale.getTuskLine === 'function') ? this.pinnedToWhale.getTuskLine() : null;
                 if (tusk && this.nodes.length > 0) {
                     const impaleX = tusk.rootX + (tusk.tipX - tusk.rootX) * 0.85;
@@ -393,6 +395,7 @@ class SeveredPart {
             this.sinkElevation -= this.sinkSpeed * dt;
             if (this.sinkElevation <= 0) {
                 this.sinkElevation = 0;
+                this.floorDepth = 100;
                 this.hasHitFloor = true;
                 if (siltDisturbanceEnabled && siltTriggerRagdollFloor && this.nodes.length > 0) {
                     const hitNode = this.nodes[0];
@@ -403,6 +406,8 @@ class SeveredPart {
                         spawnSiltBurst(midNode.x, midNode.y, Math.max(1, Math.floor(siltAmount * 0.25)), null, Math.PI * 2, 0.7);
                     }
                 }
+            } else {
+                this.floorDepth = Math.max(0, Math.min(100, (1.0 - this.sinkElevation) * 100));
             }
         }
 

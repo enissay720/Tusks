@@ -1,26 +1,64 @@
 const { spawn } = require('child_process');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+function findBrowserExecutable() {
+    const candidates = [
+        process.env.BROWSER_BIN,
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+        'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+    ].filter(Boolean);
+    return candidates.find(p => fs.existsSync(p));
+}
+
+async function fetchTargets(port, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
+    let lastErr;
+    while (Date.now() < deadline) {
+        try {
+            return await new Promise((res, rej) => {
+                http.get(`http://127.0.0.1:${port}/json`, r => {
+                    let d = '';
+                    r.on('data', c => d += c);
+                    r.on('end', () => res(JSON.parse(d)));
+                }).on('error', rej);
+            });
+        } catch (err) {
+            lastErr = err;
+            await new Promise(r => setTimeout(r, 150));
+        }
+    }
+    throw lastErr || new Error(`Timed out waiting for CDP port ${port}`);
+}
 
 async function test() {
-    const proc = spawn('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', [
+    const browserPath = findBrowserExecutable();
+    if (!browserPath) {
+        throw new Error('No Edge/Chrome executable found. Set BROWSER_BIN env var.');
+    }
+    const port = Number(process.env.CDP_PORT || 9224);
+    const indexUrl = pathToFileURL(path.resolve(__dirname, '..', 'index.html')).href;
+    const proc = spawn(browserPath, [
         '--headless=new',
-        '--remote-debugging-port=9224',
+        `--remote-debugging-port=${port}`,
         '--disable-web-security',
         '--allow-file-access-from-files',
-        'file:///c:/Users/yassi/Downloads/Narwhale%201.4.4/index.html'
+        indexUrl
     ]);
 
-    await new Promise(r => setTimeout(r, 1500));
-
-    const targets = await new Promise((res, rej) => {
-        http.get('http://127.0.0.1:9224/json', r => {
-            let d = '';
-            r.on('data', c => d += c);
-            r.on('end', () => res(JSON.parse(d)));
-        }).on('error', rej);
-    });
+    const targets = await fetchTargets(port);
 
     const page = targets.find(t => t.type === 'page');
+    if (!page) {
+        console.error('No page target found');
+        proc.kill();
+        process.exit(1);
+    }
+    let exceptionCount = 0;
     const ws = new WebSocket(page.webSocketDebuggerUrl);
 
     ws.addEventListener('open', () => {
@@ -91,12 +129,13 @@ async function test() {
         if (msg.method === 'Runtime.consoleAPICalled') {
             console.log('[BROWSER]', msg.params.type, msg.params.args.map(a => a.value || a.description).join(' '));
         } else if (msg.method === 'Runtime.exceptionThrown') {
+            exceptionCount++;
             console.error('[BROWSER EXCEPTION]', msg.params.exceptionDetails.text, msg.params.exceptionDetails.exception?.description);
         } else if (msg.id === 1) {
             console.log('Shader test result:', msg.result.result.value || msg.result.result.description);
             ws.close();
             proc.kill();
-            process.exit(0);
+            process.exit(exceptionCount > 0 ? 1 : 0);
         }
     });
 }

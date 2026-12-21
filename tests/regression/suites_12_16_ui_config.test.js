@@ -105,7 +105,8 @@ function registerSuites(ctx) {
 
     // 5. Auto-Config Persistence Spec (Bootup Choices, Per-Mode AI, Round-Trip, Corrupted Fallback, Reset)
     // 5a. Bootup Persistence Test (isolated sandbox so shared sandbox state stays clean for later suites)
-    const bootupSeedSandbox = createRegressionSandbox().sandbox;
+    const leanSandboxOpts = { includeRapier: false, includePixiScripts: false };
+    const bootupSeedSandbox = createRegressionSandbox(leanSandboxOpts).sandbox;
     const bootupSaveData = vm.runInContext(`
       localStorage.clear();
       ConfigRegistry.resetToDefaults();
@@ -117,7 +118,7 @@ function registerSuites(ctx) {
       closeBootupWizard();
       Object.assign({}, localStorage._data);
     `, bootupSeedSandbox);
-    const bootupReload = createRegressionSandbox({ localStorageData: bootupSaveData }).sandbox;
+    const bootupReload = createRegressionSandbox({ ...leanSandboxOpts, localStorageData: bootupSaveData }).sandbox;
     const bootupRestored = vm.runInContext(`
       ConfigRegistry.hydrateAutoConfig();
       initBootupWizard();
@@ -195,7 +196,7 @@ function registerSuites(ctx) {
         blood: before.variables.bloodAmountSetting
       });
     `, bootupReload);
-    const roundTripSandbox = createRegressionSandbox({ localStorageData: roundTripSeed.storage }).sandbox;
+    const roundTripSandbox = createRegressionSandbox({ ...leanSandboxOpts, localStorageData: roundTripSeed.storage }).sandbox;
     const roundTripAfter = vm.runInContext(`
       ConfigRegistry.hydrateAutoConfig();
       const after = ConfigRegistry.exportAll();
@@ -221,6 +222,7 @@ function registerSuites(ctx) {
 
     // 5d. Corrupted Storage Fallback Test (invalid JSON & schemaVersion mismatch)
     const corruptSandbox = createRegressionSandbox({
+        ...leanSandboxOpts,
         localStorageData: { narwhale_auto_config_v1: '{broken-json:::' }
     }).sandbox;
     const corruptCheck = vm.runInContext(`
@@ -272,6 +274,7 @@ function registerSuites(ctx) {
         }
     };
     const cheatHealSandbox = createRegressionSandbox({
+        ...leanSandboxOpts,
         localStorageData: { narwhale_auto_config_v1: JSON.stringify(poisonedAuto) }
     }).sandbox;
     const cheatHealCheck = vm.runInContext(`
@@ -304,10 +307,36 @@ function registerSuites(ctx) {
         'Old poisoned configs and <button>.value="false" never turn God Mode or Infinite Dashes ON while preserving other saved settings'
     );
 
-    // 5e. Reset Test
+    // 5e. Reset Test & Classic Deprecation Hydration Check
+    const legacyClassicReload = createRegressionSandbox({
+        ...leanSandboxOpts,
+        localStorageData: {
+            narwhale_auto_config_v1: JSON.stringify({
+                version: '1.4.4',
+                bootupCompleted: true,
+                bootupChoices: { controlMode: 'classic' },
+                registrySnapshot: { variables: { controlMode: 'classic' }, domControls: { selControlMode: 'simple' } }
+            })
+        }
+    }).sandbox;
+    const legacyCheck = vm.runInContext(`
+      ConfigRegistry.hydrateAutoConfig();
+      ({
+        controlMode,
+        bootupCtrl: ConfigRegistry.autoState.bootupChoices.controlMode,
+        advMode: MovementSystem.isAdvancedControlMode()
+      });
+    `, legacyClassicReload);
+    assert(
+        legacyCheck.controlMode === 'advanced' &&
+        legacyCheck.bootupCtrl === 'advanced' &&
+        legacyCheck.advMode === true,
+        'Legacy classic/simple configs hydrate strictly to advanced and isAdvancedControlMode() always returns true'
+    );
+
     const resetCheck = vm.runInContext(`
       applyMenuBgTheme('dark');
-      applyControlMode('advanced');
+      applyControlMode('simple');
       closeBootupWizard();
       const beforeReset = localStorage.getItem('narwhale_auto_config_v1');
       ConfigRegistry.resetToDefaults();
@@ -326,7 +355,7 @@ function registerSuites(ctx) {
         resetCheck.keyAfter === null &&
         resetCheck.bootupCompleted === false &&
         resetCheck.menuBgTheme === 'light' &&
-        resetCheck.controlMode === 'simple' &&
+        resetCheck.controlMode === 'advanced' &&
         resetCheck.arenaTheme === 'sand_light' &&
         resetCheck.aiDifficulty === 'advanced',
         'ConfigRegistry.resetToDefaults() clears narwhale_auto_config_v1, resets bootupCompleted=false, and restores defaults'
@@ -433,8 +462,8 @@ function registerSuites(ctx) {
       const dazeExactlyOne1 = ((w1.disorientTimer > 0 ? 1 : 0) + (w2.disorientTimer > 0 ? 1 : 0) === 1);
 
       // Both dashing: W1 has higher velocity than W2
-      w1.x = 465; w1.y = 465; w1.angle = Math.PI / 4; w1.invulnTimer = 0; w1.buildInitialSpine();
-      w2.x = 535; w2.y = 465; w2.angle = 3 * Math.PI / 4; w2.invulnTimer = 0; w2.buildInitialSpine();
+      w1.x = 465; w1.y = 465; w1.angle = Math.PI / 4; w1.invulnTimer = 0; w1.angularVelocity = 0; w1.buildInitialSpine();
+      w2.x = 535; w2.y = 465; w2.angle = 3 * Math.PI / 4; w2.invulnTimer = 0; w2.angularVelocity = 0; w2.buildInitialSpine();
       w1.vx = 350; w1.vy = 350; w1.isDashing = true; w1.disorientTimer = 0;
       w2.vx = -140; w2.vy = 140; w2.isDashing = true; w2.disorientTimer = 0;
       entities = [w1, w2];
@@ -746,7 +775,7 @@ function registerSuites(ctx) {
       !uiSrc.includes('resetControlsHintForNewMatch'),
       'Victory/GameOver restart handlers in js/ui.js do not re-trigger the bottom-right controls hint'
     );
-    const { sandbox: isoHintSandbox } = createRegressionSandbox({ quiet: true });
+    const { sandbox: isoHintSandbox } = createRegressionSandbox({ includeRapier: false, includePixiScripts: false });
     const controlsHintTests = vm.runInContext(`
       (() => {
         const box = document.getElementById('hudControlsBox');

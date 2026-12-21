@@ -373,8 +373,9 @@ function applyEffectsTheme(enabled) {
     }
 }
 
-function applyControlMode(mode) {
-    const nextMode = (mode === 'advanced') ? 'advanced' : 'simple';
+function applyControlMode(/* mode */) {
+    // Classic movement is officially deprecated; lock strictly to Advanced (Twin-Stick) mode.
+    const nextMode = 'advanced';
     if (typeof controlMode !== 'undefined') {
         controlMode = nextMode;
     } else if (typeof globalThis !== 'undefined') {
@@ -399,59 +400,51 @@ function applyControlMode(mode) {
 let bootupWizardCurrentStep = 1;
 
 function showBootupWizardStep(step) {
-    bootupWizardCurrentStep = step;
+    bootupWizardCurrentStep = Math.max(1, Math.min(3, step));
     if (typeof document === 'undefined') return;
 
     const stepUI = document.getElementById('bootupStepUI');
     const stepGround = document.getElementById('bootupStepGround');
     const stepEffects = document.getElementById('bootupStepEffects');
-    const stepControls = document.getElementById('bootupStepControls');
     const titleEl = document.getElementById('bootupStepTitle');
     const subTitleEl = document.getElementById('bootupStepSubtitle');
     const btnBack = document.getElementById('btnBootupBack');
     const pill1 = document.getElementById('pillStep1');
     const pill2 = document.getElementById('pillStep2');
     const pill3 = document.getElementById('pillStep3');
-    const pill4 = document.getElementById('pillStep4');
 
     if (!stepUI || !stepGround || !stepEffects) return;
 
     stepUI.classList.add('hidden');
     stepGround.classList.add('hidden');
     stepEffects.classList.add('hidden');
-    if (stepControls) stepControls.classList.add('hidden');
 
     if (pill1 && pill2 && pill3) {
-        pill1.className = (step === 1) ? 'w-7 h-2 rounded-full bg-teal-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
-        pill2.className = (step === 2) ? 'w-7 h-2 rounded-full bg-amber-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
-        pill3.className = (step === 3) ? 'w-7 h-2 rounded-full bg-emerald-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
-        if (pill4) pill4.className = (step === 4) ? 'w-7 h-2 rounded-full bg-sky-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
+        pill1.className = (bootupWizardCurrentStep === 1) ? 'w-7 h-2 rounded-full bg-teal-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
+        pill2.className = (bootupWizardCurrentStep === 2) ? 'w-7 h-2 rounded-full bg-amber-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
+        pill3.className = (bootupWizardCurrentStep === 3) ? 'w-7 h-2 rounded-full bg-emerald-600 transition-all duration-300' : 'w-2.5 h-2 rounded-full bg-slate-400/50 transition-all duration-300';
     }
 
     if (btnBack) {
-        if (step > 1) {
+        if (bootupWizardCurrentStep > 1) {
             btnBack.classList.remove('hidden');
         } else {
             btnBack.classList.add('hidden');
         }
     }
 
-    if (step === 1) {
+    if (bootupWizardCurrentStep === 1) {
         stepUI.classList.remove('hidden');
         if (titleEl) titleEl.innerText = 'Choose UI Variant';
-        if (subTitleEl) subTitleEl.innerText = 'Step 1 of 4: Light or Dark Cobblestone';
-    } else if (step === 2) {
+        if (subTitleEl) subTitleEl.innerText = 'Step 1 of 3: Light or Dark Cobblestone';
+    } else if (bootupWizardCurrentStep === 2) {
         stepGround.classList.remove('hidden');
         if (titleEl) titleEl.innerText = 'Choose Arena Ground';
-        if (subTitleEl) subTitleEl.innerText = 'Step 2 of 4: Sand Seabed or Clean Grid';
-    } else if (step === 3) {
+        if (subTitleEl) subTitleEl.innerText = 'Step 2 of 3: Sand Seabed or Clean Grid';
+    } else if (bootupWizardCurrentStep === 3) {
         stepEffects.classList.remove('hidden');
         if (titleEl) titleEl.innerText = 'Choose Visual Effects';
-        if (subTitleEl) subTitleEl.innerText = 'Step 3 of 4: Silt Clouds & Wake Bubbles';
-    } else if (step === 4 && stepControls) {
-        stepControls.classList.remove('hidden');
-        if (titleEl) titleEl.innerText = 'Choose Control Mode';
-        if (subTitleEl) subTitleEl.innerText = 'Step 4 of 4: Simple Classic or Advanced Twin-Stick';
+        if (subTitleEl) subTitleEl.innerText = 'Step 3 of 3: Silt Clouds & Wake Bubbles';
     }
 }
 
@@ -462,7 +455,6 @@ function syncBootupWizardSelections() {
     const activeMenu = choices ? choices.menuBgTheme : ((typeof menuBgTheme !== 'undefined') ? menuBgTheme : 'light');
     const activeGround = choices ? choices.groundTheme : ((typeof arenaTheme !== 'undefined' && arenaTheme === 'default') ? 'blank' : 'sand');
     const activeEffects = choices ? Boolean(choices.effectsEnabled) : (typeof siltDisturbanceEnabled !== 'undefined' ? Boolean(siltDisturbanceEnabled) : true);
-    const activeCtrl = choices ? choices.controlMode : ((typeof controlMode !== 'undefined') ? controlMode : 'simple');
 
     const mark = (id, selected) => {
         const el = document.getElementById(id);
@@ -481,8 +473,6 @@ function syncBootupWizardSelections() {
     mark('optGroundBlank', activeGround === 'blank');
     mark('optEffectsOn', activeEffects);
     mark('optEffectsOff', !activeEffects);
-    mark('optControlSimple', activeCtrl !== 'advanced');
-    mark('optControlAdvanced', activeCtrl === 'advanced');
 }
 
 function openBootupWizard() {
@@ -551,7 +541,7 @@ function initBootupWizard() {
         if (optEffectsOn) {
             optEffectsOn.addEventListener('click', () => {
                 applyEffectsTheme(true);
-                showBootupWizardStep(4);
+                closeBootupWizard();
             });
         }
 
@@ -559,22 +549,6 @@ function initBootupWizard() {
         if (optEffectsOff) {
             optEffectsOff.addEventListener('click', () => {
                 applyEffectsTheme(false);
-                showBootupWizardStep(4);
-            });
-        }
-
-        const optControlSimple = document.getElementById('optControlSimple');
-        if (optControlSimple) {
-            optControlSimple.addEventListener('click', () => {
-                applyControlMode('simple');
-                closeBootupWizard();
-            });
-        }
-
-        const optControlAdvanced = document.getElementById('optControlAdvanced');
-        if (optControlAdvanced) {
-            optControlAdvanced.addEventListener('click', () => {
-                applyControlMode('advanced');
                 closeBootupWizard();
             });
         }
@@ -647,8 +621,7 @@ function initBootupWizard() {
                 if (savedArena) applyGroundTheme(savedArena);
                 const savedEffects = localStorage.getItem('narwhale_effects_enabled');
                 if (savedEffects !== null) applyEffectsTheme(savedEffects === 'true');
-                const savedControlMode = localStorage.getItem('narwhale_control_mode');
-                if (savedControlMode === 'simple' || savedControlMode === 'advanced') applyControlMode(savedControlMode);
+                applyControlMode('advanced');
             }
         } catch (e) {}
     }

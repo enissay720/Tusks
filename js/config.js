@@ -153,8 +153,12 @@ const DODGEBALL_WARM_COLORS = [
 const COOL_COLORS = DODGEBALL_COOL_COLORS;
 const WARM_COLORS = DODGEBALL_WARM_COLORS;
 const DODGEBALL_CHARGE_HOLD_DURATION = 0.5;
+const DODGEBALL_CHARGE_DURATION_SEC = 2.5;          // 0 -> 1 in 2.5s
+const DODGEBALL_OVERHOLD_START_SEC = 5.0;           // begins depleting at 5.0s total hold
+const DODGEBALL_OVERHOLD_DECAY_DURATION_SEC = 2.0;  // 1 -> 0 over 2.0s (depleted at 7.0s)
+const DODGEBALL_CANCEL_DECAY_DURATION_SEC = 0.2;    // current -> 0 over 0.2s on LB / Mouse 4
 const DODGEBALL_SPEEDBALL_THRESHOLD = 1400;
-const DODGEBALL_SPEEDBALL_DROP_THRESHOLD = 800;
+const DODGEBALL_SPEEDBALL_DROP_THRESHOLD = DODGEBALL_SPEEDBALL_THRESHOLD;
 const DODGEBALL_STATIONARY_SPEED_THRESHOLD = 40; // Max speed (px/s) for a neutral ball to be considered stationary
 const DODGEBALL_IMPULSE_FACTOR = 0.35; // Proportional impulse multiplier applied to whales on dodgeball contact
 const DODGEBALL_RETICLE_MAX_RANGE = Infinity; // Aim reticle maximum projection range (limitless)
@@ -191,6 +195,10 @@ if (typeof globalThis !== 'undefined') {
     globalThis.COOL_COLORS = COOL_COLORS;
     globalThis.WARM_COLORS = WARM_COLORS;
     globalThis.DODGEBALL_CHARGE_HOLD_DURATION = DODGEBALL_CHARGE_HOLD_DURATION;
+    globalThis.DODGEBALL_CHARGE_DURATION_SEC = DODGEBALL_CHARGE_DURATION_SEC;
+    globalThis.DODGEBALL_OVERHOLD_START_SEC = DODGEBALL_OVERHOLD_START_SEC;
+    globalThis.DODGEBALL_OVERHOLD_DECAY_DURATION_SEC = DODGEBALL_OVERHOLD_DECAY_DURATION_SEC;
+    globalThis.DODGEBALL_CANCEL_DECAY_DURATION_SEC = DODGEBALL_CANCEL_DECAY_DURATION_SEC;
     globalThis.DODGEBALL_SPEEDBALL_THRESHOLD = DODGEBALL_SPEEDBALL_THRESHOLD;
     globalThis.DODGEBALL_SPEEDBALL_DROP_THRESHOLD = DODGEBALL_SPEEDBALL_DROP_THRESHOLD;
     globalThis.DODGEBALL_STATIONARY_SPEED_THRESHOLD = DODGEBALL_STATIONARY_SPEED_THRESHOLD;
@@ -296,8 +304,8 @@ let advTurnSpeedDash = 7.2;
 let advSpeedCap = 680;
 let advMaxSpineBend = 0.42;
 
-// Player Control Mode & Twin-Stick Alignment Multipliers
-let controlMode = 'simple'; // 'simple' | 'advanced'
+// Player Control Mode & Twin-Stick Alignment Multipliers (Classic movement deprecated; always 'advanced')
+let controlMode = 'advanced';
 let advSwimStrafeMulti = 0.72;
 let advSwimBacktrackMulti = 0.48;
 let advDashStrafeMulti = 0.68;
@@ -698,7 +706,7 @@ window.ConfigRegistry = {
                 menuBgTheme: getDef('menuBgTheme', 'light'),
                 groundTheme: this._normalizeGroundChoice(getDef('arenaTheme', 'sand_light')),
                 effectsEnabled: Boolean(getDef('siltDisturbanceEnabled', true) && getDef('dashBubblesEnabled', true)),
-                controlMode: getDef('controlMode', 'simple')
+                controlMode: getDef('controlMode', 'advanced')
             },
             modeState: {
                 currentMode: getDef('currentMode', 'HARVEST'),
@@ -987,6 +995,22 @@ window.ConfigRegistry = {
         if (mergedState.registrySnapshot && mergedState.registrySnapshot.domControls) {
             delete mergedState.registrySnapshot.domControls.btnCheatInvincible;
             delete mergedState.registrySnapshot.domControls.btnCheatInfDash;
+        }
+
+        // Classic movement is officially deprecated: always hydrate controlMode to 'advanced'.
+        if (mergedState.bootupChoices) {
+            mergedState.bootupChoices.controlMode = 'advanced';
+        }
+        mergedPayload.variables.controlMode = 'advanced';
+        mergedPayload.controlMode = 'advanced';
+        if (mergedPayload.domControls && mergedPayload.domControls.selControlMode !== undefined) {
+            mergedPayload.domControls.selControlMode = 'advanced';
+        }
+        if (mergedState.registrySnapshot && mergedState.registrySnapshot.variables) {
+            mergedState.registrySnapshot.variables.controlMode = 'advanced';
+        }
+        if (mergedState.registrySnapshot && mergedState.registrySnapshot.domControls && mergedState.registrySnapshot.domControls.selControlMode !== undefined) {
+            mergedState.registrySnapshot.domControls.selControlMode = 'advanced';
         }
 
         const prevHydrating = this._isHydrating;
@@ -1352,7 +1376,7 @@ window.ConfigRegistry = {
                 storage.setItem('narwhale_menu_bg_theme', 'light');
                 storage.setItem('narwhale_arena_theme', 'sand_light');
                 storage.setItem('narwhale_effects_enabled', 'true');
-                storage.setItem('narwhale_control_mode', 'simple');
+                storage.setItem('narwhale_control_mode', 'advanced');
             } catch (e) {}
         }
 
@@ -1431,7 +1455,7 @@ R.register('advTurnSpeedNormal', 'slAdvTurnNorm', 5.4, 'float');
 R.register('advTurnSpeedDash', 'slAdvTurnDash', 7.2, 'float');
 R.register('advSpeedCap', 'slAdvSpeedCap', 680, 'float');
 R.register('advMaxSpineBend', 'slAdvSpineBend', 0.42, 'float');
-R.register('controlMode', 'selControlMode', 'simple', 'string');
+R.register('controlMode', 'selControlMode', 'advanced', 'string');
 R.register('advSwimStrafeMulti', 'slAdvSwimStrafe', 0.72, 'float');
 R.register('advSwimBacktrackMulti', 'slAdvSwimBacktrack', 0.48, 'float');
 R.register('advDashStrafeMulti', 'slAdvDashStrafe', 0.68, 'float');

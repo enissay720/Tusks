@@ -176,7 +176,7 @@ function registerTests(ctx) {
             testAssert(ball.spinCharge === 0.0, 'Initial spinCharge is 0.0');
             testAssert(wBlue.dodgeballBarFade === 0.0, 'Initial dodgeballBarFade is 0.0');
 
-            // Simulate tight rapid spinning: 5.0 rad/s for 15 frames (~0.25s)
+            // Simulate tight rapid spinning: MUST NOT charge ball (legacy spin-to-charge removed)
             wBlue.lastDodgeballAngle = 0;
             for (let f = 0; f < 15; f++) {
                 wBlue.angle += 5.0 * 0.016;
@@ -184,26 +184,38 @@ function registerTests(ctx) {
                 wBlue.invulnTimer = 0;
                 wBlue.update(0.016);
             }
-            testAssert(ball.spinCharge > 0.05, 'Tight spinning rapidly accumulates spinCharge');
-            testAssert(wBlue.dodgeballBarFade > 0.1, 'HUD force bar fades in during spinning');
+            testAssert(ball.spinCharge === 0.0, 'Spinning no longer accumulates dodgeball spinCharge');
 
-            // Simulate stopping spinning: angle remains constant
-            const chargeBeforeStop = ball.spinCharge;
-            // For first 10 frames (~0.16s), hold timer prevents charge from dropping
-            for (let f = 0; f < 10; f++) {
-                wBlue.targetAngle = wBlue.angle;
-                wBlue.invulnTimer = 0;
-                wBlue.update(0.016);
-            }
-            testAssert(ball.spinCharge === chargeBeforeStop, 'Energy bar keeps charge for 0.5s before losing charge (held at ' + ball.spinCharge.toFixed(3) + ')');
-
-            // After 0.5s hold period expires (total > 0.50s without spinning), charge begins to drop
-            for (let f = 0; f < 25; f++) {
-                wBlue.targetAngle = wBlue.angle;
-                wBlue.invulnTimer = 0;
-                wBlue.update(0.016);
-            }
-            testAssert(ball.spinCharge < chargeBeforeStop, 'Stopping spinning beyond 0.5s hold threshold causes spinCharge to drop');
+            // Explicit Hold-to-Charge state machine (0 -> 1 in 2.5s, hold until 5.0s, overhold decay 5->7s, cancel decay 0.2s)
+            ball.stepChargeState(1.25, true, false);
+            testAssert(Math.abs(ball.spinCharge - 0.5) < 0.001, 'Hold-to-charge reaches 0.5 at 1.25s');
+            ball.stepChargeState(1.25, true, false);
+            testAssert(Math.abs(ball.spinCharge - 1.0) < 0.001, 'Hold-to-charge reaches 1.0 at 2.5s');
+            wBlue.dodgeballBarFade = 1.0;
+            testAssert(wBlue.dodgeballBarFade > 0.1, 'HUD force bar fades in during hold-to-charge');
+            ball.stepChargeState(2.5, true, false);
+            testAssert(Math.abs(ball.spinCharge - 1.0) < 0.001, 'Full charge holds at 1.0 through 5.0s total hold');
+            ball.stepChargeState(1.0, true, false);
+            testAssert(Math.abs(ball.spinCharge - 0.5) < 0.001, 'Overhold decays charge linearly (0.5 at 6.0s)');
+            ball.stepChargeState(1.0, true, false);
+            testAssert(ball.spinCharge === 0.0 && ball.chargeDepleted === true && ball._suppressReleaseThrow === true,
+                'Overhold fully depletes charge at 7.0s and suppresses release throw');
+            testAssert(ball.releaseCharge(true) === false && ball.state === 'CARRIED',
+                'Releasing after overhold depletion does NOT shoot the ball');
+            ball.stepChargeState(0.016, false, false); // Release resets depleted latch
+            // Cancel decay (LB / Mouse 4): 0.2s linear drain back to uncharged held state
+            ball.stepChargeState(2.5, true, false);
+            testAssert(ball.spinCharge === 1.0, 'Re-charging after release builds to 1.0 in 2.5s');
+            ball.stepChargeState(0.1, true, true);
+            testAssert(ball.isCancelDecaying === true && ball._suppressReleaseThrow === true && Math.abs(ball.spinCharge - 0.5) < 0.01,
+                'Cancel drains charge halfway in 0.1s and suppresses release throw');
+            testAssert(ball.releaseCharge(true) === false && ball.state === 'CARRIED',
+                'Releasing during cancel decay does NOT shoot the ball');
+            ball.stepChargeState(0.1, true, false);
+            testAssert(ball.spinCharge === 0.0 && ball.isCancelDecaying === false && ball.state === 'CARRIED',
+                'Cancel finishes draining in 0.2s and stays held');
+            ball.stepChargeState(0.016, false, false);
+            ball.spinCharge = 0.35; // Restore green charge for HUD draw test below
 
             // 4. Force Bar & Hollow Conduit render alongside Dash Squares HUD in PixiEntityManager
             const hudOps = [];
@@ -240,6 +252,8 @@ function registerTests(ctx) {
             ball.spinCharge = 0.35; // Green tier
             wBlue.isDashing = false;
             wBlue.ballPickupTimer = 0;
+            wBlue.rmbDashBufferTimer = 0;
+            wBlue.lmbDashBufferTimer = 0;
             wBlue.requireNewClickToThrow = false;
             wBlue.dash(); // Triggers dodgeball launch with correlated dash
             testAssert(ball.state === 'FIRED', 'Dashing while holding ball fires it into FIRED state');

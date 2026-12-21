@@ -44,7 +44,8 @@
     };
 
     function isAdvancedControlMode() {
-        return (typeof controlMode !== 'undefined' && controlMode === 'advanced');
+        // Classic movement is officially deprecated; Advanced Movement is the sole supported control scheme.
+        return true;
     }
 
     /**

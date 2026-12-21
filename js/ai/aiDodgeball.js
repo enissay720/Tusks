@@ -244,10 +244,30 @@
 
                 // While carrying/charging, remain alert to close aimed enemies preparing a Speedball at us
                 const armedAimThreat = this.detectIncomingEnemyAimThreat(bot, dt, arenaW, arenaH, cx, isHomeLeft);
-                if (armedAimThreat && armedAimThreat.isUrgent && bot._dbOffenseState === 'SPIN' && armedAimThreat.distance < 480) {
-                    // Strafe slightly away from enemy firing line while continuing spin or aborting spin to evade
+                if (armedAimThreat && armedAimThreat.isUrgent && armedAimThreat.distance < 480) {
+                    // Tactical charge cancel (0.2s drain back to held state) + lateral strafe away from enemy firing line
                     const perpX = -Math.sin(armedAimThreat.aimAngle) * armedAimThreat.sideSign;
                     const perpY = Math.cos(armedAimThreat.aimAngle) * armedAimThreat.sideSign;
+                    const cBall = bot.heldDodgeball;
+                    if (cBall && ((cBall.spinCharge || 0) > 0.05 || cBall.isChargingHeld) && !cBall.isCancelDecaying) {
+                        bot._dbCancelCharge = true;
+                        bot._dbHoldCharge = false;
+                        bot._dbOffenseState = 'CHARGE';
+                        bot._dbChargeTimer = 0.0;
+                    }
+                    const pAlignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
+                        ? MovementSystem.computeAlignmentDot(perpX, perpY, bot.angle || 0)
+                        : (perpX * Math.cos(bot.angle || 0) + perpY * Math.sin(bot.angle || 0));
+                    bot._advMoveActive = true;
+                    bot._advMoveX = perpX;
+                    bot._advMoveY = perpY;
+                    bot._advMoveMag = 1.0;
+                    bot._advMoveAngle = Math.atan2(perpY, perpX);
+                    bot._advAlignDot = pAlignDot;
+                    bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+                        ? MovementSystem.getSwimSpeedMultiplier(pAlignDot)
+                        : 0.72;
+                    bot._advIsStrafing = (Math.abs(pAlignDot) <= 0.65);
                     bot.vx += perpX * 260 * dt;
                     bot.vy += perpY * 260 * dt;
                 }
@@ -257,6 +277,9 @@
                 return;
             } else {
                 bot._dbOffenseState = null;
+                bot._dbHoldCharge = false;
+                bot._dbCancelCharge = false;
+                bot._dbBlockedChargeTimer = 0.0;
                 bot._dbRetreatingFromCenterline = false;
             }
 

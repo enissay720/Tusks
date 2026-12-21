@@ -505,22 +505,73 @@ var AIDefault = {
             var isMutualHeadOn = (targetPointingAtBot < 0.60) && (botPointingAtTarget < 0.60);
 
             if (isMutualHeadOn && d < 480 && !target.isMothership) {
-                // Slip ~32° away to avoid head-on clash and prime lateral flank
+                // Decoupled aim & movement: keep tusk tracking leadAngle while strafing laterally / backpedaling
                 var flankSide = (Math.sin(bot.swimPhase) >= 0 ? 1 : -1);
-                bot.targetAngle = leadAngle + flankSide * 0.55;
+                var strafeAng = directAngleToEnemy + flankSide * (Math.PI * 0.5);
+                var moveX = Math.cos(strafeAng);
+                var moveY = Math.sin(strafeAng);
+                if (d < 165) {
+                    moveX -= Math.cos(directAngleToEnemy) * 0.55;
+                    moveY -= Math.sin(directAngleToEnemy) * 0.55;
+                    var mLen = Math.hypot(moveX, moveY) || 1;
+                    moveX /= mLen;
+                    moveY /= mLen;
+                }
+                var alignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
+                    ? MovementSystem.computeAlignmentDot(moveX, moveY, bot.angle || 0)
+                    : (moveX * Math.cos(bot.angle || 0) + moveY * Math.sin(bot.angle || 0));
+                bot._advMoveActive = true;
+                bot._advMoveX = moveX;
+                bot._advMoveY = moveY;
+                bot._advMoveMag = 1.0;
+                bot._advMoveAngle = Math.atan2(moveY, moveX);
+                bot._advAlignDot = alignDot;
+                bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+                    ? MovementSystem.getSwimSpeedMultiplier(alignDot)
+                    : 0.72;
+                bot._advIsStrafing = (Math.abs(alignDot) <= 0.65);
+                bot._advIsBacktracking = (alignDot < -0.25);
+
+                bot.targetAngle = leadAngle + flankSide * 0.18;
                 bot.isPrimingFlank = true;
                 if (d < 240 && bot.chargeMeter >= 1.0 && !bot.isDashing && bot.dashWindupTimer <= 0 && Math.random() < 0.70) {
-                    bot.startBotDashWindup();
+                    if (typeof bot.dashInDirection === 'function') {
+                        bot.dashInDirection(moveX, moveY);
+                    } else {
+                        bot.startBotDashWindup();
+                    }
                 }
             } else {
                 bot.isPrimingFlank = false;
-                bot.targetAngle = Math.atan2(flankAimY - bot.y, flankAimX - bot.x) + (bot.aiAimJitter || 0);
+                var orbitAngle = Math.atan2(flankAimY - bot.y, flankAimX - bot.x);
+                var flankMoveX = Math.cos(orbitAngle);
+                var flankMoveY = Math.sin(orbitAngle);
+                var fAlignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
+                    ? MovementSystem.computeAlignmentDot(flankMoveX, flankMoveY, bot.angle || 0)
+                    : (flankMoveX * Math.cos(bot.angle || 0) + flankMoveY * Math.sin(bot.angle || 0));
+                bot._advMoveActive = true;
+                bot._advMoveX = flankMoveX;
+                bot._advMoveY = flankMoveY;
+                bot._advMoveMag = 1.0;
+                bot._advMoveAngle = orbitAngle;
+                bot._advAlignDot = fAlignDot;
+                bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+                    ? MovementSystem.getSwimSpeedMultiplier(fAlignDot)
+                    : 0.85;
+                bot._advIsStrafing = (Math.abs(fAlignDot) <= 0.65);
+                bot._advIsBacktracking = (fAlignDot < -0.25);
+
+                bot.targetAngle = leadAngle + (bot.aiAimJitter || 0);
                 if (relApproachAngle >= (45 * Math.PI / 180) && relApproachAngle <= (135 * Math.PI / 180)) {
                     var headingDiff = Math.abs(normalizeAngle(bot.targetAngle - bot.angle));
                     var dashChance = (bot.archetype && typeof bot.archetype.dashChance === 'number') ? bot.archetype.dashChance : 0.75;
                     var engageDist = (bot.archetype && typeof bot.archetype.engageDist === 'number') ? bot.archetype.engageDist : 340;
                     if (d < engageDist && headingDiff < 0.45 && Math.random() < dashChance && bot.chargeMeter >= 1.0 && !bot.isDashing && bot.dashWindupTimer <= 0) {
-                        bot.startBotDashWindup();
+                        if (typeof bot.dashInDirection === 'function') {
+                            bot.dashInDirection(flankMoveX, flankMoveY);
+                        } else {
+                            bot.startBotDashWindup();
+                        }
                     }
                 }
             }

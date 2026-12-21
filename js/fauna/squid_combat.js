@@ -60,10 +60,32 @@
         );
     }
 
-    function _emitSliceFeedback(x, y, angle, color, killerWhale, bloodCount = 5) {
+    function _emitSliceFeedback(x, y, angle, color, killerWhale, bloodCount = 5, matterColor = null, targetAngle = null) {
         const attackerSpeed = killerWhale ? Math.hypot(killerWhale.vx || 0, killerWhale.vy || 0) : 250;
-        if (typeof spawnSliceSwoopFX === 'function') {
-            spawnSliceSwoopFX(x, y, angle, color, false, 1, attackerSpeed);
+        const cutColor = matterColor || color || '#c2413b';
+        const fnSplatterFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnBodyMatterSplatterFX === 'function')
+            ? globalThis.spawnBodyMatterSplatterFX
+            : (typeof window !== 'undefined' && typeof window.spawnBodyMatterSplatterFX === 'function'
+                ? window.spawnBodyMatterSplatterFX
+                : (typeof spawnBodyMatterSplatterFX === 'function' ? spawnBodyMatterSplatterFX : null));
+        if (fnSplatterFX) {
+            const attVx = killerWhale ? (killerWhale.vx || 0) : 0;
+            const attVy = killerWhale ? (killerWhale.vy || 0) : 0;
+            fnSplatterFX(x, y, angle, cutColor, attVx, attVy, attackerSpeed, { isMechanical: false });
+        }
+        const fnSegCutFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnSegmentCutCombatFX === 'function')
+            ? globalThis.spawnSegmentCutCombatFX
+            : (typeof window !== 'undefined' && typeof window.spawnSegmentCutCombatFX === 'function'
+                ? window.spawnSegmentCutCombatFX
+                : (typeof spawnSegmentCutCombatFX === 'function' ? spawnSegmentCutCombatFX : null));
+        if (fnSegCutFX) {
+            const tDirX = (targetAngle !== null && targetAngle !== undefined) ? Math.cos(targetAngle) : -Math.sin(angle);
+            const tDirY = (targetAngle !== null && targetAngle !== undefined) ? Math.sin(targetAngle) : Math.cos(angle);
+            const rotAtk = 1.0 + Math.min(2.5, Math.abs(killerWhale ? (killerWhale.angularVelocity || 0) : 0) * (((killerWhale && killerWhale.tuskLength) ? killerWhale.tuskLength : 52) / 52.0) * 0.35);
+            const cutThresh = (typeof sliceSpeedThresholdSetting !== 'undefined' && typeof globalBaseSpeed !== 'undefined')
+                ? Math.max(1, sliceSpeedThresholdSetting * globalBaseSpeed)
+                : 220;
+            fnSegCutFX(x, y, angle, tDirX, tDirY, rotAtk, 1.0, attackerSpeed, cutColor, cutThresh, angle + Math.PI * 0.5);
         }
         if (typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodDroplets !== 'undefined' && Array.isArray(bloodDroplets)) {
             const count = Math.max(2, Math.min(12, bloodCount));
@@ -234,7 +256,7 @@
 
         squid.vx += Math.cos(killerAngle) * 45;
         squid.vy += Math.sin(killerAngle) * 45;
-        _emitSliceFeedback(apex.x, apex.y, killerAngle, squid.palette.bloodColor || squid.palette.fin, killerWhale, 4);
+        _emitSliceFeedback(apex.x, apex.y, killerAngle, squid.palette.bloodColor || squid.palette.fin, killerWhale, 4, squid.palette.fin, squid.angle);
         return true;
     }
 
@@ -361,7 +383,7 @@
         squid.vx += Math.cos(killerAngle) * 70;
         squid.vy += Math.sin(killerAngle) * 70;
         squid.angularVel += (Math.random() - 0.5) * 2.5;
-        _emitSliceFeedback(cutAnchor.x, cutAnchor.y, killerAngle, squid.palette.bloodColor || squid.palette.mantle, killerWhale, 6);
+        _emitSliceFeedback(cutAnchor.x, cutAnchor.y, killerAngle, squid.palette.bloodColor || squid.palette.mantle, killerWhale, 6, squid.palette.mantle, squid.angle);
         return true;
     }
 
@@ -460,7 +482,7 @@
 
         squid.vx += Math.cos(killerAngle) * 35;
         squid.vy += Math.sin(killerAngle) * 35;
-        _emitSliceFeedback(cutNode.x, cutNode.y, killerAngle, squid.palette.bloodColor || squid.palette.arm, killerWhale, 4);
+        _emitSliceFeedback(cutNode.x, cutNode.y, killerAngle, squid.palette.bloodColor || squid.palette.arm, killerWhale, 4, squid.palette.arm, cutNode.angle !== undefined ? cutNode.angle : squid.angle);
         return true;
     }
 
@@ -603,7 +625,7 @@
         if (squid.isPlayer && typeof GameEvents !== 'undefined') {
             GameEvents.emit('whale:killed', { attacker: killerWhale, victim: squid, isHeadshot: true });
         }
-        _emitSliceFeedback(squid.x, squid.y, killerAngle, squid.palette.bloodColor || squid.palette.head, killerWhale, 8);
+        _emitSliceFeedback(squid.x, squid.y, killerAngle, squid.palette.bloodColor || squid.palette.head, killerWhale, 8, squid.palette.head, squid.angle);
         return true;
     }
 

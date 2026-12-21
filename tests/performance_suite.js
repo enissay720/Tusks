@@ -114,7 +114,7 @@ const manifest = require('../js/script_manifest.js');
 const scripts = manifest.getFullSimScripts({
     includeRapier: false,
     includeLegacyWrappers: false,
-    includePixiRenderer: true
+    includePixiRenderer: false
 });
 
 const sandbox = {

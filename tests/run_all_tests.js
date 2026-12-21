@@ -12,12 +12,12 @@ const cliArgs = process.argv.slice(2);
 
 const correctnessSuites = [
   {
-    name: 'Regression Suite (41 Suites / 358 Assertions)',
+    name: 'Regression Suite (43 Suites / 400 Assertions)',
     file: 'tests/regression_suite.js',
     args: ['--concise', ...cliArgs]
   },
   {
-    name: 'Unit Test Fixes & Enhancements Suite (41 Suites / 1419 Assertions)',
+    name: 'Unit Test Fixes Suite (2064 Assertions)',
     file: 'tests/unit_test_fixes.js',
     args: ['--concise', ...cliArgs]
   },
@@ -25,19 +25,19 @@ const correctnessSuites = [
     name: 'Modular PixiJS Architecture & GPU Batching',
     file: 'tests/test_pixi_modular_batching.js',
     args: []
+  },
+  {
+    name: 'Zero-Canvas2D WebGL Simulation Sanity Check',
+    file: 'tests/benchmark.js',
+    args: []
   }
 ];
 
 const timingSuites = [
   {
-    name: 'Automated Performance & 60 FPS Headroom Audits',
+    name: 'Automated Performance & 60/120 FPS Headroom Audits',
     file: 'tests/performance_suite.js',
     nodeArgs: ['--expose-gc'],
-    args: []
-  },
-  {
-    name: 'Canvas2D Call & Micro-Benchmark Audit',
-    file: 'tests/benchmark.js',
     args: []
   }
 ];

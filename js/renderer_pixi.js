@@ -627,8 +627,14 @@
                 if (shadPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(shadPool);
             }
 
-            // 4. Severed Ragdoll Pieces (with floor descent shadows)
+            // 4. Severed Ragdoll Pieces (with floor descent shadows & unified floorDepth shaders)
+            const viewScale = (this.worldContainer && this.worldContainer.scale) ? this.worldContainer.scale.x : 1.0;
+            const viewX = this.worldContainer ? this.worldContainer.x : -(camera ? camera.x : 0);
+            const viewY = this.worldContainer ? this.worldContainer.y : -(camera ? camera.y : 0);
             if (this.entityManager) {
+                if (this.entityManager.ragdollManager && typeof this.entityManager.ragdollManager.setViewTransform === 'function') {
+                    this.entityManager.ragdollManager.setViewTransform(viewX, viewY, viewScale);
+                }
                 this.entityManager.updateRagdolls(camera, width, height);
                 // 5. Live Narwhals (3D Z-Elevation & Speed-Proportional Dash Blur)
                 this.entityManager.updateWhales(camera, width, height);
@@ -648,6 +654,9 @@
                 } else if (this.projectileGraphics._hasVectorContent) {
                     this.projectileGraphics.clear();
                     this.projectileGraphics._hasVectorContent = false;
+                }
+                if (typeof setDodgeballViewTransform === 'function') {
+                    setDodgeballViewTransform(viewX, viewY, viewScale);
                 }
                 if (typeof renderPixiDodgeballs === 'function') {
                     renderPixiDodgeballs(this.projectileGraphics, camera, width, height);
@@ -726,7 +735,7 @@
                         renderPixiDodgeballReticle(this.overlayGraphics, camera, width, height);
                     }
                     if (this.overlayManager && typeof this.overlayManager.renderControllerIndicators === 'function') {
-                        this.overlayManager.renderControllerIndicators(this.overlayGraphics, camera, width, height);
+                        this.overlayManager.renderControllerIndicators(this.overlayGraphics, camera, width, height, dt, pScreenX, pScreenY, wcScale);
                     }
                     if (retPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(retPool);
                 }

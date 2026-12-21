@@ -1,35 +1,65 @@
 const { spawn } = require('child_process');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+function findBrowserExecutable() {
+    const candidates = [
+        process.env.BROWSER_BIN,
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+        'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+    ].filter(Boolean);
+    return candidates.find(p => fs.existsSync(p));
+}
+
+async function fetchTargets(port, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
+    let lastErr;
+    while (Date.now() < deadline) {
+        try {
+            return await new Promise((resolve, reject) => {
+                http.get(`http://127.0.0.1:${port}/json`, (res) => {
+                    let data = '';
+                    res.on('data', chunk => data += chunk);
+                    res.on('end', () => resolve(JSON.parse(data)));
+                }).on('error', reject);
+            });
+        } catch (err) {
+            lastErr = err;
+            await new Promise(r => setTimeout(r, 150));
+        }
+    }
+    throw lastErr || new Error(`Timed out waiting for CDP port ${port}`);
+}
 
 async function run() {
-    const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-    const edgeProcess = spawn(edgePath, [
+    const browserPath = findBrowserExecutable();
+    if (!browserPath) {
+        throw new Error('No Edge/Chrome executable found. Set BROWSER_BIN env var.');
+    }
+    const port = Number(process.env.CDP_PORT || 9222);
+    const indexUrl = pathToFileURL(path.resolve(__dirname, '..', 'index.html')).href;
+    const edgeProcess = spawn(browserPath, [
         '--headless=new',
-        '--remote-debugging-port=9222',
+        `--remote-debugging-port=${port}`,
         '--disable-web-security',
         '--allow-file-access-from-files',
-        'file:///c:/Users/yassi/Downloads/Narwhale%201.4.4/index.html'
+        indexUrl
     ]);
 
-    // Wait 1.5s for Edge to start
-    await new Promise(r => setTimeout(r, 1500));
-
-    // Get websocket URL
-    const targets = await new Promise((resolve, reject) => {
-        http.get('http://127.0.0.1:9222/json', (res) => {
-            let data = '';
-            res.on('data', chunk => data += chunk);
-            res.on('end', () => resolve(JSON.parse(data)));
-        }).on('error', reject);
-    });
+    const targets = await fetchTargets(port);
 
     const page = targets.find(t => t.type === 'page');
     if (!page) {
         console.error('No page target found');
         edgeProcess.kill();
-        return;
+        process.exit(1);
     }
 
+    let exceptionCount = 0;
     const ws = new WebSocket(page.webSocketDebuggerUrl);
     ws.addEventListener('open', () => {
         ws.send(JSON.stringify({ id: 1, method: 'Runtime.enable' }));
@@ -87,7 +117,7 @@ async function run() {
         setTimeout(() => {
             ws.close();
             edgeProcess.kill();
-            process.exit(0);
+            process.exit(exceptionCount > 0 ? 1 : 0);
         }, 6500);
     });
 
@@ -98,6 +128,7 @@ async function run() {
         } else if (msg.method === 'Runtime.consoleAPICalled') {
             console.log('[BROWSER CONSOLE]', msg.params.type, msg.params.args.map(a => a.value || a.description).join(' '));
         } else if (msg.method === 'Runtime.exceptionThrown') {
+            exceptionCount++;
             console.error('[BROWSER EXCEPTION]', msg.params.exceptionDetails.text, msg.params.exceptionDetails.exception?.description);
         }
     });

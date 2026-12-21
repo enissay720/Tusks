@@ -134,12 +134,16 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
         this.targetAngle = Math.atan2(fleeVy, fleeVx);
     }
 
-    // Emergency dash escape if within dangerous blast proximity
+    // Emergency omnidirectional dash escape if within dangerous blast proximity
     const hasCharges = this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0);
     if (minDistArmed < 480 && hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
-        const angleDiff = Math.abs(normalizeAngle(this.targetAngle - this.angle));
-        if (angleDiff < 1.05) { // Facing outward away from mine (~60 deg)
-            this.startBotDashWindup();
+        if (typeof this.dashInDirection === 'function' && !this.isRobo) {
+            this.dashInDirection(Math.cos(this.targetAngle), Math.sin(this.targetAngle));
+        } else {
+            const angleDiff = Math.abs(normalizeAngle(this.targetAngle - this.angle));
+            if (angleDiff < 1.05) { // Facing outward away from mine (~60 deg)
+                this.startBotDashWindup();
+            }
         }
     }
 
@@ -215,8 +219,10 @@ Narwhal.prototype.updateAI = function(dt) {
     if (this.isNoAI || this.disorientTimer > 0) return;
 
     // Dedicated Dodgeball AI Hook
-    const isDodgeballBot = (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') ||
-                          Boolean(this.isDodgeballAI) || (this.aiRole === 'DODGEBALL');
+    const isDodgeballBot = (this.isDodgeballAI !== false) && (
+        (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') ||
+        Boolean(this.isDodgeballAI) || (this.aiRole === 'DODGEBALL')
+    );
     if (isDodgeballBot && !this.isMothership) {
         const aiDodge = (typeof AIDodgeball !== 'undefined') ? AIDodgeball : (typeof window !== 'undefined' ? window.AIDodgeball : null);
         if (aiDodge && typeof aiDodge.updateBot === 'function') {

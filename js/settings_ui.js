@@ -1113,11 +1113,10 @@ ${_c("Electric Spark Arcs", "id=\"cbElectricSparksEnabled\" data-config=\"electr
 <div class="flex items-center justify-between gap-2">
 <label for="selControlMode" class="text-[11px] font-black uppercase tracking-wider text-emerald-950">Player Controls</label>
 <select id="selControlMode" data-config="controlMode" class="text-xs font-bold bg-white border border-emerald-300 rounded-lg px-2 py-1 text-emerald-900 cursor-pointer">
-<option value="simple">Simple (Classic)</option>
-<option value="advanced">Advanced (Twin-Stick)</option>
+<option value="advanced" selected>Advanced (Twin-Stick)</option>
 </select>
 </div>
-<p class="text-[10px] text-emerald-900/80 leading-snug">Simple keeps classic perpetual forward swim. Advanced enables on-demand Left Stick / WASD travel, Right Stick / mouse aim, strafing, and reverse dash (AI bots stay on legacy steering).</p>
+<p class="text-[10px] text-emerald-900/80 leading-snug">Advanced Twin-Stick is the active control scheme for players and AI bots: on-demand Left Stick / WASD travel, Right Stick / mouse aim, strafing, reverse dash, and hold-to-charge Dodgeball.</p>
 <div class="grid grid-cols-2 gap-2 pt-1 border-t border-emerald-200/70">
 ${_r("Strafe Swim", "valAdvSwimStrafe", "0.72x", "id=\"slAdvSwimStrafe\" min=\"0.3\" max=\"1.0\" step=\"0.02\" value=\"0.72\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}
 ${_r("Reverse Swim", "valAdvSwimBacktrack", "0.48x", "id=\"slAdvSwimBacktrack\" min=\"0.2\" max=\"0.9\" step=\"0.02\" value=\"0.48\" class=\"w-full cursor-pointer accent-emerald-600\"", "flex justify-between mb-0.5", "", "text-emerald-700 font-mono")}

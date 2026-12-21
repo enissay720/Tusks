@@ -162,10 +162,88 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
             spawnSiltBurst(tailNode.x, tailNode.y, siltAmount, burstAngle, Math.PI * 0.85, 1.25, true, this.vx, this.vy);
         }
 
+        if (this.isPlayer && typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.overlayManager
+            && typeof rendererPixi.overlayManager.triggerArrowDashAnim === 'function') {
+            rendererPixi.overlayManager.triggerArrowDashAnim();
+        }
+
         if (this.isPlayer && typeof sfx !== 'undefined' && typeof sfx.playDash === 'function') {
             sfx.playDash();
         }
     }
+}
+
+/**
+ * Omnidirectional dash helper used by AI bots leveraging Advanced Movement.
+ * Computes alignment-scaled dash multiplier (strafe / reverse / forward) via MovementSystem
+ * without waiting to spin the whale's heading 90-180 degrees.
+ */
+Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) {
+    if (this.isMothership || this.isDead || this.disorientTimer > 0) return false;
+    if (this.rmbDashBufferTimer > 0) return false;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return false;
+    if (this.heldDodgeball && !skipBallThrow) {
+        this.throwHeldDodgeball();
+        return true;
+    }
+
+    const len = Math.hypot(dirX, dirY);
+    const nx = len > 1e-6 ? dirX / len : Math.cos(this.angle || 0);
+    const ny = len > 1e-6 ? dirY / len : Math.sin(this.angle || 0);
+
+    const hasMs = (typeof MovementSystem !== 'undefined' && MovementSystem);
+    const alignDot = (hasMs && typeof MovementSystem.computeAlignmentDot === 'function')
+        ? MovementSystem.computeAlignmentDot(nx, ny, this.angle || 0)
+        : (nx * Math.cos(this.angle || 0) + ny * Math.sin(this.angle || 0));
+    const dashMulti = (hasMs && typeof MovementSystem.getDashMultiplier === 'function')
+        ? MovementSystem.getDashMultiplier(alignDot)
+        : 1.0;
+
+    const hasCharges = (this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes) || (this.chargeMeter >= 1.0);
+    if (!hasCharges || this.isDashing || this.isRetracting) return false;
+    if (!(this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) {
+        const availableCharges = Math.floor(this.chargeMeter);
+        this.chargeMeter = (availableCharges <= 1) ? 0.0 : (availableCharges - 1.0);
+    }
+
+    this.dashWindupTimer = 0;
+    this.retractWindupTimer = 0;
+    this.dashSettleTimer = 0;
+    this.retractSettleTimer = 0;
+    this._dashDirX = nx;
+    this._dashDirY = ny;
+    this._dashAlignMulti = dashMulti;
+    this._hasAdvDashVector = true;
+
+    const bufferMulti = (!this.isPlayer) ? (typeof aiDashBufferMultiplier !== 'undefined' ? aiDashBufferMultiplier : 1.15) : 1.0;
+    if (alignDot < -0.25) {
+        this.isDashing = false;
+        this.isRetracting = true;
+        this.isRmbDashing = true;
+        this.retractTimer = (typeof advDashDuration !== 'undefined' ? advDashDuration : 0.35);
+        const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
+        this.protectionTimer = Math.max(this.protectionTimer || 0, protDur);
+        this.fastRechargePool = 1.0;
+        this.rmbDashBufferTimer = (typeof rmbDashBufferDuration !== 'undefined' ? rmbDashBufferDuration : 0.50) * bufferMulti;
+        const projV = (this.vx || 0) * nx + (this.vy || 0) * ny;
+        if (projV < 0) {
+            this.vx -= nx * projV;
+            this.vy -= ny * projV;
+        }
+    } else {
+        this.isDashing = true;
+        this.dashTimer = (typeof advDashDuration !== 'undefined' ? advDashDuration : 0.35);
+        this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
+    }
+
+    const healingPenalty = (typeof this.getDynamicHealingMultiplier === 'function') ? this.getDynamicHealingMultiplier() : 1.0;
+    const factionDashMulti = (typeof this.getFactionDashSpeedMultiplier === 'function') ? this.getFactionDashSpeedMultiplier() : 1.0;
+    const baseImpulse = (typeof advDashImpulse !== 'undefined') ? advDashImpulse : 440;
+    const gSpeed = (typeof globalBaseSpeed !== 'undefined') ? globalBaseSpeed : 1.0;
+    const dashImpulse = baseImpulse * (this.speedMulti || 1.0) * gSpeed * healingPenalty * factionDashMulti * dashMulti;
+    this.vx = (this.vx || 0) + nx * dashImpulse;
+    this.vy = (this.vy || 0) + ny * dashImpulse;
+    return true;
 }
 
 Narwhal.prototype.emitStateSound = function(state, opts = {}) {
@@ -340,6 +418,10 @@ Narwhal.prototype.retract = function() {
 
         if (this.isPlayer) {
             isInputDashing = false;
+            if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.overlayManager
+                && typeof rendererPixi.overlayManager.triggerArrowDashAnim === 'function') {
+                rendererPixi.overlayManager.triggerArrowDashAnim();
+            }
             if (typeof sfx !== 'undefined' && typeof sfx.playDash === 'function') {
                 sfx.playDash();
             }

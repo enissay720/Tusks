@@ -82,6 +82,22 @@
         dirX /= mag;
         dirY /= mag;
 
+        // Decoupled lateral strafe vector so bots can weave perpendicular while keeping aim on threat
+        const wAlignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
+            ? MovementSystem.computeAlignmentDot(dirX, dirY, bot.angle || 0)
+            : (dirX * Math.cos(bot.angle || 0) + dirY * Math.sin(bot.angle || 0));
+        bot._advMoveActive = true;
+        bot._advMoveX = dirX;
+        bot._advMoveY = dirY;
+        bot._advMoveMag = Math.max(0.35, Math.min(1.0, speedScale));
+        bot._advMoveAngle = Math.atan2(dirY, dirX);
+        bot._advAlignDot = wAlignDot;
+        bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+            ? MovementSystem.getSwimSpeedMultiplier(wAlignDot)
+            : 0.72;
+        bot._advIsStrafing = (Math.abs(wAlignDot) <= 0.65);
+        bot._advIsBacktracking = (wAlignDot < -0.25);
+
         const accel = (speedScale >= 1.0 ? 340 : 185 * speedScale) * dt;
         bot.vx += dirX * accel;
         bot.vy += dirY * accel;
@@ -563,11 +579,28 @@
             const bestDodgeAngle = this.normalizeAngle(chosenPerp + (bot._dbDodgeAngleJitter || 0));
             bot.targetAngle = bestDodgeAngle;
 
-            // Active lateral swim impulse out of corridor (tempered prior to reaction completion)
+            // Active decoupled lateral strafe out of corridor (tempered prior to reaction completion)
             const reacted = (!bot._dbDodgeReactTimer || bot._dbDodgeReactTimer <= 0);
             const swimScale = (bot._dbDodgeSwimScale || 1.0) * (reacted ? 1.0 : 0.45);
-            bot.vx += Math.cos(bestDodgeAngle) * 220 * swimScale * dt;
-            bot.vy += Math.sin(bestDodgeAngle) * 220 * swimScale * dt;
+            const evDirX = Math.cos(bestDodgeAngle);
+            const evDirY = Math.sin(bestDodgeAngle);
+            const evAlignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
+                ? MovementSystem.computeAlignmentDot(evDirX, evDirY, bot.angle || 0)
+                : (evDirX * Math.cos(bot.angle || 0) + evDirY * Math.sin(bot.angle || 0));
+            bot._advMoveActive = true;
+            bot._advMoveX = evDirX;
+            bot._advMoveY = evDirY;
+            bot._advMoveMag = Math.max(0.4, Math.min(1.0, swimScale));
+            bot._advMoveAngle = bestDodgeAngle;
+            bot._advAlignDot = evAlignDot;
+            bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+                ? MovementSystem.getSwimSpeedMultiplier(evAlignDot)
+                : 0.72;
+            bot._advIsStrafing = (Math.abs(evAlignDot) <= 0.65);
+            bot._advIsBacktracking = (evAlignDot < -0.25);
+
+            bot.vx += evDirX * 220 * swimScale * dt;
+            bot.vy += evDirY * 220 * swimScale * dt;
 
             const allowDodge = (shouldInitiateDodge !== false) && Boolean(bot._dbWillInitiateDodge) && reacted;
 
@@ -575,50 +608,14 @@
                 const canBackwardsDash = (bot.chargeMeter >= 1.0 && !bot.isRetracting && (!bot.retractWindupTimer || bot.retractWindupTimer <= 0) && (!bot.dashWindupTimer || bot.dashWindupTimer <= 0) && (!bot.lmbDashBufferTimer || bot.lmbDashBufferTimer <= 0));
                 const canForwardDash = (bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.heldDodgeball && (!bot.dashWindupTimer || bot.dashWindupTimer <= 0) && (!bot.retractWindupTimer || bot.retractWindupTimer <= 0) && (!bot.rmbDashBufferTimer || bot.rmbDashBufferTimer <= 0));
 
-                // Evaluate signed alignment for forward dodge (+bot.angle -> bestDodgeAngle) and lateral factor for backward RMB
-                const retractPerpFactor = Math.abs(Math.sin(bot.angle - ballHeading));
-                const forwardAlign = Math.cos(bot.angle - bestDodgeAngle);
-
                 if (d <= 560 || tti <= 0.60) {
-                    if (bot._dbDodgeForwardPref && canForwardDash) {
-                        if (tti < 0.24 && forwardAlign > 0.65) {
-                            // Nose already points sideways out of the shot lane: instant forward surge dodge!
-                            if (typeof bot.dash === 'function') bot.dash();
-                        } else if (forwardAlign > 0.55) {
-                            // Oriented enough toward escape angle so windup heading lock dashes safely out of corridor
-                            if (typeof bot.startBotDashWindup === 'function') {
-                                bot.startBotDashWindup();
-                            } else if (typeof bot.dash === 'function') {
-                                bot.dash();
-                            }
-                        } else if (tti < 0.20 && canBackwardsDash && retractPerpFactor > 0.45) {
-                            // Emergency panic fallback while still turning toward forward escape angle
-                            if (typeof bot.retract === 'function') bot.retract();
-                        }
+                    if ((canForwardDash || canBackwardsDash) && typeof bot.dashInDirection === 'function') {
+                        // Omnidirectional perpendicular dash-dodge out of incoming ball trajectory
+                        bot.dashInDirection(evDirX, evDirY, Boolean(bot.heldDodgeball));
                     } else if (canBackwardsDash) {
-                        if (tti < 0.24 && retractPerpFactor > 0.42) {
-                            // Already oriented sideways to the shot: instant RMB laterally clears the lane!
-                            if (typeof bot.retract === 'function') bot.retract();
-                        } else if (retractPerpFactor > 0.34 || tti < 0.32) {
-                            // Use windup so turn torque aligns sideways (-angle escapes laterally)
-                            if (typeof bot.startBotRetractWindup === 'function') {
-                                bot.startBotRetractWindup();
-                            } else if (typeof bot.retract === 'function') {
-                                bot.retract();
-                            }
-                        } else if (canForwardDash && forwardAlign > 0.65) {
-                            if (typeof bot.startBotDashWindup === 'function') {
-                                bot.startBotDashWindup();
-                            } else if (typeof bot.dash === 'function') {
-                                bot.dash();
-                            }
-                        }
-                    } else if (canForwardDash && forwardAlign > 0.55) {
-                        if (typeof bot.startBotDashWindup === 'function') {
-                            bot.startBotDashWindup();
-                        } else if (typeof bot.dash === 'function') {
-                            bot.dash();
-                        }
+                        if (typeof bot.retract === 'function') bot.retract();
+                    } else if (canForwardDash) {
+                        if (typeof bot.dash === 'function') bot.dash();
                     }
                 }
             }

@@ -34,3 +34,8 @@ Whenever adding, removing, or moving a `js/*.js` script:
 * **Final delivery gate**:
   * `node tests/run_all_tests.js` (spawns `performance_suite.js` with `--expose-gc`)
   * `node tests/check_browser_runtime.js` (for DOM, shader, or Pixi WebGL changes — inspect stdout/stderr for `[BROWSER EXCEPTION]` even if exit code is `0`)
+
+## 5. Classic Movement Deprecation Rule
+* **DO NOT** write, branch, or maintain functionality for **Classic Movement** in any new feature, bugfix, or refactor.
+* Assume Advanced Movement (`isAdvancedControlMode() === true`) is the sole supported control scheme.
+* Do not re-introduce movement-mode selection UI or fallback logic for classic controls.
