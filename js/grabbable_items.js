@@ -952,11 +952,56 @@
             const charge = Math.max(0, Math.min(1.0, this.spinCharge || 0));
             const aimAngle = (carrier.angle !== undefined) ? carrier.angle : 0;
 
-            if (charge <= 0.001) {
+            if (charge <= 0.06) {
                 const sideSign = (this.attachedFlipper === 'left') ? -1 : 1;
-                const dropAng = aimAngle + sideSign * Math.PI * 0.5;
-                this.drop(Math.cos(dropAng) * 140 + (carrier.vx || 0) * 0.4, Math.sin(dropAng) * 140 + (carrier.vy || 0) * 0.4);
-                return false;
+                const isSideToss = Math.random() < 0.5;
+                const tossAngle = isSideToss
+                    ? (aimAngle + sideSign * (1.05 + Math.random() * 0.45))
+                    : (aimAngle + sideSign * (0.08 + Math.random() * 0.24) * (Math.random() < 0.7 ? 1 : -1));
+                const tossSpeed = isSideToss
+                    ? (185 + Math.random() * 75)
+                    : (215 + Math.random() * 80);
+
+                const tossFlipper = this.attachedFlipper;
+                const cvx = carrier.vx || 0;
+                const cvy = carrier.vy || 0;
+
+                this.thrower = carrier;
+                this.selfGraceTimer = 0.24;
+                this.lastThrowCharge = 0.0;
+                carrier.lastDodgeballCharge = 0.0;
+                carrier.lastThrownDodgeball = null;
+                carrier.lastThrownItem = this;
+                carrier.heldItem = null;
+                carrier.heldItemFlipper = null;
+                carrier.heldItemCharge = 0.0;
+                carrier.heldItemThrowAnim = 0.55;
+                carrier.heldItemThrowFlipper = tossFlipper;
+                carrier.heldItemThrowMode = isSideToss ? 'toss_side' : 'toss_front';
+                carrier.heldItemThrowAnimDuration = 0.36;
+                carrier.heldItemThrowAnimTimer = 0.36;
+                carrier.heldItemThrowAnimStrength = 0.38;
+
+                this.carrier = null;
+                this.attachedFlipper = null;
+                this.state = 'idle_world';
+                this.vx = Math.cos(tossAngle) * tossSpeed + cvx * 0.42;
+                this.vy = Math.sin(tossAngle) * tossSpeed + cvy * 0.42;
+                this.angularVel = (isSideToss ? -sideSign : sideSign) * (2.2 + Math.random() * 2.0);
+                this.elevation = 0.14;
+                this.floorDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+                this.syncFloorDepth();
+                this.spinCharge = 0.0;
+                this.isChargingHeld = false;
+                this.chargeHoldElapsed = 0.0;
+                this.isCancelDecaying = false;
+                this.chargeDepleted = false;
+                this._suppressReleaseThrow = false;
+
+                if (typeof syncHeldItemCursorVariant === 'function') {
+                    syncHeldItemCursorVariant(false);
+                }
+                return true;
             }
 
             const telem = (typeof computeDodgeballChargeTelemetry === 'function')
@@ -975,7 +1020,8 @@
             carrier.heldItemCharge = 0.0;
             carrier.heldItemThrowAnim = 1.0;
             carrier.heldItemThrowFlipper = this.attachedFlipper;
-            carrier.heldItemThrowAnimDuration = carrier.heldItemThrowAnimDuration || 0.55;
+            carrier.heldItemThrowMode = 'throw';
+            carrier.heldItemThrowAnimDuration = 0.55;
             carrier.heldItemThrowAnimTimer = carrier.heldItemThrowAnimDuration;
             carrier.heldItemThrowAnimStrength = Math.max(0.25, charge);
 
@@ -1897,6 +1943,73 @@
         return cand.grab(whale);
     }
 
+    let _anyWhaleMineScared = false;
+    const _armedMiniMinesScratch = [];
+    const _MINI_MINE_SCARED_RADIUS = 600.0;
+    const _MINI_MINE_SCARED_RADIUS_SQ = _MINI_MINE_SCARED_RADIUS * _MINI_MINE_SCARED_RADIUS;
+
+    function _updateWhaleMineScaredEyes(dt, list) {
+        _armedMiniMinesScratch.length = 0;
+        if (list && list.length > 0) {
+            for (let i = 0; i < list.length; i++) {
+                const it = list[i];
+                if (!it || it.isDead || it.isExploded) continue;
+                if (it.isArmed || it.state === 'armed') {
+                    _armedMiniMinesScratch.push(it);
+                }
+            }
+        }
+        const armedCount = _armedMiniMinesScratch.length;
+        if (armedCount === 0 && !_anyWhaleMineScared) return;
+        if (typeof entities === 'undefined' || !Array.isArray(entities) || entities.length === 0) {
+            _armedMiniMinesScratch.length = 0;
+            _anyWhaleMineScared = false;
+            return;
+        }
+
+        let stillScared = false;
+        const rampUp = dt * 12.0;
+        const rampDown = dt * 6.0;
+        for (let i = 0; i < entities.length; i++) {
+            const ent = entities[i];
+            if (!ent) continue;
+            if (ent.isDead) {
+                ent.mineScaredProgress = 0.0;
+                continue;
+            }
+            let nearArmed = false;
+            if (armedCount > 0) {
+                const ex = ent.x;
+                const ey = ent.y;
+                for (let j = 0; j < armedCount; j++) {
+                    const m = _armedMiniMinesScratch[j];
+                    const dx = ex - m.x;
+                    if (dx >= _MINI_MINE_SCARED_RADIUS || dx <= -_MINI_MINE_SCARED_RADIUS) continue;
+                    const dy = ey - m.y;
+                    if (dy >= _MINI_MINE_SCARED_RADIUS || dy <= -_MINI_MINE_SCARED_RADIUS) continue;
+                    if (dx * dx + dy * dy < _MINI_MINE_SCARED_RADIUS_SQ) {
+                        nearArmed = true;
+                        break;
+                    }
+                }
+            }
+            const cur = ent.mineScaredProgress || 0.0;
+            if (nearArmed) {
+                const next = Math.min(1.0, cur + rampUp);
+                ent.mineScaredProgress = next;
+                stillScared = true;
+            } else if (cur > 0.001) {
+                const next = Math.max(0.0, cur - rampDown);
+                ent.mineScaredProgress = next;
+                if (next > 0.001) stillScared = true;
+            } else {
+                ent.mineScaredProgress = 0.0;
+            }
+        }
+        _armedMiniMinesScratch.length = 0;
+        _anyWhaleMineScared = stillScared;
+    }
+
     function updateGrabbableItems(dt) {
         const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
         _globalItemTime += safeDt;
@@ -1905,6 +2018,7 @@
         if (!list || list.length === 0) {
             if (typeof root !== 'undefined') root.activeGrabCandidate = null;
             if (typeof globalThis !== 'undefined') globalThis.activeGrabCandidate = null;
+            if (_anyWhaleMineScared) _updateWhaleMineScaredEyes(safeDt, null);
             return;
         }
 
@@ -1938,6 +2052,7 @@
             }
         }
         list.length = write;
+        _updateWhaleMineScaredEyes(safeDt, list);
     }
 
     // ========================================================================

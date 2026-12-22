@@ -1300,8 +1300,12 @@
                 const headInkSlot = (hasHead && ent.inkedSegments && ent.inkedSegments.length > 0 && ent.inkedSegments[0] && ent.inkedSegments[0].active)
                     ? ent.inkedSegments[0]
                     : null;
-                const telType = (!isRagdoll && ent.dashTelegraphType && ent.dashTelegraphType !== 'none') ? ent.dashTelegraphType : 'none';
-                const telProg = (telType !== 'none') ? Math.max(0.0, Math.min(1.0, Number(ent.dashTelegraphProgress) || 0.0)) : 0.0;
+                const rawTelType = (!isRagdoll && ent.dashTelegraphType && ent.dashTelegraphType !== 'none') ? ent.dashTelegraphType : 'none';
+                const rawTelProg = (rawTelType !== 'none') ? Math.max(0.0, Math.min(1.0, Number(ent.dashTelegraphProgress) || 0.0)) : 0.0;
+                const mineScaredProg = (!isRagdoll && ent.mineScaredProgress > 0.01) ? Math.max(0.0, Math.min(1.0, Number(ent.mineScaredProgress) || 0.0)) : 0.0;
+                const useMineScaredEye = (mineScaredProg > 0.01 && (rawTelType === 'none' || rawTelProg < mineScaredProg));
+                const telType = useMineScaredEye ? 'reverse' : rawTelType;
+                const telProg = useMineScaredEye ? mineScaredProg : rawTelProg;
                 const telEase = (telProg > 0.01) ? (telProg * telProg * (3.0 - 2.0 * telProg)) : 0.0;
                 const isOrganicRagDaze = Boolean(isRagdoll && !ent.isRobo && !ent.isZombie && !ent.isMothership && (ent.hasPermanentDaze || ent.hasDazedEyes));
                 const dazeValForEye = (!ent.isRobo && !ent.isZombie && !ent.isMothership)

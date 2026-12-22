@@ -279,6 +279,7 @@ class Narwhal {
         this.dashTelegraphType = 'none'; // 'none' | 'forward' | 'reverse' | 'sideways'
         this.dashTelegraphSide = 0;      // -1 (left) | 0 | 1 (right)
         this.dashTelegraphProgress = 0;  // 0..1 windup continuum
+        this.mineScaredProgress = 0;     // 0..1 startled eye reaction near armed Mini Mines
         this._pendingDashDirX = 0;
         this._pendingDashDirY = 0;
         this._hasPendingDashDir = false;
@@ -683,31 +684,71 @@ class Narwhal {
             }
 
             if (strength > 0.001) {
-                const startCock = 1.57 - strength * 1.08;
-                const forwardPeak = 1.57 + strength * 1.12;
-                const followSweep = 1.57 - strength * 0.90;
+                const mode = this.heldItemThrowMode || 'throw';
                 const baseOther = (this.heldItemThrowFlipper === 'left') ? targetL : targetR;
                 let throwAngle = 1.57;
-                if (p < 0.22) {
-                    const u = p / 0.22;
-                    const easeOut = 1.0 - Math.pow(1.0 - u, 3);
-                    throwAngle = startCock + (forwardPeak - startCock) * easeOut;
-                } else if (p < 0.58) {
-                    const u = (p - 0.22) / 0.36;
-                    const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
-                    throwAngle = forwardPeak + (followSweep - forwardPeak) * smooth;
+                if (mode === 'toss_side') {
+                    // Gentle outward side flick from T-pose (slight nudge forward -> casual flick back/out -> settle)
+                    const windPos = 1.66;
+                    const flickPos = 1.12;
+                    if (p < 0.24) {
+                        const u = p / 0.24;
+                        throwAngle = 1.57 + (windPos - 1.57) * (1.0 - Math.pow(1.0 - u, 2));
+                    } else if (p < 0.58) {
+                        const u = (p - 0.24) / 0.34;
+                        const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
+                        throwAngle = windPos + (flickPos - windPos) * smooth;
+                    } else {
+                        const u = (p - 0.58) / 0.42;
+                        const smooth = u * u * (3.0 - 2.0 * u);
+                        throwAngle = flickPos + (baseOther - flickPos) * smooth;
+                    }
+                    isolatedSpringK = p < 0.58 ? 310 : 220;
+                    isolatedDampingK = p < 0.58 ? 26 : 22;
+                } else if (mode === 'toss_front') {
+                    // Gentle underhand forward toss from T-pose (tiny dip back -> soft push forward -> settle)
+                    const windPos = 1.44;
+                    const pushPos = 2.08;
+                    if (p < 0.24) {
+                        const u = p / 0.24;
+                        throwAngle = 1.57 + (windPos - 1.57) * (1.0 - Math.pow(1.0 - u, 2));
+                    } else if (p < 0.58) {
+                        const u = (p - 0.24) / 0.34;
+                        const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
+                        throwAngle = windPos + (pushPos - windPos) * smooth;
+                    } else {
+                        const u = (p - 0.58) / 0.42;
+                        const smooth = u * u * (3.0 - 2.0 * u);
+                        throwAngle = pushPos + (baseOther - pushPos) * smooth;
+                    }
+                    isolatedSpringK = p < 0.58 ? 310 : 220;
+                    isolatedDampingK = p < 0.58 ? 26 : 22;
                 } else {
-                    const u = (p - 0.58) / 0.42;
-                    const smooth = u * u * (3.0 - 2.0 * u);
-                    throwAngle = followSweep + (baseOther - followSweep) * smooth;
+                    const startCock = 1.57 - strength * 1.08;
+                    const forwardPeak = 1.57 + strength * 1.12;
+                    const followSweep = 1.57 - strength * 0.90;
+                    if (p < 0.22) {
+                        const u = p / 0.22;
+                        const easeOut = 1.0 - Math.pow(1.0 - u, 3);
+                        throwAngle = startCock + (forwardPeak - startCock) * easeOut;
+                    } else if (p < 0.58) {
+                        const u = (p - 0.22) / 0.36;
+                        const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
+                        throwAngle = forwardPeak + (followSweep - forwardPeak) * smooth;
+                    } else {
+                        const u = (p - 0.58) / 0.42;
+                        const smooth = u * u * (3.0 - 2.0 * u);
+                        throwAngle = followSweep + (baseOther - followSweep) * smooth;
+                    }
+                    isolatedSpringK = p < 0.58 ? 420 : 260;
+                    isolatedDampingK = p < 0.58 ? 28 : 22;
                 }
                 isolatedFinSide = this.heldItemThrowFlipper;
                 isolatedFinTarget = throwAngle;
-                isolatedSpringK = p < 0.58 ? 420 : 260;
-                isolatedDampingK = p < 0.58 ? 28 : 22;
             }
             if (this.heldItemThrowAnimTimer <= 0.0) {
                 this.heldItemThrowFlipper = null;
+                this.heldItemThrowMode = null;
             }
         }
 

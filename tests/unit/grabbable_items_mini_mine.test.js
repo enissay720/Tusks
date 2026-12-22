@@ -949,7 +949,110 @@ function run() {
         log('[Test GM-16: PASS]');
     }
 
-    console.log('ALL GRABBABLE ITEMS & MINI MINE TESTS PASSED (17/17)');
+    // [Test GM-17: Gentle Uncharged Toss (Side or Front) & Matching Flipper Animations]
+    {
+        const ctx = makeSandbox();
+        vm.runInContext('grabbableItems.length = 0; entities.length = 0; obstacles.length = 0;', ctx);
+
+        const w = makeWhale(ctx, 700, 600, 0);
+        let sawSide = false;
+        let sawFront = false;
+        for (let trial = 0; trial < 40 && (!sawSide || !sawFront); trial++) {
+            const m = ctx.spawnMiniMine(700, 635);
+            assert.strictEqual(m.grab(w), true);
+            assert.strictEqual(m.spinCharge, 0);
+            assert.strictEqual(m.releaseCharge(true), true, 'Uncharged toss should return true');
+            assert.strictEqual(m.state, 'idle_world', 'Gentle uncharged toss must stay unarmed idle_world');
+            assert.strictEqual(w.heldItem, null, 'Toss must clear whale.heldItem');
+            assert.strictEqual(ctx._heldItemCursorVariantActive, false, 'Toss must restore normal cursor');
+
+            const spd = Math.hypot(m.vx, m.vy);
+            assert.ok(spd >= 180 && spd <= 310, `Gentle toss speed should be ~185-295 px/s, got ${spd.toFixed(1)}`);
+            const ang = Math.atan2(m.vy, m.vx);
+
+            if (w.heldItemThrowMode === 'toss_side') {
+                sawSide = true;
+                assert.ok(ang > 0.95 && ang < 1.60, `Right-flipper side toss should go outward to the right (+Y side), got ${ang.toFixed(2)} rad`);
+                w.finAngleRight = 1.57; w.finVelRight = 0;
+                let minAng = 1.57;
+                for (let k = 0; k < 24; k++) { w.updateFinPhysics(0.016); if (w.finAngleRight < minAng) minAng = w.finAngleRight; }
+                assert.ok(minAng < 1.32, `toss_side flipper should flick back/outward (peak min < 1.32), got ${minAng.toFixed(2)}`);
+            } else if (w.heldItemThrowMode === 'toss_front') {
+                sawFront = true;
+                assert.ok(Math.abs(ang) < 0.45, `Front toss should go gently forward (~0 rad), got ${ang.toFixed(2)} rad`);
+                w.finAngleRight = 1.57; w.finVelRight = 0;
+                let maxAng = 1.57;
+                for (let k = 0; k < 24; k++) { w.updateFinPhysics(0.016); if (w.finAngleRight > maxAng) maxAng = w.finAngleRight; }
+                assert.ok(maxAng > 1.80 && maxAng < 2.25, `toss_front flipper should gently push forward (peak 1.80..2.25), got ${maxAng.toFixed(2)}`);
+            } else {
+                assert.fail(`Unexpected heldItemThrowMode: ${w.heldItemThrowMode}`);
+            }
+            m.isDead = true;
+        }
+        assert.ok(sawSide, 'Uncharged toss must sometimes toss gently to the side');
+        assert.ok(sawFront, 'Uncharged toss must sometimes toss gently in front');
+
+        // Charged throw still uses 'throw' mode & becomes projectile
+        const mCh = ctx.spawnMiniMine(700, 635);
+        mCh.grab(w);
+        mCh.stepChargeState(0.8, true, false);
+        assert.strictEqual(mCh.releaseCharge(true), true);
+        assert.strictEqual(mCh.state, 'projectile');
+        assert.strictEqual(w.heldItemThrowMode, 'throw');
+
+        log('[Test GM-17: PASS]');
+    }
+
+    // [Test GM-18: Scared Reverse-Dash Eyes Near Armed Mini Mines]
+    {
+        const fs = require('fs');
+        const path = require('path');
+        const ctx = makeSandbox();
+        vm.runInContext('grabbableItems.length = 0; entities.length = 0; obstacles.length = 0; navalMines.length = 0;', ctx);
+
+        const nearWhale = makeWhale(ctx, 500, 500, 0);
+        const farWhale = ctx.makeNarwhal(false, 1300, 500, 'FarWhale', 'DEFAULT', false, 2); // 800px away (> 600px scared radius)
+        nearWhale.invulnTimer = 0; farWhale.invulnTimer = 0;
+        nearWhale.buildInitialSpine(); farWhale.buildInitialSpine();
+        ctx.entities.push(farWhale);
+
+        // 1. Unarmed idle Mini Mine must NOT scare whales
+        const m = ctx.spawnMiniMine(560, 500);
+        for (let i = 0; i < 6; i++) ctx.updateGrabbableItems(0.032);
+        assert.strictEqual(nearWhale.mineScaredProgress || 0, 0, 'Unarmed Mini Mine must NOT trigger scared eyes');
+        assert.strictEqual(farWhale.mineScaredProgress || 0, 0, 'Far whale must stay calm');
+
+        // 2. Armed Mini Mine ramps near whale to scared (1.0) while leaving dashTelegraphType untouched & far whale calm
+        m.recessProngAndArm(0);
+        for (let i = 0; i < 6; i++) ctx.updateGrabbableItems(0.032);
+        assert.ok(nearWhale.mineScaredProgress > 0.9, `Near whale should reach full scared eyes near armed Mini Mine (got ${nearWhale.mineScaredProgress})`);
+        assert.strictEqual(nearWhale.dashTelegraphType, 'none', 'mineScaredProgress must NOT clobber dashTelegraphType');
+        assert.strictEqual(farWhale.mineScaredProgress || 0, 0, 'Whale beyond 600px must NOT show scared eyes');
+
+        // 3. Moving far enough away smoothly relaxes scared eyes back to 0
+        nearWhale.x = 1350;
+        for (let i = 0; i < 12; i++) ctx.updateGrabbableItems(0.032);
+        assert.strictEqual(nearWhale.mineScaredProgress, 0, 'Escaping beyond scared radius must relax scared eyes back to 0');
+
+        // 4. Returning close to a still-armed mine triggers scared eyes again; exploding immediately calms surviving whales back to 0
+        const m2 = ctx.spawnMiniMine(560, 500);
+        m2.recessProngAndArm(0);
+        nearWhale.x = 520;
+        for (let i = 0; i < 6; i++) ctx.updateGrabbableItems(0.032);
+        assert.ok(nearWhale.mineScaredProgress > 0.9, 'Returning near armed Mini Mine must re-trigger scared eyes');
+        m2.explode();
+        for (let i = 0; i < 12; i++) ctx.updateGrabbableItems(0.032);
+        assert.strictEqual(nearWhale.mineScaredProgress, 0, 'Exploding Mini Mine must relax scared eyes back to 0');
+
+        // 5. Renderer routes mineScaredProgress to exact reverse-dash scared eyes
+        const detailsSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'pixi', 'pixi_whale_details.js'), 'utf8');
+        assert.ok(detailsSrc.includes('useMineScaredEye') && detailsSrc.includes("useMineScaredEye ? 'reverse' : rawTelType"),
+            'pixi_whale_details.js must reuse reverse-dash scared eye expression for mineScaredProgress');
+
+        log('[Test GM-18: PASS]');
+    }
+
+    console.log('ALL GRABBABLE ITEMS & MINI MINE TESTS PASSED (19/19)');
 }
 
 run();
