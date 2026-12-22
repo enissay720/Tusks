@@ -561,6 +561,8 @@
             this.wasHighElev = false;
             this.tuskScrapeCooldown = 0.0;
             this._tuskPingCooldown = 0.0;
+            this._obsScrapeCooldown = 0.0;
+            this._obsPingCooldown = 0.0;
 
             this.carrier = null;
             this.attachedFlipper = null;
@@ -1081,6 +1083,7 @@
                     this.y += ny * overlap;
                     const vn = this.vx * nx + this.vy * ny;
                     if (vn < 0) {
+                        const obsImpactSpd = Math.hypot(this.vx, this.vy);
                         const bounce = 1.0 + restitution;
                         this.vx -= bounce * vn * nx;
                         this.vy -= bounce * vn * ny;
@@ -1089,6 +1092,19 @@
                         this.vx -= (-ny) * vt * 0.14;
                         this.vy -= nx * vt * 0.14;
                         this.angularVel += vt * spinScale;
+
+                        // Dodgeball-parity wall/obstacle scrape FX & ping across all obstacles (walls, ships, rocks, mineral deposits)
+                        const hitX = this.x - nx * itemR;
+                        const hitY = this.y - ny * itemR;
+                        if (this._obsPingCooldown <= 0 && obsImpactSpd > 45 && typeof sfx !== 'undefined' && sfx && typeof sfx.playDodgeballPingAt === 'function') {
+                            this._obsPingCooldown = 0.08;
+                            sfx.playDodgeballPingAt(hitX, hitY, 'wall', obsImpactSpd);
+                        }
+                        if (this._obsScrapeCooldown <= 0 && obsImpactSpd > 85 && typeof spawnDodgeballScrapeFX === 'function') {
+                            this._obsScrapeCooldown = 0.08;
+                            const sprayAng = Math.atan2(this.vy + ny * obsImpactSpd * 0.65, this.vx + nx * obsImpactSpd * 0.65);
+                            spawnDodgeballScrapeFX(hitX, hitY, sprayAng, obsImpactSpd, 0.95);
+                        }
                     }
                 }
             };
@@ -1345,13 +1361,17 @@
                     this.vy += ny * dashBoost;
                 }
 
-                const bumpAng = Math.atan2(this.y - cpy, this.x - cpx);
+                const bumpAng = allowArmOnHit
+                    ? Math.atan2(this.vy, this.vx)
+                    : Math.atan2(this.y - cpy, this.x - cpx);
+                const scrapeSpread = allowArmOnHit ? 1.0 : 0.95;
+                const fxSpeed = Math.max(incSpd, entSpd, 140);
                 if (this._tuskPingCooldown <= 0 && relSpd > 40 && typeof sfx !== 'undefined' && sfx && typeof sfx.playDodgeballPingAt === 'function') {
                     this._tuskPingCooldown = 0.08;
                     sfx.playDodgeballPingAt(cpx, cpy, 'whale', Math.max(relSpd, entSpd), { isTusk: true });
                 }
                 if (typeof trySpawnTuskBallScrapeFX === 'function') {
-                    trySpawnTuskBallScrapeFX(this, ent, cpx, cpy, bumpAng, Math.max(incSpd, entSpd, 140), 0.95, incSpd);
+                    trySpawnTuskBallScrapeFX(this, ent, cpx, cpy, bumpAng, fxSpeed, scrapeSpread, Math.max(incSpd, relSpd));
                 }
 
                 hitAny = true;
@@ -1368,11 +1388,61 @@
         _clampToArenaBounds(restitution = 0.55) {
             const arenaW = (typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : 2090;
             const arenaH = (typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : 1188;
-            const pad = this.radius + 6;
-            if (this.x < pad) { this.x = pad; if (this.vx < 0) this.vx = -this.vx * restitution; }
-            else if (this.x > arenaW - pad) { this.x = arenaW - pad; if (this.vx > 0) this.vx = -this.vx * restitution; }
-            if (this.y < pad) { this.y = pad; if (this.vy < 0) this.vy = -this.vy * restitution; }
-            else if (this.y > arenaH - pad) { this.y = arenaH - pad; if (this.vy > 0) this.vy = -this.vy * restitution; }
+            const itemR = this.radius || MINI_MINE_BASE_RADIUS;
+            const pad = itemR + 6;
+            const preBorderSpd = Math.hypot(this.vx || 0, this.vy || 0);
+            let hitBorder = false;
+            let wallNormX = 0;
+            let wallNormY = 0;
+            let wallHitX = this.x;
+            let wallHitY = this.y;
+
+            if (this.x < pad) {
+                this.x = pad;
+                if (this.vx < 0) {
+                    this.vx = -this.vx * restitution;
+                    wallNormX = 1;
+                    wallHitX = pad - itemR;
+                    hitBorder = true;
+                }
+            } else if (this.x > arenaW - pad) {
+                this.x = arenaW - pad;
+                if (this.vx > 0) {
+                    this.vx = -this.vx * restitution;
+                    wallNormX = -1;
+                    wallHitX = arenaW - pad + itemR;
+                    hitBorder = true;
+                }
+            }
+            if (this.y < pad) {
+                this.y = pad;
+                if (this.vy < 0) {
+                    this.vy = -this.vy * restitution;
+                    wallNormY = 1;
+                    wallHitY = pad - itemR;
+                    hitBorder = true;
+                }
+            } else if (this.y > arenaH - pad) {
+                this.y = arenaH - pad;
+                if (this.vy > 0) {
+                    this.vy = -this.vy * restitution;
+                    wallNormY = -1;
+                    wallHitY = arenaH - pad + itemR;
+                    hitBorder = true;
+                }
+            }
+
+            if (hitBorder) {
+                if (this._obsPingCooldown <= 0 && preBorderSpd > 45 && typeof sfx !== 'undefined' && sfx && typeof sfx.playDodgeballPingAt === 'function') {
+                    this._obsPingCooldown = 0.08;
+                    sfx.playDodgeballPingAt(wallHitX, wallHitY, 'wall', preBorderSpd);
+                }
+                if (this._obsScrapeCooldown <= 0 && preBorderSpd > 85 && typeof spawnDodgeballScrapeFX === 'function') {
+                    this._obsScrapeCooldown = 0.08;
+                    const sprayAng = Math.atan2(this.vy + wallNormY * preBorderSpd * 0.65, this.vx + wallNormX * preBorderSpd * 0.65);
+                    spawnDodgeballScrapeFX(wallHitX, wallHitY, sprayAng, preBorderSpd, 0.95);
+                }
+            }
         }
 
         _updateHeldAttachment(dt) {
@@ -1399,6 +1469,8 @@
             if (this.selfGraceTimer > 0) this.selfGraceTimer = Math.max(0, this.selfGraceTimer - safeDt);
             if (this.tuskScrapeCooldown > 0) this.tuskScrapeCooldown = Math.max(0, this.tuskScrapeCooldown - safeDt);
             if (this._tuskPingCooldown > 0) this._tuskPingCooldown = Math.max(0, this._tuskPingCooldown - safeDt);
+            if (this._obsScrapeCooldown > 0) this._obsScrapeCooldown = Math.max(0, this._obsScrapeCooldown - safeDt);
+            if (this._obsPingCooldown > 0) this._obsPingCooldown = Math.max(0, this._obsPingCooldown - safeDt);
 
             if (this.state === 'idle_world') {
                 this.updateIdleWake(safeDt);
@@ -1699,6 +1771,8 @@
             if (this.state === 'armed') {
                 if (this.tuskScrapeCooldown > 0) this.tuskScrapeCooldown = Math.max(0, this.tuskScrapeCooldown - safeDt);
                 if (this._tuskPingCooldown > 0) this._tuskPingCooldown = Math.max(0, this._tuskPingCooldown - safeDt);
+                if (this._obsScrapeCooldown > 0) this._obsScrapeCooldown = Math.max(0, this._obsScrapeCooldown - safeDt);
+                if (this._obsPingCooldown > 0) this._obsPingCooldown = Math.max(0, this._obsPingCooldown - safeDt);
                 const drag = Math.exp(-3.4 * safeDt);
                 this.vx *= drag;
                 this.vy *= drag;

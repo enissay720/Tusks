@@ -71,42 +71,78 @@ Narwhal.prototype.getMothershipDefenderCount = function(targetMothership) {
 }
 
 Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
-    if (typeof navalMines === 'undefined' || !navalMines || navalMines.length === 0) {
+    const hasNaval = (typeof navalMines !== 'undefined' && navalMines && navalMines.length > 0);
+    const hasItems = (typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0);
+    if (!hasNaval && !hasItems) {
         this._isEvacuatingMine = false;
         return false;
     }
 
     const threatRadius = 720;
     const threatRadiusSq = threatRadius * threatRadius;
+    const miniThreatRadius = 600;
+    const miniThreatRadiusSq = miniThreatRadius * miniThreatRadius;
+    const miniDashRadius = 400;
     let fleeVx = 0;
     let fleeVy = 0;
     let armedCount = 0;
     let minDistArmed = Infinity;
+    let shouldEmergencyDash = false;
 
     const bx = this.x;
     const by = this.y;
 
-    for (let i = 0; i < navalMines.length; i++) {
-        const mine = navalMines[i];
-        if (!mine || !mine.isArmed || mine.isDead || mine.isExploded) continue;
+    if (hasNaval) {
+        for (let i = 0; i < navalMines.length; i++) {
+            const mine = navalMines[i];
+            if (!mine || !mine.isArmed || mine.isDead || mine.isExploded) continue;
 
-        const dx = bx - mine.x;
-        const dy = by - mine.y;
+            const dx = bx - mine.x;
+            const dy = by - mine.y;
 
-        // Coarse AABB broadphase pruning before distance math
-        if (Math.abs(dx) >= threatRadius || Math.abs(dy) >= threatRadius) continue;
+            // Coarse AABB broadphase pruning before distance math
+            if (Math.abs(dx) >= threatRadius || Math.abs(dy) >= threatRadius) continue;
 
-        const dSq = dx * dx + dy * dy;
-        if (dSq < threatRadiusSq) {
-            const d = Math.sqrt(dSq);
-            if (d < minDistArmed) minDistArmed = d;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < threatRadiusSq) {
+                const d = Math.sqrt(dSq);
+                if (d < minDistArmed) minDistArmed = d;
+                if (d < 480) shouldEmergencyDash = true;
 
-            // Stronger repulsion the closer the mine is
-            const weight = (threatRadius - d) / threatRadius;
-            const invD = d > 0.001 ? (1.0 / d) : 1.0;
-            fleeVx += dx * invD * weight;
-            fleeVy += dy * invD * weight;
-            armedCount++;
+                // Stronger repulsion the closer the mine is
+                const weight = (threatRadius - d) / threatRadius;
+                const invD = d > 0.001 ? (1.0 / d) : 1.0;
+                fleeVx += dx * invD * weight;
+                fleeVy += dy * invD * weight;
+                armedCount++;
+            }
+        }
+    }
+
+    if (hasItems) {
+        for (let i = 0; i < grabbableItems.length; i++) {
+            const item = grabbableItems[i];
+            if (!item || item.isDead || item.isExploded) continue;
+            if (!item.isArmed && item.state !== 'armed') continue;
+
+            const dx = bx - item.x;
+            const dy = by - item.y;
+
+            // Coarse AABB broadphase pruning before distance math
+            if (dx >= miniThreatRadius || dx <= -miniThreatRadius || dy >= miniThreatRadius || dy <= -miniThreatRadius) continue;
+
+            const dSq = dx * dx + dy * dy;
+            if (dSq < miniThreatRadiusSq) {
+                const d = Math.sqrt(dSq);
+                if (d < minDistArmed) minDistArmed = d;
+                if (d < miniDashRadius) shouldEmergencyDash = true;
+
+                const weight = (miniThreatRadius - d) / miniThreatRadius;
+                const invD = d > 0.001 ? (1.0 / d) : 1.0;
+                fleeVx += dx * invD * weight;
+                fleeVy += dy * invD * weight;
+                armedCount++;
+            }
         }
     }
 
@@ -136,7 +172,7 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
 
     // Emergency omnidirectional dash escape if within dangerous blast proximity
     const hasCharges = this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0);
-    if (minDistArmed < 480 && hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
+    if (shouldEmergencyDash && hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
         if (typeof this.dashInDirection === 'function' && !this.isRobo) {
             this.dashInDirection(Math.cos(this.targetAngle), Math.sin(this.targetAngle));
         } else {

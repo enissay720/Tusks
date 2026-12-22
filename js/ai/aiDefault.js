@@ -124,6 +124,7 @@ var AIDefault = {
         var arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
         var candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(bot.x, bot.y, 260) : (typeof obstacles !== 'undefined' ? obstacles : null);
         var hasMines = (typeof navalMines !== 'undefined' && navalMines && navalMines.length > 0);
+        var hasGrabbables = (typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0);
         var hasMs = (typeof MovementSystem !== 'undefined' && MovementSystem);
 
         var bestScore = -Infinity;
@@ -175,13 +176,25 @@ var AIDefault = {
             }
 
             // Mine clearance penalty (skip when tunnel-visioned by a mistake)
-            if (hasMines && !isTunnelVision) {
-                for (var mi = 0; mi < navalMines.length; mi++) {
-                    var mine = navalMines[mi];
-                    if (!mine || mine.isDead || mine.exploded) continue;
-                    var mdx = px - mine.x;
-                    var mdy = py - mine.y;
-                    if (mdx * mdx + mdy * mdy < 160 * 160) score -= mine.isArmed ? 700 : 220;
+            if ((hasMines || hasGrabbables) && !isTunnelVision) {
+                if (hasMines) {
+                    for (var mi = 0; mi < navalMines.length; mi++) {
+                        var mine = navalMines[mi];
+                        if (!mine || mine.isDead || mine.exploded) continue;
+                        var mdx = px - mine.x;
+                        var mdy = py - mine.y;
+                        if (mdx * mdx + mdy * mdy < 160 * 160) score -= mine.isArmed ? 700 : 220;
+                    }
+                }
+                if (hasGrabbables) {
+                    for (var gi = 0; gi < grabbableItems.length; gi++) {
+                        var gItem = grabbableItems[gi];
+                        if (!gItem || gItem.isDead || gItem.isExploded) continue;
+                        if (!gItem.isArmed && gItem.state !== 'armed') continue;
+                        var gdx = px - gItem.x;
+                        var gdy = py - gItem.y;
+                        if (gdx * gdx + gdy * gdy < 160 * 160) score -= 700;
+                    }
                 }
             }
 
@@ -1080,7 +1093,7 @@ var AIDefault = {
             if (closeThreats >= 2) return true;
         }
 
-        // Hemmed in by nearby naval mines
+        // Hemmed in by nearby naval mines or armed mini mines
         if (typeof navalMines !== 'undefined' && navalMines && navalMines.length > 0) {
             for (var mi = 0; mi < navalMines.length; mi++) {
                 var mine = navalMines[mi];
@@ -1088,6 +1101,16 @@ var AIDefault = {
                 var mdx = bot.x - mine.x;
                 var mdy = bot.y - mine.y;
                 if (mdx * mdx + mdy * mdy < 210 * 210) return true;
+            }
+        }
+        if (typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0) {
+            for (var gi = 0; gi < grabbableItems.length; gi++) {
+                var gItem = grabbableItems[gi];
+                if (!gItem || gItem.isDead || gItem.isExploded) continue;
+                if (!gItem.isArmed && gItem.state !== 'armed') continue;
+                var gdx = bot.x - gItem.x;
+                var gdy = bot.y - gItem.y;
+                if (gdx * gdx + gdy * gdy < 210 * 210) return true;
             }
         }
         return false;

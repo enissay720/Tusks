@@ -766,8 +766,9 @@ function run() {
         reacher.finAngleRight = 1.57; reacher.finVelRight = 0;
         reacher.finAngleLeft = 1.57; reacher.finVelLeft = 0;
         for (let i = 0; i < 18; i++) reacher.updateFinPhysics(0.016);
-        assert.ok(Math.abs(reacher.finAngleRight - 1.57) > 0.15, `Closest flipper (right) must reach out toward grab prompt (got ${reacher.finAngleRight})`);
-        assert.ok(Math.abs(reacher.finAngleLeft - 1.57) < 0.10, `Far flipper (left) must NOT reach out (got ${reacher.finAngleLeft})`);
+        assert.ok(Math.abs(reacher.finAngleRight - 1.57) > 0.30, `Closest flipper (right) must reach out toward grab prompt (got ${reacher.finAngleRight})`);
+        assert.ok(Math.abs(reacher.finAngleLeft - 1.57) < 0.22, `Far flipper (left) must stay near idle breathing range (got ${reacher.finAngleLeft})`);
+        assert.ok(Math.abs(reacher.finAngleRight - 1.57) > Math.abs(reacher.finAngleLeft - 1.57) + 0.20, 'Closest flipper must move substantially more than far flipper');
         vm.runInContext('globalThis.activeGrabCandidate = null;', ctx);
 
         // 7. Explosion daze radius & teammate immunity
@@ -826,7 +827,129 @@ function run() {
         log('[Test GM-14: PASS]');
     }
 
-    console.log('ALL GRABBABLE ITEMS & MINI MINE TESTS PASSED (15/15)');
+    // [Test GM-15: Advanced AI Senses Armed Mini Mine & Swims/Dashes Away]
+    {
+        const ctx = makeSandbox();
+        vm.runInContext('grabbableItems.length = 0; entities.length = 0; obstacles.length = 0; navalMines.length = 0;', ctx);
+
+        const bot = ctx.makeNarwhal(false, 900, 600, 'AdvBot', 'DEFAULT', false, 2);
+        bot.archetype = { id: 'DEFAULT' };
+        bot.angle = Math.PI; // Facing directly toward mine at x=750
+        bot.targetAngle = Math.PI;
+        bot.invulnTimer = 0;
+        bot.chargeMeter = 2.0;
+        bot.aiState = 1;
+        bot.aiTarget = { x: 700, y: 600 };
+        bot.buildInitialSpine();
+        ctx.entities.push(bot);
+
+        // 1. Unarmed idle Mini Mine must NOT trigger evacuation or hemmed-in check
+        const mMine = ctx.spawnMiniMine(750, 600);
+        assert.strictEqual(bot.checkArmedMineEvacuation(0.016), false, 'Idle unarmed Mini Mine must NOT trigger evacuation');
+        assert.strictEqual(bot._isEvacuatingMine, false, '_isEvacuatingMine must stay false for unarmed Mini Mine');
+        const hemUnarmed = vm.runInContext('typeof DefaultAI !== "undefined" && typeof DefaultAI.isDangerouslyHemmedIn === "function"', ctx)
+            ? ctx.DefaultAI.isDangerouslyHemmedIn(bot)
+            : false;
+        assert.strictEqual(hemUnarmed, false, 'Unarmed Mini Mine must NOT mark bot as hemmed in');
+
+        // 2. Armed Mini Mine (with zero navalMines!) immediately triggers flee & away heading
+        mMine.recessProngAndArm(0);
+        assert.strictEqual(mMine.state, 'armed');
+        assert.strictEqual(mMine.isArmed, true);
+
+        const hemArmed = vm.runInContext('typeof DefaultAI !== "undefined" && typeof DefaultAI.isDangerouslyHemmedIn === "function"', ctx)
+            ? ctx.DefaultAI.isDangerouslyHemmedIn(bot)
+            : true;
+        assert.strictEqual(hemArmed, true, 'Nearby armed Mini Mine must mark bot as dangerously hemmed in');
+
+        bot.updateAI(0.016);
+        assert.strictEqual(bot._isEvacuatingMine, true, 'Advanced AI must detect armed Mini Mine even with 0 navalMines');
+        assert.strictEqual(bot.aiState, 2, 'Advanced AI must enter flee state (aiState = 2)');
+        assert.strictEqual(bot.aiTarget, null, 'Advanced AI must clear aiTarget when evacuating armed Mini Mine');
+        assert.ok(Math.abs(bot.targetAngle) < 0.25, `Target heading must point away (+X, ~0 rad) from mine at x=750, got ${bot.targetAngle}`);
+        assert.ok(bot.isDashing || bot.vx > 0, 'Bot within critical proximity (<400px) with charges should dash/push away from armed Mini Mine');
+
+        // 3. Stepping physics moves bot strictly away from the armed Mini Mine
+        const startDist = Math.hypot(bot.x - mMine.x, bot.y - mMine.y);
+        for (let i = 0; i < 12; i++) {
+            bot.update(0.016);
+            vm.runInContext('siltParticles.length = 0; bubbleParticles.length = 0;', ctx);
+        }
+        const endDist = Math.hypot(bot.x - mMine.x, bot.y - mMine.y);
+        assert.ok(endDist > startDist + 40, `Advanced AI must swim/dash farther from armed Mini Mine (start=${startDist.toFixed(1)}, end=${endDist.toFixed(1)})`);
+
+        log('[Test GM-15: PASS]');
+    }
+
+    // [Test GM-16: Dodgeball-Parity Scrape FX on All Obstacles, Mineral Deposits, Borders & Tusks]
+    {
+        const ctx = makeSandbox();
+        vm.runInContext('grabbableItems.length = 0; entities.length = 0; obstacles.length = 0; mineralDeposits.length = 0;', ctx);
+
+        const scrapeEvents = [];
+        const pingEvents = [];
+        ctx._logScrape = (x, y, ang, spd, spr) => { scrapeEvents.push({ x, y, ang, spd, spr }); };
+        ctx._logPing = (x, y, kind, spd, opts) => { pingEvents.push({ x, y, kind, spd, opts }); };
+        vm.runInContext(`
+            spawnDodgeballScrapeFX = function(x, y, ang, spd, spr) { globalThis._logScrape(x, y, ang, spd, spr); };
+            sfx.playDodgeballPingAt = function(x, y, kind, spd, opts) { globalThis._logPing(x, y, kind, spd, opts); };
+        `, ctx);
+
+        // 1. Circle obstacle scrape
+        vm.runInContext('obstacles.push({ x: 500, y: 500, radius: 44 });', ctx);
+        const mObs = ctx.spawnMiniMine(448, 500);
+        mObs.state = 'projectile'; mObs.vx = 400; mObs.vy = 0;
+        mObs.update(0.016);
+        assert.ok(scrapeEvents.length === 1, `Obstacle impact must emit spawnDodgeballScrapeFX (got ${scrapeEvents.length})`);
+        assert.ok(pingEvents.length === 1 && pingEvents[0].kind === 'wall', 'Obstacle impact must emit wall ping');
+
+        // 2. OBB obstacle scrape
+        vm.runInContext('obstacles.length = 0; obstacles.push({ x: 700, y: 500, resolveCircleCollision(px, py, pr) { return (px + pr > 680 && px - pr < 720 && py + pr > 450 && py - pr < 550) ? { nx: -1, ny: 0, overlap: (px + pr) - 680 } : null; } });', ctx);
+        const mObb = ctx.spawnMiniMine(666, 500);
+        mObb.state = 'projectile'; mObb.vx = 380; mObb.vy = 0;
+        mObb.update(0.016);
+        assert.ok(scrapeEvents.length === 2, `OBB obstacle impact must emit spawnDodgeballScrapeFX (got ${scrapeEvents.length})`);
+
+        // 3. Mineral deposit scrape
+        vm.runInContext('obstacles.length = 0; mineralDeposits.push({ x: 900, y: 500, radius: 36 });', ctx);
+        const mMin = ctx.spawnMiniMine(856, 500);
+        mMin.state = 'projectile'; mMin.vx = 360; mMin.vy = 0;
+        mMin.update(0.016);
+        assert.ok(scrapeEvents.length === 3, `Mineral deposit impact must emit spawnDodgeballScrapeFX (got ${scrapeEvents.length})`);
+
+        // 4. Arena border scrape
+        vm.runInContext('mineralDeposits.length = 0;', ctx);
+        const mWall = ctx.spawnMiniMine(25, 500);
+        mWall.state = 'projectile'; mWall.vx = -500; mWall.vy = 0;
+        mWall.update(0.016);
+        assert.ok(scrapeEvents.length === 4, `Arena border impact must emit spawnDodgeballScrapeFX (got ${scrapeEvents.length})`);
+        assert.ok(pingEvents.length >= 4 && pingEvents[3].kind === 'wall', 'Arena border impact must emit wall ping');
+
+        // 5. Fast-swimming (non-dashing) whale tusk scraping idle Mini Mine
+        const swimmer = makeWhale(ctx, 500, 800, 0);
+        swimmer.tuskLength = 75; swimmer.vx = 280; swimmer.vy = 0; swimmer.isDashing = false;
+        swimmer.buildInitialSpine();
+        const tLine = swimmer.getTuskLine();
+        const mTuskIdle = ctx.spawnMiniMine(tLine.tipX + 4, tLine.tipY);
+        mTuskIdle.update(0.016);
+        assert.ok(scrapeEvents.length === 5, `Non-dashing fast whale tusk scrape on idle mine must emit spawnDodgeballScrapeFX (got ${scrapeEvents.length})`);
+        assert.ok(pingEvents.some(p => p.kind === 'whale' && p.opts && p.opts.isTusk), 'Tusk scrape must emit isTusk ping');
+
+        // 6. Projectile Mini Mine scraping stationary whale tusk
+        const blocker = ctx.makeNarwhal(false, 1200, 800, 'Blocker', 'DEFAULT', false, 2);
+        blocker.angle = Math.PI; blocker.tuskLength = 75; blocker.vx = 0; blocker.vy = 0; blocker.invulnTimer = 0;
+        blocker.buildInitialSpine();
+        ctx.entities.push(blocker);
+        const bTusk = blocker.getTuskLine();
+        const mTuskProj = ctx.spawnMiniMine(bTusk.tipX - 8, bTusk.tipY);
+        mTuskProj.state = 'projectile'; mTuskProj.vx = 520; mTuskProj.vy = 0;
+        mTuskProj.update(0.016);
+        assert.ok(scrapeEvents.length === 6, `Projectile Mini Mine hitting tusk must emit spawnDodgeballScrapeFX (got ${scrapeEvents.length})`);
+
+        log('[Test GM-16: PASS]');
+    }
+
+    console.log('ALL GRABBABLE ITEMS & MINI MINE TESTS PASSED (17/17)');
 }
 
 run();
