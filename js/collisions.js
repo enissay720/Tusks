@@ -356,7 +356,8 @@ function resolveCollisions() {
  */
 function resolveInkCollisions(alive, count) {
     if (typeof inkParticles === 'undefined' || !inkParticles || inkParticles.length === 0) return;
-    if (!alive || count <= 0) return;
+    const hasGrabbables = (typeof grabbableItems !== 'undefined' && Array.isArray(grabbableItems) && grabbableItems.length > 0);
+    if ((!alive || count <= 0) && !hasGrabbables) return;
 
     const useSpatial = (count > 5 && typeof getNearbyEntities === 'function');
     for (let k = 0; k < inkParticles.length; k++) {
@@ -366,10 +367,10 @@ function resolveInkCollisions(alive, count) {
         const inkHitR = (ip.kind === 'streak') ? ((ip.radius || 8) * 0.50) : ((ip.radius || 10) * 0.82);
         if (inkHitR <= 0.1) continue;
 
-        const candidates = useSpatial ? getNearbyEntities(ip.x, ip.y, inkHitR + 180) : alive;
+        const candidates = (alive && count > 0) ? (useSpatial ? getNearbyEntities(ip.x, ip.y, inkHitR + 180) : alive) : null;
         let hitAny = false;
 
-        for (let eIdx = 0; eIdx < candidates.length; eIdx++) {
+        if (candidates) for (let eIdx = 0; eIdx < candidates.length; eIdx++) {
             const ent = candidates[eIdx];
             if (!ent || ent.isDead || ent.isSquid || !ent.nodes || ent.nodes.length === 0) continue;
             if (typeof ent.applySegmentInk !== 'function') continue;
@@ -424,6 +425,23 @@ function resolveInkCollisions(alive, count) {
                     ent.vy = vx * sinD + vy * cosD;
                 }
                 ent.inkDisorientCooldown = 0.45;
+            }
+        }
+
+        // Also apply squid ink to grabbable items (resting on floor, held, charging, projectile, or armed)
+        if (hasGrabbables) {
+            for (let gi = 0; gi < grabbableItems.length; gi++) {
+                const gItem = grabbableItems[gi];
+                if (!gItem || gItem.isDead || typeof gItem.applyInk !== 'function') continue;
+                const sumR = (gItem.radius || 16) + inkHitR;
+                const dx = ip.x - gItem.x;
+                if (dx > sumR || dx < -sumR) continue;
+                const dy = ip.y - gItem.y;
+                if (dy > sumR || dy < -sumR) continue;
+                if (dx * dx + dy * dy <= sumR * sumR) {
+                    gItem.applyInk(ip);
+                    hitAny = true;
+                }
             }
         }
 

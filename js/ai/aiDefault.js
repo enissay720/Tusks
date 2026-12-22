@@ -6,6 +6,262 @@
 // ============================================================================
 
 var AIDefault = {
+    // Zero-allocation scratch objects for approach angle scoring & movement vectors
+    _angleScoreScratch: { angle: 0, score: 0, moveX: 1, moveY: 0, alignDot: 1 },
+    _angleOffsets: [0, 0.785398, -0.785398, 1.570796, -1.570796, 2.356194, -2.356194, Math.PI],
+
+    /**
+     * Computes effective AI mistake probability from daze continuum:
+     * clamp(baseMistakeChance + dazeValue * 0.002, 0, 1).
+     */
+    getEffectiveMistakeChance: function(bot, baseChance) {
+        if (bot && typeof bot.getEffectiveAiMistakeChance === 'function') {
+            return bot.getEffectiveAiMistakeChance(baseChance);
+        }
+        var base = (typeof baseChance === 'number' && Number.isFinite(baseChance))
+            ? baseChance
+            : ((bot && typeof bot.baseMistakeChance === 'number') ? bot.baseMistakeChance : 0.08);
+        var daze = bot ? Math.max(0, Math.min(100, Number(bot.dazeValue) || 0)) : 0;
+        return Math.max(0, Math.min(1, base + daze * 0.002));
+    },
+
+    /**
+     * Rolls for a believable human-like mistake against effectiveMistakeChance.
+     * Returns null or one of: 'overcommit' | 'misread' | 'hesitate' | 'tunnel' | 'panic_reverse'.
+     */
+    rollMistake: function(bot, baseChance) {
+        var chance = this.getEffectiveMistakeChance(bot, baseChance);
+        if (Math.random() >= chance) return null;
+        var r = Math.random();
+        var kind;
+        if (r < 0.22) kind = 'overcommit';
+        else if (r < 0.44) kind = 'misread';
+        else if (r < 0.66) kind = 'hesitate';
+        else if (r < 0.84) kind = 'tunnel';
+        else kind = 'panic_reverse';
+        if (bot) bot._aiLastMistakeType = kind;
+        return kind;
+    },
+
+    /**
+     * Updates a bot's perception buffer with human reaction time (160-320ms base, slower when dazed).
+     * First sight of a target initializes immediately so leading works without a blank startup frame.
+     */
+    updatePerception: function(bot, target, dt) {
+        var stepDt = (dt > 0 && dt < 0.25) ? dt : 0.016;
+        if (typeof bot.updateTick !== 'number' || bot._aiSimTick !== bot.updateTick) {
+            bot._aiSimTime = (bot._aiSimTime || 0) + stepDt;
+            if (typeof bot.updateTick === 'number') bot._aiSimTick = bot.updateTick;
+        }
+        var tx = target.x || 0;
+        var ty = target.y || 0;
+        var tvx = target.vx || 0;
+        var tvy = target.vy || 0;
+
+        if (bot._aiPerceivedTargetRef !== target) {
+            bot._aiPerceivedTargetRef = target;
+            bot._aiPerceivedTargetX = tx;
+            bot._aiPerceivedTargetY = ty;
+            bot._aiPerceivedTargetVx = tvx;
+            bot._aiPerceivedTargetVy = tvy;
+            var initDelay = (typeof bot.aiReactionTimeBase === 'number') ? bot.aiReactionTimeBase : 0.22;
+            bot._aiPerceivedRefreshAt = bot._aiSimTime + initDelay;
+            return;
+        }
+
+        if (bot._aiSimTime >= (bot._aiPerceivedRefreshAt || 0)) {
+            bot._aiPerceivedTargetX = tx;
+            bot._aiPerceivedTargetY = ty;
+            bot._aiPerceivedTargetVx = tvx;
+            bot._aiPerceivedTargetVy = tvy;
+            var baseDelay = (typeof bot.aiReactionTimeBase === 'number') ? bot.aiReactionTimeBase : 0.22;
+            var daze = Math.max(0, Math.min(100, Number(bot.dazeValue) || 0));
+            var dazeSlow = 1.0 + daze * 0.004;
+            bot._aiPerceivedRefreshAt = bot._aiSimTime + baseDelay * dazeSlow;
+        }
+    },
+
+    /**
+     * Shared Advanced Movement vector application helper reusing MovementSystem alignment physics.
+     */
+    applyAdvMove: function(bot, moveX, moveY, mag) {
+        var len = Math.hypot(moveX, moveY);
+        var nx = len > 1e-6 ? moveX / len : Math.cos(bot.angle || 0);
+        var ny = len > 1e-6 ? moveY / len : Math.sin(bot.angle || 0);
+        var m = (typeof mag === 'number') ? Math.max(0, Math.min(1, mag)) : 1.0;
+        var hasMs = (typeof MovementSystem !== 'undefined' && MovementSystem);
+        var alignDot = (hasMs && typeof MovementSystem.computeAlignmentDot === 'function')
+            ? MovementSystem.computeAlignmentDot(nx, ny, bot.angle || 0)
+            : (nx * Math.cos(bot.angle || 0) + ny * Math.sin(bot.angle || 0));
+        var swimMulti = (hasMs && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+            ? MovementSystem.getSwimSpeedMultiplier(alignDot)
+            : 0.78;
+        bot._advMoveActive = true;
+        bot._advMoveX = nx;
+        bot._advMoveY = ny;
+        bot._advMoveMag = m;
+        bot._advMoveAngle = Math.atan2(ny, nx);
+        bot._advAlignDot = alignDot;
+        bot._advSwimAlignMulti = swimMulti;
+        bot._advIsStrafing = (Math.abs(alignDot) <= 0.65);
+        bot._advIsBacktracking = (alignDot < -0.25);
+        return alignDot;
+    },
+
+    /**
+     * Scores 8 candidate movement directions relative to the target, favoring flank/side-body
+     * exposure, clear obstacle/border lanes, and separation from secondary nearby threats.
+     * Reuses a pre-allocated scratch object (zero allocations).
+     */
+    evaluateApproachAngles: function(bot, target, d, trackedThreats, isTunnelVision) {
+        var out = this._angleScoreScratch;
+        var directAng = Math.atan2((target.y || 0) - (bot.y || 0), (target.x || 0) - (bot.x || 0));
+        var targetAng = target.angle || 0;
+        var botAng = bot.angle || 0;
+        var lookDist = 175;
+        var margin = 240;
+        var arenaW = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(bot.x, bot.y, 260) : (typeof obstacles !== 'undefined' ? obstacles : null);
+        var hasMines = (typeof navalMines !== 'undefined' && navalMines && navalMines.length > 0);
+        var hasMs = (typeof MovementSystem !== 'undefined' && MovementSystem);
+
+        var bestScore = -Infinity;
+        var bestAng = directAng;
+        var bestMx = Math.cos(directAng);
+        var bestMy = Math.sin(directAng);
+        var bestAlign = 1;
+
+        var offsets = this._angleOffsets;
+        for (var i = 0; i < offsets.length; i++) {
+            var candAng = normalizeAngle(directAng + offsets[i]);
+            var mx = Math.cos(candAng);
+            var my = Math.sin(candAng);
+            var px = bot.x + mx * lookDist;
+            var py = bot.y + my * lookDist;
+            var score = 0;
+
+            // Evaluate resulting angle relative to target facing: favor flank / side exposure while staying willing to challenge
+            var angFromTarget = Math.atan2(py - target.y, px - target.x);
+            var relFromTarget = Math.abs(normalizeAngle(angFromTarget - targetAng));
+            if (relFromTarget >= 0.87 && relFromTarget <= 2.27) {
+                score += 160; // flank / side-body bonus
+            } else if (relFromTarget < 0.55) {
+                score -= 60; // mild head-on tusk clash penalty (still willing to contest)
+            } else if (relFromTarget > 2.45) {
+                score += 100; // rear exposure bonus
+            }
+
+            // Aggressive close-quarters sparring distance (~140..180px)
+            var nextDist = Math.hypot(px - target.x, py - target.y);
+            var distErr = Math.abs(nextDist - 155);
+            score -= distErr * 0.50;
+
+            // Arena border clearance penalty
+            if (px < margin || px > arenaW - margin || py < margin || py > arenaH - margin) {
+                score -= 420;
+            }
+
+            // Obstacle clearance penalty
+            if (candObs && candObs.length > 0) {
+                for (var oi = 0; oi < candObs.length; oi++) {
+                    var obs = candObs[oi];
+                    if (!obs || obs.isDead) continue;
+                    var obsR = (obs.radius || Math.max(obs.width || 0, obs.height || 0) * 0.5) + 55;
+                    var odx = px - obs.x;
+                    var ody = py - obs.y;
+                    if (odx * odx + ody * ody < obsR * obsR) score -= 360;
+                }
+            }
+
+            // Mine clearance penalty (skip when tunnel-visioned by a mistake)
+            if (hasMines && !isTunnelVision) {
+                for (var mi = 0; mi < navalMines.length; mi++) {
+                    var mine = navalMines[mi];
+                    if (!mine || mine.isDead || mine.exploded) continue;
+                    var mdx = px - mine.x;
+                    var mdy = py - mine.y;
+                    if (mdx * mdx + mdy * mdy < 160 * 160) score -= mine.isArmed ? 700 : 220;
+                }
+            }
+
+            // Lightly steer away from crowding secondary threats without fleeing FFA brawls
+            if (trackedThreats && trackedThreats.length > 1 && !isTunnelVision) {
+                for (var ti = 0; ti < trackedThreats.length; ti++) {
+                    var other = trackedThreats[ti];
+                    if (!other || other === target || other === bot || other.isDead) continue;
+                    var tdx = px - other.x;
+                    var tdy = py - other.y;
+                    var tdSq = tdx * tdx + tdy * tdy;
+                    if (tdSq < 190 * 190) score -= (190 - Math.sqrt(tdSq)) * 0.55;
+                }
+            }
+
+            // Slight swim-speed efficiency tie-breaker via MovementSystem
+            var align = (hasMs && typeof MovementSystem.computeAlignmentDot === 'function')
+                ? MovementSystem.computeAlignmentDot(mx, my, botAng)
+                : (mx * Math.cos(botAng) + my * Math.sin(botAng));
+            var swimMulti = (hasMs && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
+                ? MovementSystem.getSwimSpeedMultiplier(align)
+                : 0.78;
+            score += swimMulti * 45;
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestAng = candAng;
+                bestMx = mx;
+                bestMy = my;
+                bestAlign = align;
+            }
+        }
+
+        out.angle = bestAng;
+        out.score = bestScore;
+        out.moveX = bestMx;
+        out.moveY = bestMy;
+        out.alignDot = bestAlign;
+        return out;
+    },
+
+    /**
+     * Checks whether the bot should disengage / backstrafe from a bad situation:
+     * - Outnumbered in close range (>= 2 threats within 360px)
+     * - High dazeValue (>= 50)
+     * - Trapped near arena borders or obstacles/mines
+     * - Low dash charges while opponent is lunging / telegraphing
+     */
+    evaluateDisengageNeed: function(bot, target, d, trackedThreats, isTunnelVision) {
+        if (!bot || !target) return false;
+        // High daze prompts defensive reset/backstrafe
+        if ((bot.dazeValue || 0) >= 50) return true;
+
+        // Low charges while opponent is actively telegraphing or dashing close
+        var targetAggressive = Boolean((target.dashWindupTimer && target.dashWindupTimer > 0) || target.isDashing);
+        if ((bot.chargeMeter || 0) < 1.0 && targetAggressive && d < 320) return true;
+
+        // Outnumbered in close range (ignored during tunnel-vision mistake)
+        if (!isTunnelVision && trackedThreats && trackedThreats.length >= 2) {
+            var closeCount = 0;
+            for (var i = 0; i < trackedThreats.length; i++) {
+                var th = trackedThreats[i];
+                if (!th || th === bot || th.isDead) continue;
+                var dx = th.x - bot.x;
+                var dy = th.y - bot.y;
+                if (dx * dx + dy * dy < 280 * 280) closeCount++;
+            }
+            if (closeCount >= 2) return true;
+        }
+
+        // Trapped near arena border with opponent close
+        var margin = 160;
+        var arenaW = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var nearWall = (bot.x < margin || bot.x > arenaW - margin || bot.y < margin || bot.y > arenaH - margin);
+        if (nearWall && d < 220) return true;
+
+        return false;
+    },
+
     /**
      * Filters candidate entities down to at most 3 nearby opponent whales (including player).
      * Enforces the cognitive limit: defaultAI can only deal with 3 other whales at once.
@@ -126,8 +382,9 @@ var AIDefault = {
         var dodger = (typeof AIDodging !== 'undefined') ? AIDodging : (typeof window !== 'undefined' ? window.AIDodging : null);
         if (!dodger) return null;
 
-        // Deal with at most 3 whales at once
-        var trackedThreats = this.getTrackedThreats(bot, candidateEntities, 3);
+        // Deal with at most attentionCap whales at once (default 3)
+        var cap = (bot && typeof bot.aiAttentionCap === 'number' && bot.aiAttentionCap > 0) ? bot.aiAttentionCap : 3;
+        var trackedThreats = this.getTrackedThreats(bot, candidateEntities, cap);
         if (trackedThreats.length === 0) return null;
 
         var dodgeChance = (typeof options.dodgeChance === 'number')
@@ -135,14 +392,18 @@ var AIDefault = {
             : (bot && bot.isRobo && typeof roboAiDodgeChance !== 'undefined')
                 ? roboAiDodgeChance
                 : ((typeof defaultAiDodgeChance !== 'undefined')
-                    ? defaultAiDodgeChance
-                    : ((typeof flankerDodgeChance !== 'undefined') ? flankerDodgeChance : 0.90));
+                    ? Math.min(defaultAiDodgeChance, 0.58)
+                    : 0.55);
 
         return dodger.evaluateAndDodge(bot, trackedThreats, dt, {
             dodgeChance: dodgeChance,
-            maxDetectionDist: options.maxDetectionDist || 440,
-            criticalImpactTime: options.criticalImpactTime || 0.38,
-            criticalDistance: options.criticalDistance || 300
+            maxDetectionDist: options.maxDetectionDist || 380,
+            criticalImpactTime: options.criticalImpactTime || 0.32,
+            criticalDistance: options.criticalDistance || 240,
+            bypassReactionDelay: Boolean(options.bypassReactionDelay),
+            instantDash: Boolean(options.instantDash),
+            noMistakes: Boolean(options.noMistakes),
+            baseMistakeChance: options.baseMistakeChance
         });
     },
 
@@ -420,24 +681,21 @@ var AIDefault = {
     },
 
     /**
-     * Tactical Combat Steering, Head-on Avoidance & Predictive Lunge Leading.
-     * Simple difficulty disables leading, flanking, and head-on slipping (direct pursuit).
-     * Advanced difficulty enables predictive velocity leading, mid-spine flanking, and head-on evasion.
-     * 
-     * @param {Object} bot - The attacking narwhal.
-     * @param {number} dt - Frame delta time.
-     * @param {number} directAngleToEnemy - Direct heading to enemy.
-     * @param {number} d - Distance to enemy.
+     * Tactical Combat Steering, Active Sparring Loop, Backstrafing, Lateral Dashing & Disengage.
+     * Simple difficulty disables leading, flanking, sparring, and head-on slipping (direct pursuit).
+     * Advanced difficulty enables velocity leading, angle scoring, sparring states, and human mistakes.
      */
     updateCombatTactics: function(bot, dt, directAngleToEnemy, d) {
         var target = bot.aiTarget;
-        if (!target || target.isDead) return;
+        if (!target || target.isDead || bot.isAiDazeLocked) return;
 
+        var stepDt = (dt > 0 && dt < 0.25) ? dt : 0.016;
         var isSimple = (typeof aiDifficulty !== 'undefined' && aiDifficulty === 'simple');
 
-        // Simple Difficulty: Straightforward pursuit, no leading, no flanking, no head-on slip
+        // Simple Difficulty: Straightforward pursuit, no leading, no flanking, no head-on slip, no tusk swipe
         if (isSimple) {
             bot.isPrimingFlank = false;
+            bot._tuskSwipeTimer = 0;
             bot.targetAngle = directAngleToEnemy + (bot.aiAimJitter || 0);
             var simpleHeadingDiff = Math.abs(normalizeAngle(bot.targetAngle - bot.angle));
             if (d < (bot.archetype ? bot.archetype.engageDist : 340) && simpleHeadingDiff < 0.45 && Math.random() < 0.60 && !bot.isDashing && bot.dashWindupTimer <= 0 && bot.chargeMeter >= 1.0) {
@@ -446,21 +704,54 @@ var AIDefault = {
             return;
         }
 
-        // Advanced Difficulty: Predictive Leading & Tactical Flanking
+        // Update perception buffer (160-320ms base reaction delay, slower when dazed)
+        this.updatePerception(bot, target, stepDt);
+        var pTx = (typeof bot._aiPerceivedTargetX === 'number') ? bot._aiPerceivedTargetX : target.x;
+        var pTy = (typeof bot._aiPerceivedTargetY === 'number') ? bot._aiPerceivedTargetY : target.y;
+        var pVx = (typeof bot._aiPerceivedTargetVx === 'number') ? bot._aiPerceivedTargetVx : (target.vx || 0);
+        var pVy = (typeof bot._aiPerceivedTargetVy === 'number') ? bot._aiPerceivedTargetVy : (target.vy || 0);
+
         var isTargetZombie = Boolean(target.isZombie || target.isTransforming);
 
-        // Predictive Lead Calculation:
-        // Calculates where the target will be when the lunge arrives based on target velocity
+        // Predictive Lead Calculation using perceived velocity
         var dashSpeed = (typeof advDashThrust !== 'undefined' ? advDashThrust : 1040) * 0.85;
         var leadTime = Math.min(0.40, Math.max(0.06, d / Math.max(300, dashSpeed)));
-        var targetVx = target.vx || 0;
-        var targetVy = target.vy || 0;
-        var leadTargetX = target.x + targetVx * leadTime;
-        var leadTargetY = target.y + targetVy * leadTime;
+        var leadTargetX = pTx + pVx * leadTime;
+        var leadTargetY = pTy + pVy * leadTime;
         var leadAngle = Math.atan2(leadTargetY - bot.y, leadTargetX - bot.x);
 
+        // Occasional close-quarters side-to-side tusk sword swipe (40% likely when cramped/cornered)
+        var isCramped = (!isTargetZombie && !target.isMothership && typeof this.isCrampedOrCornered === 'function')
+            ? this.isCrampedOrCornered(bot, target, d)
+            : false;
+        if (!isTargetZombie && !target.isMothership && typeof this.updateTuskSwipe === 'function') {
+            if (this.updateTuskSwipe(bot, stepDt, directAngleToEnemy, leadAngle, d, target, isCramped)) {
+                return;
+            }
+        } else if (bot._tuskSwipeTimer > 0) {
+            bot._tuskSwipeTimer = 0;
+        }
+
+        // Follow-up concussive strike pursuit when AI detects it has dazed the opponent
+        if (!isTargetZombie && !target.isMothership && typeof this.updateConcussiveFollowup === 'function') {
+            if (this.updateConcussiveFollowup(bot, stepDt, directAngleToEnemy, leadAngle, d, target)) {
+                return;
+            }
+        }
+
+        // Acrobatic rolls, pirouettes, corkscrew feints & backflip dodges for Advanced AI
+        if (!isTargetZombie && !target.isMothership && typeof this.updateAcrobatics === 'function') {
+            if (this.updateAcrobatics(bot, stepDt, directAngleToEnemy, leadAngle, d, target, isCramped)) {
+                return;
+            }
+        } else if (bot._acroType) {
+            bot._acroType = null;
+            bot._acroTimer = 0;
+            bot._acroRollVisual = 0;
+        }
+
         if (isTargetZombie) {
-            // Defensive Zombie Tactics
+            // Defensive Zombie Tactics (unchanged semantics with directional windups)
             var angleZombieToMe = Math.atan2(bot.y - target.y, bot.x - target.x);
             var zombieAimDiff = Math.abs(normalizeAngle(target.angle - angleZombieToMe));
             var isZombieChargingMe = zombieAimDiff < (60 * Math.PI / 180);
@@ -468,114 +759,797 @@ var AIDefault = {
             var spineIdx = Math.min(target.nodes.length - 1, Math.max(2, Math.floor(target.nodes.length * 0.55)));
             var targetNode = target.nodes[spineIdx] || target;
             var perpDir = (Math.sin(bot.swimPhase) >= 0 ? 1 : -1) * (Math.PI / 2);
-            var flankAimX = targetNode.x + targetVx * (leadTime * 0.6) + Math.cos(target.angle + perpDir) * 125;
-            var flankAimY = targetNode.y + targetVy * (leadTime * 0.6) + Math.sin(target.angle + perpDir) * 125;
+            var flankAimX = targetNode.x + pVx * (leadTime * 0.6) + Math.cos(target.angle + perpDir) * 125;
+            var flankAimY = targetNode.y + pVy * (leadTime * 0.6) + Math.sin(target.angle + perpDir) * 125;
             var relApproachAngle = Math.abs(normalizeAngle(directAngleToEnemy - target.angle));
 
             if (isZombieChargingMe && d < 340) {
                 var dodgeSide = (Math.sin(bot.swimPhase) >= 0 ? 1 : -1) * 1.55;
-                bot.targetAngle = target.angle + dodgeSide;
-
+                var dodgeAng = target.angle + dodgeSide;
+                this.applyAdvMove(bot, Math.cos(dodgeAng), Math.sin(dodgeAng), 1.0);
+                bot.targetAngle = leadAngle;
                 if (d < 210 && bot.chargeMeter >= 1.0 && !bot.isDashing && bot.dashWindupTimer <= 0 && Math.random() < 0.40) {
-                    bot.startBotDashWindup();
-                }
-            } else {
-                bot.targetAngle = Math.atan2(flankAimY - bot.y, flankAimX - bot.x) + (bot.aiAimJitter || 0);
-
-                if (relApproachAngle >= (50 * Math.PI / 180) && relApproachAngle <= (140 * Math.PI / 180)) {
-                    var headingDiff = Math.abs(normalizeAngle(bot.targetAngle - bot.angle));
-                    if (d < 330 && headingDiff < 0.40 && Math.random() < 0.65 && !bot.isDashing && bot.dashWindupTimer <= 0 && bot.chargeMeter >= 1.0) {
-                        bot.startBotDashWindup();
-                    }
-                }
-            }
-        } else {
-            // Standard Opponent Tactics: Mutual Head-On Slip & Predictive Flank Lunge
-            var spineIdx = Math.min(target.nodes.length - 1, Math.floor(target.nodes.length * 0.65));
-            var targetNode = target.nodes[spineIdx] || target;
-            var perpDir = (Math.sin(bot.swimPhase) >= 0 ? 1 : -1) * (Math.PI / 2);
-            var flankAimX = targetNode.x + targetVx * (leadTime * 0.65) + Math.cos(target.angle + perpDir) * 75;
-            var flankAimY = targetNode.y + targetVy * (leadTime * 0.65) + Math.sin(target.angle + perpDir) * 75;
-            var relApproachAngle = Math.abs(normalizeAngle(directAngleToEnemy - target.angle));
-
-            // Mutual head-on approach check
-            var angleTargetToBot = Math.atan2(bot.y - target.y, bot.x - target.x);
-            var targetPointingAtBot = Math.abs(normalizeAngle(target.angle - angleTargetToBot));
-            var botPointingAtTarget = Math.abs(normalizeAngle(bot.angle - directAngleToEnemy));
-            var isMutualHeadOn = (targetPointingAtBot < 0.60) && (botPointingAtTarget < 0.60);
-
-            if (isMutualHeadOn && d < 480 && !target.isMothership) {
-                // Decoupled aim & movement: keep tusk tracking leadAngle while strafing laterally / backpedaling
-                var flankSide = (Math.sin(bot.swimPhase) >= 0 ? 1 : -1);
-                var strafeAng = directAngleToEnemy + flankSide * (Math.PI * 0.5);
-                var moveX = Math.cos(strafeAng);
-                var moveY = Math.sin(strafeAng);
-                if (d < 165) {
-                    moveX -= Math.cos(directAngleToEnemy) * 0.55;
-                    moveY -= Math.sin(directAngleToEnemy) * 0.55;
-                    var mLen = Math.hypot(moveX, moveY) || 1;
-                    moveX /= mLen;
-                    moveY /= mLen;
-                }
-                var alignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
-                    ? MovementSystem.computeAlignmentDot(moveX, moveY, bot.angle || 0)
-                    : (moveX * Math.cos(bot.angle || 0) + moveY * Math.sin(bot.angle || 0));
-                bot._advMoveActive = true;
-                bot._advMoveX = moveX;
-                bot._advMoveY = moveY;
-                bot._advMoveMag = 1.0;
-                bot._advMoveAngle = Math.atan2(moveY, moveX);
-                bot._advAlignDot = alignDot;
-                bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
-                    ? MovementSystem.getSwimSpeedMultiplier(alignDot)
-                    : 0.72;
-                bot._advIsStrafing = (Math.abs(alignDot) <= 0.65);
-                bot._advIsBacktracking = (alignDot < -0.25);
-
-                bot.targetAngle = leadAngle + flankSide * 0.18;
-                bot.isPrimingFlank = true;
-                if (d < 240 && bot.chargeMeter >= 1.0 && !bot.isDashing && bot.dashWindupTimer <= 0 && Math.random() < 0.70) {
-                    if (typeof bot.dashInDirection === 'function') {
-                        bot.dashInDirection(moveX, moveY);
+                    if (typeof bot.startBotDashWindupInDirection === 'function') {
+                        bot.startBotDashWindupInDirection(Math.cos(dodgeAng), Math.sin(dodgeAng));
                     } else {
                         bot.startBotDashWindup();
                     }
                 }
             } else {
-                bot.isPrimingFlank = false;
-                var orbitAngle = Math.atan2(flankAimY - bot.y, flankAimX - bot.x);
-                var flankMoveX = Math.cos(orbitAngle);
-                var flankMoveY = Math.sin(orbitAngle);
-                var fAlignDot = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function')
-                    ? MovementSystem.computeAlignmentDot(flankMoveX, flankMoveY, bot.angle || 0)
-                    : (flankMoveX * Math.cos(bot.angle || 0) + flankMoveY * Math.sin(bot.angle || 0));
-                bot._advMoveActive = true;
-                bot._advMoveX = flankMoveX;
-                bot._advMoveY = flankMoveY;
-                bot._advMoveMag = 1.0;
-                bot._advMoveAngle = orbitAngle;
-                bot._advAlignDot = fAlignDot;
-                bot._advSwimAlignMulti = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.getSwimSpeedMultiplier === 'function')
-                    ? MovementSystem.getSwimSpeedMultiplier(fAlignDot)
-                    : 0.85;
-                bot._advIsStrafing = (Math.abs(fAlignDot) <= 0.65);
-                bot._advIsBacktracking = (fAlignDot < -0.25);
-
-                bot.targetAngle = leadAngle + (bot.aiAimJitter || 0);
-                if (relApproachAngle >= (45 * Math.PI / 180) && relApproachAngle <= (135 * Math.PI / 180)) {
-                    var headingDiff = Math.abs(normalizeAngle(bot.targetAngle - bot.angle));
-                    var dashChance = (bot.archetype && typeof bot.archetype.dashChance === 'number') ? bot.archetype.dashChance : 0.75;
-                    var engageDist = (bot.archetype && typeof bot.archetype.engageDist === 'number') ? bot.archetype.engageDist : 340;
-                    if (d < engageDist && headingDiff < 0.45 && Math.random() < dashChance && bot.chargeMeter >= 1.0 && !bot.isDashing && bot.dashWindupTimer <= 0) {
-                        if (typeof bot.dashInDirection === 'function') {
-                            bot.dashInDirection(flankMoveX, flankMoveY);
-                        } else {
-                            bot.startBotDashWindup();
-                        }
+                bot.targetAngle = Math.atan2(flankAimY - bot.y, flankAimX - bot.x) + (bot.aiAimJitter || 0);
+                if (relApproachAngle >= (50 * Math.PI / 180) && relApproachAngle <= (140 * Math.PI / 180)) {
+                    var headingDiffZ = Math.abs(normalizeAngle(bot.targetAngle - bot.angle));
+                    if (d < 330 && headingDiffZ < 0.40 && Math.random() < 0.65 && !bot.isDashing && bot.dashWindupTimer <= 0 && bot.chargeMeter >= 1.0) {
+                        bot.startBotDashWindup();
                     }
                 }
             }
+            return;
         }
+
+        // Advance active mistake / hesitation timers
+        if ((bot._aiHesitationTimer || 0) > 0) {
+            bot._aiHesitationTimer = Math.max(0, bot._aiHesitationTimer - stepDt);
+        }
+        if ((bot._aiMistakeTimer || 0) > 0) {
+            bot._aiMistakeTimer = Math.max(0, bot._aiMistakeTimer - stepDt);
+            if (bot._aiMistakeTimer <= 0) {
+                bot._aiMistakeActive = null;
+                bot._aiMistakeAngleOffset = 0;
+            }
+        }
+        bot._aiMistakeCooldown = Math.max(0, (bot._aiMistakeCooldown || 0) - stepDt);
+
+        // Periodic mistake roll scaled by dazeValue * 0.002
+        if (bot._aiMistakeCooldown <= 0 && !bot._aiMistakeActive) {
+            var rolled = this.rollMistake(bot);
+            if (rolled) {
+                bot._aiMistakeActive = rolled;
+                bot._aiMistakeTimer = (rolled === 'tunnel') ? 0.90 : 0.45;
+                bot._aiMistakeCooldown = 0.75 + Math.random() * 0.55;
+                if (rolled === 'hesitate') {
+                    bot._aiHesitationTimer = 0.18 + Math.random() * 0.22;
+                } else if (rolled === 'misread') {
+                    bot._aiMistakeAngleOffset = (Math.random() < 0.5 ? -1 : 1) * (0.22 + Math.random() * 0.22);
+                }
+            } else {
+                bot._aiMistakeCooldown = 0.35 + Math.random() * 0.25;
+            }
+        }
+
+        var activeMistake = bot._aiMistakeActive || null;
+        var isTunnelVision = (activeMistake === 'tunnel');
+        var aimErr = (activeMistake === 'misread') ? (bot._aiMistakeAngleOffset || 0) : 0;
+
+        // Track limited threats (attention bandwidth cap)
+        var attentionCap = (typeof bot.aiAttentionCap === 'number') ? bot.aiAttentionCap : 3;
+        var trackedThreats = (typeof this.getTrackedThreats === 'function')
+            ? this.getTrackedThreats(bot, (typeof entities !== 'undefined' ? entities : []), attentionCap)
+            : null;
+
+        // Evaluate disengage condition
+        var shouldDisengage = this.evaluateDisengageNeed(bot, target, d, trackedThreats, isTunnelVision);
+
+        // Mutual head-on check
+        var angleTargetToBot = Math.atan2(bot.y - target.y, bot.x - target.x);
+        var targetPointingAtBot = Math.abs(normalizeAngle((target.angle || 0) - angleTargetToBot));
+        var botPointingAtTarget = Math.abs(normalizeAngle((bot.angle || 0) - directAngleToEnemy));
+        var isMutualHeadOn = (targetPointingAtBot < 0.60) && (botPointingAtTarget < 0.60);
+
+        // Update sparring state machine timers & aggressive transitions
+        bot._aiSparTimer = (bot._aiSparTimer || 0) - stepDt;
+        bot._aiDisengageCooldown = Math.max(0, (bot._aiDisengageCooldown || 0) - stepDt);
+        bot._aiSparFeintPhase = (bot._aiSparFeintPhase || 0) + stepDt * 3.8;
+        if (!bot._aiSparSide) bot._aiSparSide = (Math.sin(bot.swimPhase || 0) >= 0 ? 1 : -1);
+
+        var curState = bot._aiSparState || 'SPACING';
+        if (shouldDisengage && curState !== 'DISENGAGE' && bot._aiDisengageCooldown <= 0) {
+            curState = 'DISENGAGE';
+            bot._aiSparTimer = 0.25 + Math.random() * 0.14;
+            bot._aiDisengageCooldown = 1.45 + Math.random() * 0.65;
+        } else if (curState === 'DISENGAGE' && bot._aiSparTimer <= 0) {
+            curState = 'PROBE';
+            bot._aiSparTimer = 0.50 + Math.random() * 0.35;
+        } else if (bot._aiSparTimer <= 0) {
+            bot._aiSparSide = (Math.random() < 0.45) ? -bot._aiSparSide : bot._aiSparSide;
+            if (activeMistake === 'overcommit' && d < 420) {
+                curState = 'PROBE';
+                bot._aiSparTimer = 0.45 + Math.random() * 0.30;
+            } else if (isMutualHeadOn && d < 360) {
+                var rHo = Math.random();
+                if (rHo < 0.46) curState = 'PROBE';
+                else if (rHo < 0.76) curState = 'SIDEDASH';
+                else if (rHo < 0.90) curState = 'SPACING';
+                else curState = 'BACKSTRAFE';
+                bot._aiSparTimer = 0.32 + Math.random() * 0.34;
+            } else if (d < 175) {
+                var rClose = Math.random();
+                if (rClose < 0.50) curState = 'PROBE';
+                else if (rClose < 0.75) curState = 'SIDEDASH';
+                else curState = 'BACKSTRAFE';
+                bot._aiSparTimer = 0.28 + Math.random() * 0.28;
+            } else if (d < 340) {
+                var rMid = Math.random();
+                if (rMid < 0.62) curState = 'PROBE';
+                else if (rMid < 0.80) curState = 'SPACING';
+                else if (rMid < 0.92) curState = 'SIDEDASH';
+                else curState = 'BACKSTRAFE';
+                bot._aiSparTimer = 0.40 + Math.random() * 0.45;
+            } else {
+                curState = (Math.random() < 0.72) ? 'PROBE' : 'SPACING';
+                bot._aiSparTimer = 0.45 + Math.random() * 0.45;
+            }
+        }
+        bot._aiSparState = curState;
+
+        // If hesitating from a human mistake roll, briefly coast/hold angle before committing
+        if ((bot._aiHesitationTimer || 0) > 0) {
+            bot.isPrimingFlank = false;
+            bot.targetAngle = leadAngle + aimErr;
+            this.applyAdvMove(bot, Math.cos(bot.angle || 0), Math.sin(bot.angle || 0), 0.15);
+            return;
+        }
+
+        // Scored approach vector (zero allocations)
+        var bestApproach = this.evaluateApproachAngles(bot, target, d, trackedThreats, isTunnelVision);
+        var dirToX = Math.cos(directAngleToEnemy);
+        var dirToY = Math.sin(directAngleToEnemy);
+        var perpX = -dirToY * bot._aiSparSide;
+        var perpY = dirToX * bot._aiSparSide;
+        var canWindup = (bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.isRetracting && bot.dashWindupTimer <= 0 && (!bot.retractWindupTimer || bot.retractWindupTimer <= 0));
+        var dashChance = (bot.archetype && typeof bot.archetype.dashChance === 'number') ? bot.archetype.dashChance : 0.75;
+        var engageDist = (bot.archetype && typeof bot.archetype.engageDist === 'number') ? bot.archetype.engageDist : 340;
+        var moveX = bestApproach.moveX;
+        var moveY = bestApproach.moveY;
+        var moveMag = 1.0;
+
+        if (curState === 'DISENGAGE') {
+            // Brief tactical backstrafe reset while keeping tusk aimed aggressively at opponent
+            moveX = -dirToX * 0.65 + perpX * 0.76;
+            moveY = -dirToY * 0.65 + perpY * 0.76;
+            moveMag = 1.0;
+            bot.isPrimingFlank = false;
+            bot.targetAngle = leadAngle + aimErr;
+            this.applyAdvMove(bot, moveX, moveY, moveMag);
+
+            if (canWindup && d < 240 && Math.random() < 0.18) {
+                var backDirX = -Math.cos(bot.angle || 0);
+                var backDirY = -Math.sin(bot.angle || 0);
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(backDirX, backDirY);
+                } else if (typeof bot.startBotRetractWindup === 'function') {
+                    bot.startBotRetractWindup();
+                }
+            }
+            return;
+        }
+
+        if (curState === 'BACKSTRAFE') {
+            // Short diagonal backstrafe off centerline to bait a lunge before counter-attacking
+            var feintWeave = Math.sin(bot._aiSparFeintPhase) * 0.22;
+            moveX = -dirToX * 0.45 + perpX * (0.88 + feintWeave);
+            moveY = -dirToY * 0.45 + perpY * (0.88 + feintWeave);
+            moveMag = 0.96;
+            bot.isPrimingFlank = true;
+            bot.targetAngle = leadAngle + aimErr;
+            this.applyAdvMove(bot, moveX, moveY, moveMag);
+
+            if (canWindup && activeMistake === 'panic_reverse' && d < 260) {
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(-Math.cos(bot.angle || 0), -Math.sin(bot.angle || 0));
+                }
+            }
+            return;
+        }
+
+        if (curState === 'SIDEDASH') {
+            // Aggressive lateral flank-cut relative to target to open a strike angle
+            if (d < 155) {
+                moveX = perpX * 0.92 - dirToX * 0.36;
+                moveY = perpY * 0.92 - dirToY * 0.36;
+            } else {
+                moveX = perpX * 0.85 + dirToX * 0.48;
+                moveY = perpY * 0.85 + dirToY * 0.48;
+            }
+            bot.isPrimingFlank = true;
+            bot.targetAngle = leadAngle + bot._aiSparSide * 0.14 + aimErr;
+            this.applyAdvMove(bot, moveX, moveY, 1.0);
+
+            if (canWindup && d < 320) {
+                if (activeMistake === 'panic_reverse') {
+                    if (typeof bot.startBotDashWindupInDirection === 'function') {
+                        bot.startBotDashWindupInDirection(-Math.cos(bot.angle || 0), -Math.sin(bot.angle || 0));
+                    }
+                } else {
+                    var sdAng = Math.atan2(perpY, perpX) + aimErr;
+                    if (typeof bot.startBotDashWindupInDirection === 'function') {
+                        bot.startBotDashWindupInDirection(Math.cos(sdAng), Math.sin(sdAng));
+                    } else if (typeof bot.dashInDirection === 'function') {
+                        bot.dashInDirection(Math.cos(sdAng), Math.sin(sdAng));
+                    }
+                }
+            }
+            return;
+        }
+
+        if (curState === 'PROBE') {
+            // Aggressive probing thrust / flank lunge along scored approach or lead angle
+            var spineIdxP = Math.min(target.nodes.length - 1, Math.floor(target.nodes.length * 0.60));
+            var targetNodeP = target.nodes[spineIdxP] || target;
+            var flankAimXP = targetNodeP.x + pVx * (leadTime * 0.65) + Math.cos(target.angle + bot._aiSparSide * Math.PI * 0.5) * 48;
+            var flankAimYP = targetNodeP.y + pVy * (leadTime * 0.65) + Math.sin(target.angle + bot._aiSparSide * Math.PI * 0.5) * 48;
+            if (isMutualHeadOn && d < 360 && activeMistake !== 'overcommit') {
+                // Step off the opponent's tusk centerline while closing aggressively at a diagonal flank cut
+                moveX = dirToX * 0.56 + perpX * 0.82;
+                moveY = dirToY * 0.56 + perpY * 0.82;
+            } else {
+                var probeAng = (activeMistake === 'overcommit' || d > 260) ? leadAngle : Math.atan2(flankAimYP - bot.y, flankAimXP - bot.x);
+                moveX = Math.cos(probeAng);
+                moveY = Math.sin(probeAng);
+            }
+            bot.isPrimingFlank = isMutualHeadOn;
+            bot.targetAngle = leadAngle + (bot.aiAimJitter || 0) + aimErr;
+            this.applyAdvMove(bot, moveX, moveY, 1.0);
+
+            var headingDiffP = Math.abs(normalizeAngle(bot.targetAngle - (bot.angle || 0)));
+            var relApproachP = Math.abs(normalizeAngle(directAngleToEnemy - (target.angle || 0)));
+            var isFlankAngle = (relApproachP >= (35 * Math.PI / 180) && relApproachP <= (145 * Math.PI / 180));
+            var lungeProb = (isFlankAngle || activeMistake === 'overcommit') ? dashChance : (dashChance * 0.72);
+            if (canWindup && d < engageDist && headingDiffP < 0.62 && Math.random() < lungeProb) {
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(Math.cos(bot.angle || 0), Math.sin(bot.angle || 0));
+                } else {
+                    bot.startBotDashWindup();
+                }
+            }
+            return;
+        }
+
+        // Default: SPACING / pressing forward into duel range with subtle lateral weave
+        bot.isPrimingFlank = isMutualHeadOn;
+        var weave = Math.sin(bot._aiSparFeintPhase) * 0.28;
+        if (isMutualHeadOn && d < 480) {
+            moveX = perpX * 0.84 + dirToX * 0.34;
+            moveY = perpY * 0.84 + dirToY * 0.34;
+        } else {
+            moveX = bestApproach.moveX + dirToX * 0.45 + perpX * weave;
+            moveY = bestApproach.moveY + dirToY * 0.45 + perpY * weave;
+        }
+        bot.targetAngle = leadAngle + (bot.aiAimJitter || 0) + aimErr;
+        this.applyAdvMove(bot, moveX, moveY, 1.0);
+
+        if (d < 290 && canWindup && Math.random() < (isMutualHeadOn ? 0.55 : 0.40)) {
+            if (isMutualHeadOn && Math.random() < 0.55) {
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(perpX, perpY);
+                } else {
+                    bot.startBotDashWindup();
+                }
+            } else if (typeof bot.startBotDashWindupInDirection === 'function') {
+                bot.startBotDashWindupInDirection(Math.cos(bot.angle || 0), Math.sin(bot.angle || 0));
+            } else {
+                bot.startBotDashWindup();
+            }
+        }
+    },
+
+    /**
+     * Detects cramped or cornered close-quarters situations where escape is restricted:
+     * near arena walls/corners, boxed by obstacles, surrounded by nearby threats, or near mines.
+     */
+    isCrampedOrCornered: function(bot, target, d) {
+        if (!bot) return false;
+        var margin = 280;
+        var cornerMargin = 340;
+        var arenaW = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
+        var nearX = (bot.x < margin || bot.x > arenaW - margin);
+        var nearY = (bot.y < margin || bot.y > arenaH - margin);
+        if (nearX || nearY) return true;
+        if ((bot.x < cornerMargin || bot.x > arenaW - cornerMargin) && (bot.y < cornerMargin || bot.y > arenaH - cornerMargin)) {
+            return true;
+        }
+
+        // Boxed in by a nearby SeaObstacle
+        var candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(bot.x, bot.y, 190) : (typeof obstacles !== 'undefined' ? obstacles : null);
+        if (candObs && candObs.length > 0) {
+            for (var oi = 0; oi < candObs.length; oi++) {
+                var obs = candObs[oi];
+                if (!obs || obs.isDead) continue;
+                var obsR = (obs.radius || Math.max(obs.width || 0, obs.height || 0) * 0.5) + 115;
+                var odx = bot.x - obs.x;
+                var ody = bot.y - obs.y;
+                if (odx * odx + ody * ody < obsR * obsR) return true;
+            }
+        }
+
+        // Crowded / surrounded by multiple close threats
+        var cap = (typeof bot.aiAttentionCap === 'number' && bot.aiAttentionCap > 0) ? bot.aiAttentionCap : 3;
+        var threats = (typeof this.getTrackedThreats === 'function')
+            ? this.getTrackedThreats(bot, (typeof entities !== 'undefined' ? entities : []), cap)
+            : null;
+        if (threats && threats.length >= 2) {
+            var closeThreats = 0;
+            for (var ti = 0; ti < threats.length; ti++) {
+                var th = threats[ti];
+                if (!th || th === bot || th.isDead) continue;
+                var tdx = bot.x - th.x;
+                var tdy = bot.y - th.y;
+                if (tdx * tdx + tdy * tdy < 290 * 290) closeThreats++;
+            }
+            if (closeThreats >= 2) return true;
+        }
+
+        // Hemmed in by nearby naval mines
+        if (typeof navalMines !== 'undefined' && navalMines && navalMines.length > 0) {
+            for (var mi = 0; mi < navalMines.length; mi++) {
+                var mine = navalMines[mi];
+                if (!mine || mine.isDead || mine.exploded) continue;
+                var mdx = bot.x - mine.x;
+                var mdy = bot.y - mine.y;
+                if (mdx * mdx + mdy * mdy < 210 * 210) return true;
+            }
+        }
+        return false;
+    },
+
+    /**
+     * When an Advanced AI detects a dazed opponent (either one it concussed in a tusk clash
+     * OR another visibly dazed whale >= 30% daze), it stays aware of incoming third-party threats
+     * and commits 1-2 tight-circling concussive follow-up strikes (alternating sword sweeps and
+     * short tusk bashes into the opponent's tusk) before switching to body-slice finishing once
+     * stunned (>= 80 / tone-lost) or after completing its follow-ups.
+     *
+     * @returns {boolean} True when actively executing a concussive follow-up strike this tick.
+     */
+    updateConcussiveFollowup: function(bot, dt, directAngleToEnemy, leadAngle, d, target) {
+        if (!bot || !target || target.isDead || target.isMothership) {
+            if (bot) {
+                bot._aiConcussTarget = null;
+                bot._aiConcussFollowupsLeft = 0;
+                bot._aiConcussWindowTimer = 0;
+            }
+            return false;
+        }
+        var stepDt = (dt > 0 && dt < 0.25) ? dt : 0.016;
+        if (bot.isAiDazeLocked || bot.isInked || bot.isZombie || bot.isRobo) {
+            bot._aiConcussFollowupsLeft = 0;
+            bot._aiConcussWindowTimer = 0;
+            return false;
+        }
+
+        // Clear stale combo if target changed
+        if (bot._aiConcussTarget && bot._aiConcussTarget !== target) {
+            bot._aiConcussTarget = null;
+            bot._aiConcussFollowupsLeft = 0;
+            bot._aiConcussWindowTimer = 0;
+        }
+
+        if ((bot._aiConcussWindowTimer || 0) > 0) {
+            bot._aiConcussWindowTimer = Math.max(0, bot._aiConcussWindowTimer - stepDt);
+            if (bot._aiConcussWindowTimer <= 0) {
+                bot._aiConcussFollowupsLeft = 0;
+            }
+        }
+
+        // Maintain awareness of OTHER whales (not just the concussed target) unless tunnel-visioned
+        var isTunnelVision = (bot._aiMistakeActive === 'tunnel');
+        var cap = (typeof bot.aiAttentionCap === 'number' && bot.aiAttentionCap > 0) ? bot.aiAttentionCap : 3;
+        var threats = (typeof this.getTrackedThreats === 'function')
+            ? this.getTrackedThreats(bot, (typeof entities !== 'undefined' ? entities : []), cap)
+            : null;
+        var thirdPartyAlert = false;
+        if (!isTunnelVision && threats && threats.length > 0) {
+            for (var ti = 0; ti < threats.length; ti++) {
+                var other = threats[ti];
+                if (!other || other === bot || other === target || other.isDead) continue;
+                var odx = other.x - bot.x;
+                var ody = other.y - bot.y;
+                var odSq = odx * odx + ody * ody;
+                var otherAggressive = Boolean(other.isDashing || (other.dashWindupTimer && other.dashWindupTimer > 0));
+                if (odSq < 220 * 220 || (otherAggressive && odSq < 340 * 340)) {
+                    thirdPartyAlert = true;
+                    break;
+                }
+            }
+        }
+        // Peel out of single-target concussive tunnel if another whale is rushing in closely
+        if (thirdPartyAlert) {
+            bot._aiConcussFollowupsLeft = 0;
+            bot._aiConcussWindowTimer = 0;
+            bot._aiConcussTarget = null;
+            return false;
+        }
+
+        // If target is already deeply dazed (>=80) or tone-lost, transition straight into body-finish PROBE
+        var targetDaze = Math.max(0, Math.min(100, Number(target.dazeValue) || 0));
+        if (bot._aiConcussTarget === target && (targetDaze >= 80 || target.isAiDazeLocked)) {
+            bot._aiConcussFollowupsLeft = 0;
+            bot._aiConcussWindowTimer = 0;
+            bot._aiSparState = 'PROBE';
+            bot._aiSparTimer = Math.max(bot._aiSparTimer || 0, 0.55);
+            return false;
+        }
+
+        // Visually sense ANY dazed whale (30..79), even if another whale or hazard caused the daze
+        if (bot._aiConcussTarget !== target && (target.isDazedFaceActive || targetDaze >= 30) && targetDaze < 80 && d < 500) {
+            bot._aiConcussTarget = target;
+            bot._aiConcussFollowupsLeft = (targetDaze >= 50) ? 1 : 2;
+            bot._aiConcussWindowTimer = 2.6;
+            bot._aiConcussStyle = (Math.random() < 0.5) ? 'SWEEP' : 'BASH';
+            bot._aiConcussStyleTimer = 0.45 + Math.random() * 0.35;
+            bot._aiConcussSweepPhase = 0;
+        }
+
+        if (bot._aiConcussTarget !== target || (bot._aiConcussFollowupsLeft || 0) <= 0 || (bot._aiConcussWindowTimer || 0) <= 0) {
+            return false;
+        }
+        if (d > 520) {
+            bot._aiConcussFollowupsLeft = 0;
+            bot._aiConcussWindowTimer = 0;
+            return false;
+        }
+
+        // Alternate between tight sweeping tusk arcs and short tusk bashes
+        bot._aiConcussStyleTimer = (bot._aiConcussStyleTimer || 0) - stepDt;
+        if (!bot._aiConcussStyle || bot._aiConcussStyleTimer <= 0) {
+            bot._aiConcussStyle = (bot._aiConcussStyle === 'SWEEP') ? 'BASH' : 'SWEEP';
+            bot._aiConcussStyleTimer = 0.40 + Math.random() * 0.35;
+        }
+
+        // Aim at opponent's velocity-led tusk/head clash zone
+        var headNode = (target.nodes && target.nodes[0]) ? target.nodes[0] : target;
+        var tAng = target.angle || 0;
+        var tLen = target.tuskLength || 42;
+        var aimLeadX = headNode.x + Math.cos(tAng) * (tLen * 0.45) + (target.vx || 0) * Math.min(0.28, d / 900);
+        var aimLeadY = headNode.y + Math.sin(tAng) * (tLen * 0.45) + (target.vy || 0) * Math.min(0.28, d / 900);
+        var aimErr = (bot._aiMistakeActive === 'misread') ? (bot._aiMistakeAngleOffset || 0) : 0;
+        var clashAimAngle = Math.atan2(aimLeadY - bot.y, aimLeadX - bot.x) + aimErr;
+
+        // Tightly circle / stay close around the concussed whale at tusk-clash distance
+        var botRad = (bot.nodes && bot.nodes[0] && bot.nodes[0].radius) ? bot.nodes[0].radius : 14;
+        var tgtRad = (headNode && headNode.radius) ? headNode.radius : 14;
+        var tuskReach = (bot.tuskLength || 52) + botRad + tgtRad;
+        var tightOrbitR = Math.max(85, tuskReach * 1.15);
+        var dirX = Math.cos(directAngleToEnemy);
+        var dirY = Math.sin(directAngleToEnemy);
+        var orbitSide = bot._aiSparSide || 1;
+        var perpX = -dirY * orbitSide;
+        var perpY = dirX * orbitSide;
+        var radialPull = Math.max(-0.55, Math.min(0.95, (d - tightOrbitR) / 65));
+        var moveX = dirX * radialPull + perpX * 0.86;
+        var moveY = dirY * radialPull + perpY * 0.86;
+
+        bot.isPrimingFlank = false;
+        bot._aiSparState = 'PROBE';
+
+        if (bot._aiConcussStyle === 'SWEEP') {
+            // Fast back-and-forth rotational energy-driven tusk slice right across the concussed whale's tusk/head
+            bot._aiConcussSweepPhase = (bot._aiConcussSweepPhase || 0) + stepDt * 15.5;
+            var sWave = Math.sin(bot._aiConcussSweepPhase) * orbitSide;
+            var shaped = (sWave >= 0 ? 1 : -1) * Math.pow(Math.abs(sWave), 0.55);
+            bot.targetAngle = normalizeAngle(clashAimAngle + shaped * 0.92);
+            var sweepDeriv = Math.cos(bot._aiConcussSweepPhase) * orbitSide;
+            bot.angularVelocity = (bot.angularVelocity || 0) + sweepDeriv * 22.0 * stepDt;
+            this.applyAdvMove(bot, moveX, moveY, 0.94);
+        } else {
+            // Short, snappy bash straight into the concussed whale's tusk while staying tight
+            bot.targetAngle = normalizeAngle(clashAimAngle);
+            if (d > tightOrbitR + 20) {
+                moveX = Math.cos(clashAimAngle) * 0.85 + perpX * 0.35;
+                moveY = Math.sin(clashAimAngle) * 0.85 + perpY * 0.35;
+            }
+            this.applyAdvMove(bot, moveX, moveY, 1.0);
+
+            var canWindup = (bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.isRetracting && bot.dashWindupTimer <= 0 && (!bot.retractWindupTimer || bot.retractWindupTimer <= 0));
+            var headingDiff = Math.abs(normalizeAngle(bot.targetAngle - (bot.angle || 0)));
+            var engageDist = (bot.archetype && typeof bot.archetype.engageDist === 'number') ? bot.archetype.engageDist : 340;
+            if (canWindup && d < engageDist + 40 && headingDiff < 0.55) {
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(Math.cos(bot.angle || 0), Math.sin(bot.angle || 0));
+                } else {
+                    bot.startBotDashWindup();
+                }
+            }
+        }
+        return true;
+    },
+
+    /**
+     * Triggers a specific acrobatic maneuver deterministically.
+     * Types: 'BARREL_ROLL' | 'SPIN_PIROUETTE' | 'CORKSCREW_FEINT' | 'WHIP_BACKFLIP'.
+     */
+    triggerAcrobaticManeuver: function(bot, type, directAngleToEnemy, side) {
+        if (!bot || bot.isDead || bot.isAiDazeLocked) return false;
+        var dur = (type === 'SPIN_PIROUETTE') ? 0.52
+            : (type === 'CORKSCREW_FEINT') ? 0.62
+            : (type === 'WHIP_BACKFLIP') ? 0.44
+            : 0.48; // BARREL_ROLL
+        bot._acroType = type;
+        bot._acroDuration = dur;
+        bot._acroTimer = dur;
+        bot._acroSide = (side === -1 || side === 1) ? side : ((Math.random() < 0.5) ? -1 : 1);
+        bot._acroBaseAngle = (typeof directAngleToEnemy === 'number' && Number.isFinite(directAngleToEnemy)) ? directAngleToEnemy : (bot.angle || 0);
+        bot._acroRollVisual = 0.0;
+        return true;
+    },
+
+    /**
+     * Advanced AI acrobatic skillset: barrel rolls, 360° tusk-whipping pirouettes,
+     * corkscrew feints, and whip backflip dodges.
+     */
+    updateAcrobatics: function(bot, dt, directAngleToEnemy, leadAngle, d, target, isCramped) {
+        if (!bot || !target || target.isDead || target.isMothership) {
+            if (bot) { bot._acroType = null; bot._acroTimer = 0; bot._acroRollVisual = 0; }
+            return false;
+        }
+        var stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+        if (bot.isAiDazeLocked || bot.isInked || bot.isZombie || bot.isRobo || bot.dashWindupTimer > 0 || (bot.retractWindupTimer || 0) > 0) {
+            if (bot._acroType) { bot._acroType = null; bot._acroTimer = 0; bot._acroRollVisual = 0; }
+            return false;
+        }
+
+        if ((bot._acroCooldown || 0) > 0) {
+            bot._acroCooldown = Math.max(0, bot._acroCooldown - stepDt);
+        }
+
+        var activeType = bot._acroType || null;
+        if (!activeType) {
+            if ((bot._acroCooldown || 0) > 0 || d > 420) return false;
+            var enemyAggressive = Boolean((target.dashWindupTimer && target.dashWindupTimer > 0) || target.isDashing);
+            var triggerRate = enemyAggressive ? 0.95 : (isCramped ? 0.72 : 0.36);
+            if (Math.random() >= Math.min(1.0, triggerRate * stepDt)) return false;
+
+            var chosen = 'BARREL_ROLL';
+            var r = Math.random();
+            if (enemyAggressive && d < 320) {
+                chosen = (r < 0.55) ? 'BARREL_ROLL' : 'WHIP_BACKFLIP';
+            } else if (isCramped || d < 185) {
+                chosen = (r < 0.48) ? 'SPIN_PIROUETTE' : ((r < 0.80) ? 'BARREL_ROLL' : 'WHIP_BACKFLIP');
+            } else {
+                chosen = (r < 0.46) ? 'CORKSCREW_FEINT' : ((r < 0.78) ? 'BARREL_ROLL' : 'SPIN_PIROUETTE');
+            }
+            this.triggerAcrobaticManeuver(bot, chosen, directAngleToEnemy);
+            activeType = bot._acroType;
+        }
+
+        bot._acroTimer = (bot._acroTimer || 0) - stepDt;
+        var dur = Math.max(0.05, bot._acroDuration || 0.48);
+        var p = Math.max(0.0, Math.min(1.0, 1.0 - (Math.max(0, bot._acroTimer) / dur)));
+        bot._acroRollVisual = p;
+
+        if (bot._acroTimer <= 0) {
+            bot._acroType = null;
+            bot._acroTimer = 0;
+            bot._acroRollVisual = 0;
+            bot._acroCooldown = isCramped ? (1.6 + Math.random() * 1.2) : (2.6 + Math.random() * 2.2);
+            return false;
+        }
+
+        var dirX = Math.cos(directAngleToEnemy);
+        var dirY = Math.sin(directAngleToEnemy);
+        var side = bot._acroSide || 1;
+        var perpX = -dirY * side;
+        var perpY = dirX * side;
+        var moveX = perpX;
+        var moveY = perpY;
+        var moveMag = 1.0;
+
+        if (activeType === 'BARREL_ROLL') {
+            var arcBias = Math.cos(p * Math.PI) * 0.42;
+            moveX = perpX * 0.90 + dirX * arcBias;
+            moveY = perpY * 0.90 + dirY * arcBias;
+            bot.targetAngle = leadAngle;
+            if (p < 0.16 && bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.isRetracting && typeof bot.dashInDirection === 'function') {
+                bot.dashInDirection(perpX, perpY);
+            }
+        } else if (activeType === 'SPIN_PIROUETTE') {
+            bot.targetAngle = normalizeAngle(bot._acroBaseAngle + side * (p * Math.PI * 2.0));
+            moveX = perpX * 0.85 + dirX * 0.35;
+            moveY = perpY * 0.85 + dirY * 0.35;
+        } else if (activeType === 'CORKSCREW_FEINT') {
+            var sWeave = Math.sin(p * Math.PI * 2.5);
+            moveX = dirX * 0.52 + perpX * sWeave * 0.95;
+            moveY = dirY * 0.52 + perpY * sWeave * 0.95;
+            bot.targetAngle = normalizeAngle(leadAngle + sWeave * 0.32);
+            if (p > 0.72 && bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.isRetracting && typeof bot.startBotDashWindupInDirection === 'function') {
+                bot.startBotDashWindupInDirection(Math.cos(leadAngle), Math.sin(leadAngle));
+            }
+        } else if (activeType === 'WHIP_BACKFLIP') {
+            moveX = -dirX * 0.74 + perpX * 0.67;
+            moveY = -dirY * 0.74 + perpY * 0.67;
+            bot.targetAngle = leadAngle;
+            if (p < 0.18 && bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.isRetracting && typeof bot.dashInDirection === 'function') {
+                bot.dashInDirection(moveX, moveY);
+            }
+        }
+
+        bot.isPrimingFlank = true;
+        this.applyAdvMove(bot, moveX, moveY, moveMag);
+        return true;
+    },
+
+    /**
+     * Uncommon close-quarters sword-like side-to-side tusk swipe for Advanced AI.
+     * Oscillates bot.targetAngle sharply across the enemy while combining full
+     * omnidirectional footwork (strafe, backstrafe, advance/retreat cuts),
+     * angle-aware hazard/border avoidance, and rare opportunistic lateral/reverse dashes.
+     * Approximately 40% likely to trigger when cramped or cornered at close quarters.
+     *
+     * @returns {boolean} True when an active tusk swipe controlled steering/movement this tick.
+     */
+    updateTuskSwipe: function(bot, dt, directAngleToEnemy, leadAngle, d, target, isCramped) {
+        if (!bot || !target || target.isDead || target.isMothership) {
+            if (bot) bot._tuskSwipeTimer = 0;
+            return false;
+        }
+        var stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+        if (bot.isDashing || bot.isRetracting || bot.dashWindupTimer > 0 || (bot.retractWindupTimer || 0) > 0 || bot.isAiDazeLocked || bot.isInked || bot.isZombie) {
+            if (bot._tuskSwipeTimer > 0) bot._tuskSwipeTimer = 0;
+            return false;
+        }
+
+        var botRad = (bot.nodes && bot.nodes[0] && bot.nodes[0].radius) ? bot.nodes[0].radius : 14;
+        var tgtRad = (target.nodes && target.nodes[0] && target.nodes[0].radius) ? target.nodes[0].radius : 14;
+        var tuskReach = (bot.tuskLength || 52) + botRad + tgtRad;
+        var enterDist = Math.max(155, tuskReach * 2.05);
+        var exitDist = Math.max(210, tuskReach * 2.75);
+
+        if ((bot._tuskSwipeCooldown || 0) > 0) {
+            bot._tuskSwipeCooldown = Math.max(0, bot._tuskSwipeCooldown - stepDt);
+        }
+        if ((bot._tuskSwipeCrampedCheckTimer || 0) > 0) {
+            bot._tuskSwipeCrampedCheckTimer = Math.max(0, bot._tuskSwipeCrampedCheckTimer - stepDt);
+        }
+
+        var crampedFlag = (typeof isCramped === 'boolean')
+            ? isCramped
+            : (typeof this.isCrampedOrCornered === 'function' ? this.isCrampedOrCornered(bot, target, d) : false);
+
+        var activeTimer = bot._tuskSwipeTimer || 0;
+        if (activeTimer <= 0) {
+            if (d <= enterDist && (bot._tuskSwipeCooldown || 0) <= 0) {
+                var aimDiff = Math.abs(normalizeAngle(directAngleToEnemy - (bot.angle || 0)));
+                var shouldStartSwipe = false;
+                if (aimDiff < 1.15) {
+                    if (crampedFlag) {
+                        if ((bot._tuskSwipeCrampedCheckTimer || 0) <= 0) {
+                            bot._tuskSwipeCrampedCheckTimer = 0.50 + Math.random() * 0.20;
+                            shouldStartSwipe = (Math.random() < 0.40);
+                        }
+                    } else {
+                        shouldStartSwipe = (Math.random() < Math.min(1.0, 0.38 * stepDt));
+                    }
+                }
+                if (shouldStartSwipe) {
+                    var dur = 0.55 + Math.random() * 0.40;
+                    bot._tuskSwipeDuration = dur;
+                    bot._tuskSwipeTimer = dur;
+                    bot._tuskSwipePhase = 0;
+                    bot._tuskSwipeFreq = 14.5 + Math.random() * 3.5;
+                    bot._tuskSwipeAmp = 0.92 + Math.random() * 0.22;
+                    bot._tuskSwipeDir = (Math.random() < 0.5) ? 1 : -1;
+                    bot._tuskSwipeFootwork = 'STRAFE';
+                    bot._tuskSwipeFootworkTimer = 0.22 + Math.random() * 0.16;
+                    activeTimer = dur;
+                }
+            }
+            if (activeTimer <= 0) return false;
+        } else if (d > exitDist) {
+            bot._tuskSwipeTimer = 0;
+            bot._tuskSwipeCooldown = 2.4 + Math.random() * 2.0;
+            return false;
+        }
+
+        // Advance active sword-swipe arc (sharpened sine waveform snaps swiftly across target center)
+        bot._tuskSwipeTimer = activeTimer - stepDt;
+        if (bot._tuskSwipeTimer <= 0) {
+            bot._tuskSwipeTimer = 0;
+            bot._tuskSwipeCooldown = crampedFlag ? (2.2 + Math.random() * 1.2) : (3.6 + Math.random() * 3.0);
+            return false;
+        }
+
+        var dazeFactor = Math.max(0, Math.min(100, Number(bot.dazeValue) || 0)) / 100.0;
+        var freqScale = 1.0 - dazeFactor * 0.22;
+        var effFreq = (bot._tuskSwipeFreq || 15.5) * freqScale;
+        bot._tuskSwipePhase = (bot._tuskSwipePhase || 0) + effFreq * stepDt;
+        var rawWave = Math.sin(bot._tuskSwipePhase) * (bot._tuskSwipeDir || 1);
+        var shapedWave = (rawWave >= 0 ? 1 : -1) * Math.pow(Math.abs(rawWave), 0.55);
+        var slashOffset = shapedWave * (bot._tuskSwipeAmp || 1.00);
+        var aimErr = (bot._aiMistakeActive === 'misread') ? (bot._aiMistakeAngleOffset || 0) : 0;
+        var centerAngle = (typeof leadAngle === 'number' && Number.isFinite(leadAngle)) ? leadAngle : directAngleToEnemy;
+        bot.targetAngle = normalizeAngle(centerAngle + slashOffset + aimErr);
+        // Inject rotational whip energy along the sweep derivative so slices carry real tuskRotForce momentum
+        var waveDeriv = Math.cos(bot._tuskSwipePhase) * (bot._tuskSwipeDir || 1);
+        bot.angularVelocity = (bot.angularVelocity || 0) + waveDeriv * (24.0 * freqScale) * stepDt;
+        bot.isPrimingFlank = false;
+
+        // Tactical omnidirectional footwork switching (strafe, backstrafe, advance/retreat flank-cuts)
+        bot._tuskSwipeFootworkTimer = (bot._tuskSwipeFootworkTimer || 0) - stepDt;
+        if (bot._tuskSwipeFootworkTimer <= 0) {
+            bot._tuskSwipeFootworkTimer = 0.22 + Math.random() * 0.20;
+            var rFw = Math.random();
+            var targetAggressive = Boolean((target.dashWindupTimer && target.dashWindupTimer > 0) || target.isDashing);
+            if (targetAggressive && d < tuskReach * 1.65) {
+                bot._tuskSwipeFootwork = 'BACKSTRAFE';
+            } else if (d > tuskReach * 1.35) {
+                bot._tuskSwipeFootwork = (rFw < 0.65) ? 'ADVANCE_CUT' : 'STRAFE';
+            } else if (d < tuskReach * 0.90) {
+                bot._tuskSwipeFootwork = (rFw < 0.60) ? 'BACKSTRAFE' : 'RETREAT_CUT';
+            } else if (rFw < 0.40) {
+                bot._tuskSwipeFootwork = 'STRAFE';
+            } else if (rFw < 0.65) {
+                bot._tuskSwipeFootwork = 'BACKSTRAFE';
+            } else if (rFw < 0.85) {
+                bot._tuskSwipeFootwork = 'ADVANCE_CUT';
+            } else {
+                bot._tuskSwipeFootwork = 'RETREAT_CUT';
+            }
+            if (Math.random() < 0.35) bot._tuskSwipeDir = -(bot._tuskSwipeDir || 1);
+        }
+
+        // Compose omnidirectional movement vector guided by hazard/wall-aware approach scoring
+        var dirX = Math.cos(directAngleToEnemy);
+        var dirY = Math.sin(directAngleToEnemy);
+        var sideSign = bot._tuskSwipeDir || 1;
+        var perpX = -dirY * sideSign;
+        var perpY = dirX * sideSign;
+        var fwMode = bot._tuskSwipeFootwork || 'STRAFE';
+        var desiredDist = Math.max(85, tuskReach * 1.15);
+        var moveX, moveY, moveMag;
+
+        if (fwMode === 'BACKSTRAFE') {
+            moveX = -dirX * 0.56 + perpX * 0.82;
+            moveY = -dirY * 0.56 + perpY * 0.82;
+            moveMag = 0.92;
+        } else if (fwMode === 'ADVANCE_CUT') {
+            moveX = dirX * 0.62 + perpX * 0.78;
+            moveY = dirY * 0.62 + perpY * 0.78;
+            moveMag = 0.95;
+        } else if (fwMode === 'RETREAT_CUT') {
+            moveX = -dirX * 0.72 + perpX * 0.68;
+            moveY = -dirY * 0.72 + perpY * 0.68;
+            moveMag = 0.90;
+        } else {
+            var radialBias = (d > desiredDist + 18) ? 0.45 : ((d < desiredDist - 18) ? -0.45 : 0.0);
+            moveX = dirX * radialBias + perpX * 0.86;
+            moveY = dirY * radialBias + perpY * 0.86;
+            moveMag = 0.88;
+        }
+
+        // Blend mildly with obstacle/wall/mine-aware approach angle so sweeps never drive blindly into hazards
+        var cap = (typeof bot.aiAttentionCap === 'number' && bot.aiAttentionCap > 0) ? bot.aiAttentionCap : 3;
+        var threats = (typeof this.getTrackedThreats === 'function')
+            ? this.getTrackedThreats(bot, (typeof entities !== 'undefined' ? entities : []), cap)
+            : null;
+        var safeApproach = this.evaluateApproachAngles(bot, target, d, threats, bot._aiMistakeActive === 'tunnel');
+        if (safeApproach && safeApproach.score > -200) {
+            moveX = moveX * 0.78 + safeApproach.moveX * 0.22;
+            moveY = moveY * 0.78 + safeApproach.moveY * 0.22;
+        }
+
+        this.applyAdvMove(bot, moveX, moveY, moveMag);
+
+        // Occasional tactical omnidirectional dash during sword sweep (lateral flank-cut, backstep, or lunge)
+        if (bot.chargeMeter >= 1.0 && Math.random() < Math.min(1.0, 0.35 * stepDt)) {
+            var targetLunge = Boolean((target.dashWindupTimer && target.dashWindupTimer > 0) || target.isDashing);
+            var dashDx = perpX;
+            var dashDy = perpY;
+            if (targetLunge && d < tuskReach * 1.75) {
+                dashDx = -Math.cos(bot.angle || 0);
+                dashDy = -Math.sin(bot.angle || 0);
+            } else if (fwMode === 'ADVANCE_CUT') {
+                dashDx = dirX * 0.55 + perpX * 0.83;
+                dashDy = dirY * 0.55 + perpY * 0.83;
+            }
+            if (typeof bot.startBotDashWindupInDirection === 'function') {
+                bot.startBotDashWindupInDirection(dashDx, dashDy);
+            } else if (typeof bot.dashInDirection === 'function') {
+                bot.dashInDirection(dashDx, dashDy);
+            }
+        }
+
+        return true;
     },
 
     /**

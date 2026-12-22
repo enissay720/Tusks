@@ -67,6 +67,7 @@
                 sinkProgress: 1,
                 floorDepth: 0,
                 depthRatio: 0,
+                groundProgress: 0,
                 darken: 1,
                 darkenTint: 0xffffff,
                 blurAmount: 0,
@@ -436,10 +437,12 @@
         }
 
         static computeSinkTransform(piece, corpseAlpha = 1.0, out = null) {
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             const dst = out || {
                 sinkProgress: 1,
                 floorDepth: 0,
                 depthRatio: 0,
+                groundProgress: 0,
                 darken: 1,
                 darkenTint: 0xffffff,
                 blurAmount: 0,
@@ -453,17 +456,20 @@
 
             let floorDepth;
             if (piece && piece.floorDepth !== undefined) {
-                floorDepth = Math.max(0, Math.min(100, piece.floorDepth));
+                floorDepth = Math.max(0, Math.min(groundDepth, piece.floorDepth));
             } else if (piece && piece.sinkElevation !== undefined) {
-                floorDepth = Math.max(0, Math.min(100, (1.0 - piece.sinkElevation) * 100));
+                floorDepth = Math.max(0, Math.min(groundDepth, (1.0 - piece.sinkElevation) * groundDepth));
             } else {
                 const lifeFallback = (typeof ragdollLifetimeSetting !== 'undefined' ? ragdollLifetimeSetting : 1.0);
                 const legacyElev = (piece && lifeFallback > 0) ? (piece.life / lifeFallback) : 1.0;
-                floorDepth = Math.max(0, Math.min(100, (1.0 - legacyElev) * 100));
+                floorDepth = Math.max(0, Math.min(groundDepth, (1.0 - legacyElev) * groundDepth));
             }
 
+            // Optical shader attenuation ratio (0.0 at play plane, 0.40 on seabed matching floor & decals)
             const depthRatio = floorDepth * 0.01;
-            const sinkProgress = 1.0 - depthRatio;
+            // Shadow/scale settling progress (0.0 at play plane, 1.0 on seabed at floorDepth = 40)
+            const groundProgress = floorDepth / groundDepth;
+            const sinkProgress = 1.0 - groundProgress;
             const zLowerRatio = 1.0 - Math.pow(sinkProgress, 1.25);
             const zScale = 1.0 - 0.15 * zLowerRatio;
 
@@ -472,7 +478,7 @@
             const offX = 8.0 * currentElev;
             const offY = 10.5 * currentElev;
             const fadeAlpha = ((piece && piece.isDematerializing) ? Math.max(0, piece.dematerializeTimer / piece.dematerializeDuration) : 1.0) * corpseAlpha;
-            const contactDarken = 1.0 + depthRatio * 0.35;
+            const contactDarken = 1.0 + groundProgress * 0.35;
             const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
             const pieceShadAlpha = Math.max(0.02, Math.min(0.60, gOpacity * 0.82 * contactDarken * fadeAlpha));
             const shadZScale = zScale * (1.0 + 0.022 * sinkProgress);
@@ -484,6 +490,7 @@
 
             dst.floorDepth = floorDepth;
             dst.depthRatio = depthRatio;
+            dst.groundProgress = groundProgress;
             dst.sinkProgress = sinkProgress;
             dst.darken = darken;
             dst.darkenTint = (r << 16) | (g << 8) | b;

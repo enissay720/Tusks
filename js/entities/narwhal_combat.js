@@ -22,6 +22,16 @@ Narwhal.prototype.throwHeldDodgeball = function() {
     return true;
 };
 
+Narwhal.prototype.throwHeldItem = function() {
+    if (!this.heldItem) return false;
+    if (this.isPlayer && this.requireNewClickToThrow) return false;
+    const item = this.heldItem;
+    if (typeof item.releaseCharge === 'function') {
+        return item.releaseCharge(true);
+    }
+    return false;
+};
+
 Narwhal.prototype.dash = function(skipBallThrow = false) {
     if (this.isMothership) return;
     if (this.rmbDashBufferTimer > 0) return;
@@ -35,7 +45,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
 
     if (this.isRobo) {
         const hasFuel = (this.isPlayer && cheatInfiniteDashes) || (this.fuel !== undefined ? this.fuel > 5 : this.chargeMeter >= 0.15);
-        if (hasFuel && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+        if (hasFuel && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
             this.isBoosting = true;
             this.isDashing = true;
             this.boostBurnTimer = 0.65;
@@ -82,7 +92,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
     }
 
     const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
-    if (hasCharges && !this.isDashing && !this.isRetracting && !this.isDead && this.disorientTimer <= 0) {
+    if (hasCharges && !this.isDashing && !this.isRetracting && !this.isDead && (this.isPlayer || !this.isAiDazeLocked)) {
         if (!(this.isPlayer && cheatInfiniteDashes)) {
             const availableCharges = Math.floor(this.chargeMeter);
             if (availableCharges <= 1) {
@@ -110,6 +120,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
         this.retractWindupTimer = 0;
         this.dashSettleTimer = 0;
         this.retractSettleTimer = 0;
+        if (typeof this.clearDashTelegraph === 'function') this.clearDashTelegraph();
         this._dashDirX = dashDirX;
         this._dashDirY = dashDirY;
         this._dashAlignMulti = dashAlignMulti;
@@ -179,7 +190,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
  * without waiting to spin the whale's heading 90-180 degrees.
  */
 Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) {
-    if (this.isMothership || this.isDead || this.disorientTimer > 0) return false;
+    if (this.isMothership || this.isDead || (!this.isPlayer && this.isAiDazeLocked)) return false;
     if (this.rmbDashBufferTimer > 0) return false;
     if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return false;
     if (this.heldDodgeball && !skipBallThrow) {
@@ -210,6 +221,7 @@ Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) 
     this.retractWindupTimer = 0;
     this.dashSettleTimer = 0;
     this.retractSettleTimer = 0;
+    if (typeof this.clearDashTelegraph === 'function') this.clearDashTelegraph();
     this._dashDirX = nx;
     this._dashDirY = ny;
     this._dashAlignMulti = dashMulti;
@@ -266,6 +278,21 @@ Narwhal.prototype.checkPlayerDetection = function(target) {
     }
 }
 
+Narwhal.prototype._getDashWindupDuration = function(opts, telegraphType) {
+    if (opts && typeof opts.windup === 'number') {
+        return Math.max(0.06, opts.windup);
+    }
+    const isAdvWhale = (!this.isPlayer && !this.isRobo && !this.isZombie && (!this.archetype || this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER'));
+    if (isAdvWhale) {
+        const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+        // Base 0.4..0.8s + 0.01s per daze point (max +0.8s at 80 daze -> 1.2..1.6s, keeping dazed whales responsive in combat)
+        const dur = (0.4 + Math.random() * 0.4) + daze * 0.01;
+        // Backwards and sideways dash indicators are 30% shorter than forward dash warnings
+        return (telegraphType === 'reverse' || telegraphType === 'sideways') ? (dur * 0.70) : dur;
+    }
+    return (this.archetype && typeof this.archetype.windup === 'number') ? this.archetype.windup : 0.14;
+};
+
 Narwhal.prototype.startBotDashWindup = function() {
     if (this.isMothership) return;
     if (this.rmbDashBufferTimer > 0) return;
@@ -278,9 +305,17 @@ Narwhal.prototype.startBotDashWindup = function() {
         return;
     }
     const hasCharges = this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0);
-    if (hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0 && this.disorientTimer <= 0 && !this.isDead) {
-        this.dashWindupTimer = this.archetype.windup;
+    if (hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0 && (this.isPlayer || !this.isAiDazeLocked) && !this.isDead) {
+        const windup = this._getDashWindupDuration(undefined, 'forward');
+        this.dashWindupTimer = windup;
+        this.dashWindupDuration = Math.max(0.01, windup);
         this.dashLockedHeading = this.angle;
+        this.dashTelegraphType = 'forward';
+        this.dashTelegraphSide = 0;
+        this.dashTelegraphProgress = 0.0;
+        this._hasPendingDashDir = false;
+        this._pendingDashDirX = Math.cos(this.angle || 0);
+        this._pendingDashDirY = Math.sin(this.angle || 0);
         this.hasHowledForDash = true;
         this.emitStateSound('windup_dash');
     }
@@ -291,11 +326,83 @@ Narwhal.prototype.startBotRetractWindup = function() {
     if (this.lmbDashBufferTimer > 0) return;
     if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
     const hasCharges = (this.isPlayer && cheatInfiniteDashes) || (this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0));
-    if (hasCharges && !this.isRetracting && !this.isRetroBoosting && this.retractWindupTimer <= 0 && this.dashWindupTimer <= 0 && this.disorientTimer <= 0 && !this.isDead) {
-        const windup = (this.archetype && typeof this.archetype.windup === 'number') ? this.archetype.windup : 0.14;
+    if (hasCharges && !this.isRetracting && !this.isRetroBoosting && this.retractWindupTimer <= 0 && this.dashWindupTimer <= 0 && (this.isPlayer || !this.isAiDazeLocked) && !this.isDead) {
+        const windup = this._getDashWindupDuration(undefined, 'reverse');
         this.retractWindupTimer = windup;
+        this.retractWindupDuration = Math.max(0.01, windup);
         this.retractLockedHeading = this.angle;
+        this.dashTelegraphType = 'reverse';
+        this.dashTelegraphSide = 0;
+        this.dashTelegraphProgress = 0.0;
+        this._hasPendingDashDir = false;
+        this._pendingDashDirX = -Math.cos(this.angle || 0);
+        this._pendingDashDirY = -Math.sin(this.angle || 0);
     }
+}
+
+/**
+ * Starts a directional pre-dash windup with diegetic eye & flipper telegraphing:
+ * - Forward ('forward'): alignDot > 0.65 (or low lateral component)
+ * - Reverse ('reverse'): alignDot < -0.25
+ * - Sideways ('sideways', dashTelegraphSide = -1 | 1): perpendicular/lateral dash
+ */
+Narwhal.prototype.startBotDashWindupInDirection = function(dirX, dirY, opts) {
+    if (this.isMothership || this.isDead || (!this.isPlayer && this.isAiDazeLocked)) return false;
+    if (this.dashWindupTimer > 0 || this.retractWindupTimer > 0 || this.isDashing || this.isRetracting) return false;
+    if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return false;
+    if (this.heldDodgeball) {
+        if (this.ballPickupTimer > 0) return false;
+        return Boolean(this.dashInDirection(dirX, dirY));
+    }
+
+    const len = Math.hypot(dirX, dirY);
+    const angle = this.angle || 0;
+    const fx = Math.cos(angle);
+    const fy = Math.sin(angle);
+    const nx = len > 1e-6 ? dirX / len : fx;
+    const ny = len > 1e-6 ? dirY / len : fy;
+
+    const hasMs = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function');
+    const alignDot = hasMs ? MovementSystem.computeAlignmentDot(nx, ny, angle) : (nx * fx + ny * fy);
+    const latDot = (-fy) * nx + fx * ny; // +1 = right (+Y local), -1 = left (-Y local)
+
+    let telegraphType = 'forward';
+    let telegraphSide = 0;
+    if (alignDot < -0.25) {
+        telegraphType = 'reverse';
+        telegraphSide = 0;
+    } else if (Math.abs(alignDot) <= 0.65 && Math.abs(latDot) > 0.25) {
+        telegraphType = 'sideways';
+        telegraphSide = (latDot >= 0) ? 1 : -1;
+    }
+
+    if (telegraphType === 'reverse' && this.lmbDashBufferTimer > 0) return false;
+    if (telegraphType !== 'reverse' && this.rmbDashBufferTimer > 0) return false;
+
+    const hasCharges = this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0);
+    if (!hasCharges) return false;
+
+    const windup = this._getDashWindupDuration(opts, telegraphType);
+
+    this._pendingDashDirX = nx;
+    this._pendingDashDirY = ny;
+    this._hasPendingDashDir = true;
+    this.dashTelegraphType = telegraphType;
+    this.dashTelegraphSide = telegraphSide;
+    this.dashTelegraphProgress = 0.0;
+
+    if (telegraphType === 'reverse') {
+        this.retractWindupTimer = windup;
+        this.retractWindupDuration = windup;
+        this.retractLockedHeading = angle;
+    } else {
+        this.dashWindupTimer = windup;
+        this.dashWindupDuration = windup;
+        this.dashLockedHeading = angle;
+        this.hasHowledForDash = true;
+        this.emitStateSound('windup_dash');
+    }
+    return true;
 }
 
 Narwhal.prototype.retract = function() {
@@ -306,7 +413,7 @@ Narwhal.prototype.retract = function() {
     if (this.isRobo) {
         if (this.isPlayer) {
             const hasFuel = (typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes) || (this.fuel !== undefined ? this.fuel > 0 : true);
-            if (hasFuel && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+            if (hasFuel && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
                 this.isRoboProtecting = true;
                 this.isRetroBoosting = false;
                 this.isRetracting = false;
@@ -332,7 +439,7 @@ Narwhal.prototype.retract = function() {
         }
 
         const hasFuel = (this.fuel !== undefined ? this.fuel > 5 : this.chargeMeter >= 0.15);
-        if (hasFuel && !this.isDead && this.disorientTimer <= 0 && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+        if (hasFuel && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
             this.isRetroBoosting = true;
             this.isRetracting = true;
             this.boostBurnTimer = 0.50;
@@ -370,7 +477,7 @@ Narwhal.prototype.retract = function() {
     }
 
     const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
-    if (hasCharges && !this.isRetracting && !this.isDead && this.disorientTimer <= 0) {
+    if (hasCharges && !this.isRetracting && !this.isDead && (this.isPlayer || !this.isAiDazeLocked)) {
         if (!(this.isPlayer && cheatInfiniteDashes)) {
             const availableCharges = Math.floor(this.chargeMeter);
             if (availableCharges <= 1) {
@@ -386,6 +493,7 @@ Narwhal.prototype.retract = function() {
         this.dashWindupTimer = 0;
         this.retractSettleTimer = 0;
         this.dashSettleTimer = 0;
+        if (typeof this.clearDashTelegraph === 'function') this.clearDashTelegraph();
 
         // RMB dash gives 0.50 seconds of protection
         const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
@@ -505,6 +613,16 @@ Narwhal.prototype.die = function() {
     }
     this.isDodgeballCharging = false;
     this.dodgeballBarFade = 0.0;
+    if (this.heldItem) {
+        const droppedItem = this.heldItem;
+        if (typeof droppedItem.drop === 'function') {
+            droppedItem.drop((this.vx || 0) * 0.55, (this.vy || 0) * 0.55);
+        }
+        this.heldItem = null;
+        this.heldItemFlipper = null;
+        this.heldItemCharge = 0.0;
+        this._heldItemInputSource = null;
+    }
     this.lastThrownDodgeball = null;
 
     this.retainedDeathXp = Math.round(this.getTotalXpGained() * 0.60);
@@ -515,8 +633,20 @@ Narwhal.prototype.die = function() {
     this.retractSettleTimer = 0;
     this.lmbDashBufferTimer = 0;
     this.rmbDashBufferTimer = 0;
-    this.disorientTimer = 0;
-    this.dazeEffectFadeTimer = 0;
+    // Snapshot pre-death daze eye state before clearDaze() so severed ragdolls inherit dazed eyes
+    this._deathDazeValue = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+    this._deathDazeEyeClosure = (typeof this.dazeEyeClosure === 'number')
+        ? Math.max(0, Math.min(1, this.dazeEyeClosure))
+        : (this._deathDazeValue >= 80 ? 1.0 : (this._deathDazeValue <= 30 ? 0.0 : (this._deathDazeValue - 30.0) / 50.0));
+    this._deathWasDazedFace = Boolean(this.isDazedFaceActive || this._deathDazeValue >= 50);
+    if (typeof this.clearDaze === 'function') this.clearDaze();
+    else {
+        this.disorientTimer = 0;
+        this.dazeEffectFadeTimer = 0;
+    }
+    if (this.isPlayer && typeof sfx !== 'undefined' && sfx && typeof sfx.stopDazeSFX === 'function') {
+        sfx.stopDazeSFX();
+    }
     this.deathBubbleTimer = deathBubbleDuration;
     this.deathBubbleAccum = 0;
 

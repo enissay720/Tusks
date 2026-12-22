@@ -221,7 +221,8 @@ function reinstantiateDodgeballRound() {
         player.isRetracting = false;
         player.dashWindupTimer = 0;
         player.retractWindupTimer = 0;
-        player.disorientTimer = 0;
+        if (typeof player.clearDaze === 'function') player.clearDaze();
+        else player.disorientTimer = 0;
         player.invulnTimer = 3.0;
         player.heldDodgeball = null;
         player.dodgeballBarFade = 0;

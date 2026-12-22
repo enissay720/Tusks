@@ -81,6 +81,7 @@ let harvestMothershipsKilledCount = 0;
 let mechSmoothShadingEnabled = true;
 let mineralDeposits = [];
 let navalMines = [];
+let grabbableItems = [];
 
 // Pectoral Fins Physics & Animation Settings
 let finsEnabled = true;

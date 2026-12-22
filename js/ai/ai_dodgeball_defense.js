@@ -301,7 +301,7 @@
          * Higher comeback urgency when teammates are eliminated (catching reinstates an ally + counter-kills thrower).
          */
         canAttemptCatch: function(bot, threat) {
-            if (!bot || bot.heldDodgeball || bot.disorientTimer > 0) return false;
+            if (!bot || bot.heldDodgeball || bot.isAiDazeLocked) return false;
             if (!threat || !threat.ball) return false;
             if (threat.ball.isSpeedBall || threat.ball.speedBall) return false;
             if (threat.hasSecondarySpeedThreat) return false;
@@ -371,7 +371,7 @@
          * passing in the unarmed bot's vicinity on or entering home court.
          */
         findVicinityCatchableBall: function(bot, arenaW, arenaH, cx, isHomeLeft) {
-            if (!bot || bot.isDead || bot.heldDodgeball || bot.disorientTimer > 0) return null;
+            if (!bot || bot.isDead || bot.heldDodgeball || bot.isAiDazeLocked) return null;
             const ballList = (typeof dodgeballs !== 'undefined') ? dodgeballs : null;
             if (!ballList || ballList.length === 0) return null;
 
@@ -626,7 +626,7 @@
          * Zero-allocation via static _scratchAimThreat.
          */
         detectIncomingEnemyAimThreat: function(bot, dt, arenaW, arenaH, cx, isHomeLeft) {
-            if (!bot || bot.isDead || bot.disorientTimer > 0) return null;
+            if (!bot || bot.isDead || bot.isAiDazeLocked) return null;
             const list = (typeof entities !== 'undefined') ? entities : [];
             const myTeam = bot.jerseyTeam || bot.team || 0;
 
@@ -707,7 +707,7 @@
          * Zero-allocation via static _scratchArmedFacing.
          */
         detectArmedFacingEnemy: function(bot, maxRange = 1150) {
-            if (!bot || bot.isDead || bot.disorientTimer > 0) return null;
+            if (!bot || bot.isDead || bot.isAiDazeLocked) return null;
             const list = (typeof entities !== 'undefined') ? entities : [];
             const myTeam = bot.jerseyTeam || bot.team || 0;
 

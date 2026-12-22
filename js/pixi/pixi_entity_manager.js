@@ -705,7 +705,7 @@
                         cache._nameVisible = false;
                     }
                     if (cache.harpoonBadgeSprite) cache.harpoonBadgeSprite.visible = false;
-                    const thrownOff = ent.lastThrownDodgeball;
+                    const thrownOff = ent.lastThrownDodgeball || ent.lastThrownItem;
                     const thrownOnScreen = Boolean(
                         thrownOff && !thrownOff.isDead &&
                         (ent.dodgeballBarFade && ent.dodgeballBarFade > 0.001) &&
@@ -1411,7 +1411,8 @@
                     }
 
                     // Dazed Star Collage (Animated 5-pointed cartoon stars matching drawDazedStarCollage)
-                    const showDazeStars = (ent.disorientTimer > 0) && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled);
+                    const isDazedFx = Boolean(ent.isDazedFaceActive || (ent.dazeValue || 0) >= 50);
+                    const showDazeStars = isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled);
                     if (showDazeStars && this.meshRenderer && this.meshRenderer.cartoonStarTexture && typeof PIXI !== 'undefined' && this.whaleLayer) {
                         if (!cache.dazedStarSprites) {
                             cache.dazedStarSprites = [];
@@ -1442,7 +1443,7 @@
                         if (cache.dazedStarSprites) {
                             for (let st = 0; st < cache.dazedStarSprites.length; st++) cache.dazedStarSprites[st].visible = false;
                         }
-                        if (ent.disorientTimer > 0 && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled)) {
+                        if (isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled)) {
                             const time = Date.now() * 0.005;
                             const headX = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].x : ent.x;
                             const headY = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].y : ent.y;
@@ -2014,7 +2015,7 @@
          * Sync WebGL shader gauge (or fallback vector graphics) for an entity's dodgeball bar.
          */
         _syncDodgeballGaugeForCache(cache, ent, hudTex, useHudSprites, gaugeTime) {
-            const hasDbHud = Boolean(ent.heldDodgeball || (ent.dodgeballBarFade && ent.dodgeballBarFade > 0.001) || (ent.dodgeballDenyShakeTimer && ent.dodgeballDenyShakeTimer > 0.001));
+            const hasDbHud = Boolean(ent.heldDodgeball || ent.heldItem || (ent.dodgeballBarFade && ent.dodgeballBarFade > 0.001) || (ent.dodgeballDenyShakeTimer && ent.dodgeballDenyShakeTimer > 0.001));
             const dbLayout = hasDbHud ? this._resolveDodgeballGaugeLayout(ent) : null;
             if (dbLayout) {
                 const canShaderGauge = Boolean(useHudSprites && this.dbHudContainer && hudTex && hudTex.dbGaugeBg && hudTex.dbGaugeFrame && this._ensureDbGaugeShaderResources());
@@ -2071,21 +2072,27 @@
          */
         _resolveDodgeballGaugeLayout(ent) {
             const isDenyShaking = Boolean(ent.dodgeballDenyShakeTimer && ent.dodgeballDenyShakeTimer > 0.001);
-            const held = ent.heldDodgeball;
+            const held = ent.heldDodgeball || ent.heldItem;
             const effectiveFade = isDenyShaking
                 ? Math.max(ent.dodgeballBarFade || 0, Math.min(1.0, ent.dodgeballDenyShakeTimer / 0.25))
                 : (ent.dodgeballBarFade || 0);
             if (effectiveFade <= 0.001) return null;
 
             const clampedFade = Math.max(0, Math.min(1.0, effectiveFade));
-            const charge = Math.max(0, Math.min(1.0, held ? (held.spinCharge || 0) : (ent.lastDodgeballCharge || 0)));
+            const rawCharge = held ? (held.spinCharge || 0) : (ent.lastDodgeballCharge || 0);
 
             let ballRx, ballRy, ballR;
-            const thrown = (!held && ent.lastThrownDodgeball && !ent.lastThrownDodgeball.isDead &&
-                (!ent.lastThrownDodgeball.carrier || ent.lastThrownDodgeball.carrier === ent))
-                ? ent.lastThrownDodgeball
+            const lastThrown = ent.lastThrownDodgeball || ent.lastThrownItem;
+            const thrown = (!held && lastThrown && !lastThrown.isDead &&
+                (!lastThrown.carrier || lastThrown.carrier === ent))
+                ? lastThrown
                 : null;
             const trackedBall = held || thrown;
+            const maxChargeSource = trackedBall || ((!held && !ent.lastThrownDodgeball && ent.lastThrownItem) ? ent.lastThrownItem : null);
+            const maxChargeCap = (maxChargeSource && typeof maxChargeSource.getMaxCharge === 'function')
+                ? (maxChargeSource.getMaxCharge() || 1.0)
+                : 1.0;
+            const charge = Math.max(0, Math.min(1.0, maxChargeCap > 0 ? (rawCharge / maxChargeCap) : rawCharge));
 
             if (trackedBall && typeof trackedBall.x === 'number' && typeof trackedBall.y === 'number') {
                 const elev = (held && typeof trackedBall.getShadowElevation === 'function')

@@ -88,7 +88,7 @@ function isWhaleFastEnoughToDamage(whale) {
 // "If a ball was fired when the bar was red, then whales cannot catch that ball and they will be dazed by that ball if it hits their tusk"
 function canWhaleCatchDodgeball(whale, ball) {
     if (!whale || whale.isDead || !ball) return false;
-    if (whale.disorientTimer > 0) return false;
+    if (whale.isAiDazeLocked || (whale.dazeValue || 0) >= 50) return false;
     if (ball._dropper === whale && ball._dropperGraceTimer > 0) return false;
 
     // A whale already holding a ball cannot catch another ball

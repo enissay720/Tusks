@@ -469,7 +469,7 @@ function registerTests(ctx) {
             ball.vy = 0;
 
             updateDodgeballs(0.016);
-            testAssert(wRedTuskWhale.disorientTimer > 0, 'Ball hitting enemy tusk dazes the enemy whale (disorientTimer > 0)');
+            testAssert(wRedTuskWhale.dazeValue > 0, 'Ball hitting enemy tusk dazes the enemy whale (dazeValue > 0)');
             testAssert(ball.team === 0, 'Ball turns NEUTRAL (team 0) after hitting tusk');
             testAssert(ball.state === 'NEUTRAL', 'Ball turns NEUTRAL after hitting tusk');
 
@@ -609,7 +609,7 @@ function registerTests(ctx) {
             testAssert(ballEnemyIncoming.team === 0, 'Head-on bounce while holding: Bounced ball turns NEUTRAL (Team 0)');
             testAssert(ballEnemyIncoming.state === 'NEUTRAL', 'Head-on bounce while holding: Bounced ball becomes NEUTRAL');
             testAssert(wBlueHolder.heldDodgeball === ballHeld, 'Head-on bounce while holding: Holder still retains their held ball');
-            testAssert(wBlueHolder.disorientTimer === 0, 'Head-on bounce while holding: Holder is NOT dazed on normal head-on bounce');
+            testAssert(wBlueHolder.dazeValue === 0, 'Head-on bounce while holding: Holder is NOT dazed on normal head-on bounce');
             testAssert(wBlueHolder.isDead === false, 'Head-on bounce while holding: Holder is not killed');
 
             // 8f. Red Tier Fired Ball Smacks Held Ball Out to Neutral and Dazes Whale:
@@ -632,7 +632,7 @@ function registerTests(ctx) {
             testAssert(ballHeld.state === 'NEUTRAL', 'Red tier hit holding ball: Smacked ball instantly goes back to NEUTRAL state');
             testAssert(ballHeld.team === 0, 'Red tier hit holding ball: Smacked ball team reverts to 0 (neutral)');
             testAssert(ballHeld.vx > 0, 'Red tier hit holding ball: Smacked ball imparted knockback momentum from impact');
-            testAssert(wBlueHolder.disorientTimer > 0, 'Red tier hit holding ball: Hit whale is inflicted with daze (disorientTimer > 0)');
+            testAssert(wBlueHolder.dazeValue > 0, 'Red tier hit holding ball: Hit whale is inflicted with daze (dazeValue > 0)');
             testAssert(ballRedIncoming.team === 0, 'Red tier hit holding ball: Incoming red ball turns NEUTRAL (team 0)');
             testAssert(ballRedIncoming.state === 'NEUTRAL', 'Red tier hit holding ball: Incoming red ball becomes NEUTRAL');
 
@@ -661,7 +661,7 @@ function registerTests(ctx) {
             testAssert(canWhaleCatchDodgeball(wBlueDefender, ballRedShot) === false, 'Red tier shot: Whales cannot catch red tier fired ball even if dashing');
             updateDodgeballs(0.016);
             testAssert(wBlueDefender.isDead === false, 'Red tier shot: Tusk hit blocks fatal headshot kill');
-            testAssert(wBlueDefender.disorientTimer > 0, 'Red tier shot: Whale is dazed by red tier ball hitting tusk');
+            testAssert(wBlueDefender.dazeValue > 0, 'Red tier shot: Whale is dazed by red tier ball hitting tusk');
             testAssert(wBlueDefender.heldDodgeball === null, 'Red tier shot: Whale did not catch red tier ball');
             testAssert(ballRedShot.state === 'NEUTRAL', 'Red tier shot: Red ball turns NEUTRAL after dazing tusk');
             testAssert(ballRedShot.team === 0, 'Red tier shot: Red ball team reverts to 0 (neutral)');

@@ -71,8 +71,11 @@
     RapierRopePhysics.init();
 
     class RapierRopeTether {
-        constructor(nodeCount = 14) {
-            this.nodeCount = Math.max(8, Math.min(24, nodeCount));
+        constructor(nodeCount = 14, options = null) {
+            const minNodes = (options && typeof options.minNodes === 'number') ? Math.max(3, options.minNodes) : 8;
+            this.nodeCount = Math.max(minNodes, Math.min(24, nodeCount));
+            this.isFreeTailChain = Boolean(options && options.freeTail);
+            this.ignoredEntity = (options && options.ignoredEntity) ? options.ignoredEntity : null;
             this.nodes = [];
             for (let i = 0; i < this.nodeCount; i++) {
                 this.nodes.push({
@@ -82,7 +85,7 @@
                     oldY: 0,
                     vx: 0,
                     vy: 0,
-                    pinned: (i === 0 || i === this.nodeCount - 1)
+                    pinned: this.isFreeTailChain ? (i === 0) : (i === 0 || i === this.nodeCount - 1)
                 });
             }
 
@@ -116,6 +119,134 @@
             }
         }
 
+        setIgnoredEntity(ent) {
+            this.ignoredEntity = ent || null;
+        }
+
+        /**
+         * Reset all chain nodes in a neat trailing line from an anchor point.
+         */
+        resetChain(anchorX, anchorY, dirX = 0.6, dirY = 0.8, segLen = 5.2) {
+            const len = Math.hypot(dirX, dirY) || 1;
+            const ux = dirX / len;
+            const uy = dirY / len;
+            this.restDist = segLen;
+            for (let i = 0; i < this.nodes.length; i++) {
+                const n = this.nodes[i];
+                n.x = anchorX + ux * segLen * i;
+                n.y = anchorY + uy * segLen * i;
+                n.oldX = n.x;
+                n.oldY = n.y;
+                n.vx = 0;
+                n.vy = 0;
+                n.pinned = (i === 0);
+            }
+        }
+
+        /**
+         * Compact Verlet/spring short chain simulation (free-tail mode) with explicit
+         * self-collision exclusion against `this.ignoredEntity`.
+         */
+        stepFreeChain(dt, anchorX, anchorY, anchorVx = 0, anchorVy = 0, segLen = 5.2, optEntities = null, optObstacles = null) {
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            const nCount = this.nodes.length;
+            if (nCount < 2) return;
+            this.restDist = segLen;
+
+            const n0 = this.nodes[0];
+            n0.x = anchorX;
+            n0.y = anchorY;
+            n0.oldX = anchorX;
+            n0.oldY = anchorY;
+            n0.vx = anchorVx;
+            n0.vy = anchorVy;
+            n0.pinned = true;
+
+            const drag = Math.exp(-3.8 * safeDt);
+            const gravityBiasY = 38.0 * safeDt * safeDt;
+            for (let i = 1; i < nCount; i++) {
+                const node = this.nodes[i];
+                const dx = (node.x - node.oldX) * drag;
+                const dy = (node.y - node.oldY) * drag;
+                node.oldX = node.x;
+                node.oldY = node.y;
+                node.x += dx + (-anchorVx * 0.012) * safeDt;
+                node.y += dy + gravityBiasY + (-anchorVy * 0.012) * safeDt;
+            }
+
+            // Distance constraints
+            const iters = 4;
+            for (let it = 0; it < iters; it++) {
+                this.nodes[0].x = anchorX;
+                this.nodes[0].y = anchorY;
+                for (let i = 0; i < nCount - 1; i++) {
+                    const a = this.nodes[i];
+                    const b = this.nodes[i + 1];
+                    const ddx = b.x - a.x;
+                    const ddy = b.y - a.y;
+                    const d = Math.hypot(ddx, ddy) || 0.0001;
+                    const diff = (d - segLen) / d;
+                    if (i === 0) {
+                        b.x -= ddx * diff;
+                        b.y -= ddy * diff;
+                    } else {
+                        a.x += ddx * diff * 0.5;
+                        a.y += ddy * diff * 0.5;
+                        b.x -= ddx * diff * 0.5;
+                        b.y -= ddy * diff * 0.5;
+                    }
+                }
+            }
+
+            // Optional obstacle & entity collision (strictly skipping this.ignoredEntity)
+            const ignored = this.ignoredEntity;
+            if (optEntities && optEntities.length > 0) {
+                for (let i = 1; i < nCount; i++) {
+                    const node = this.nodes[i];
+                    for (let eIdx = 0; eIdx < optEntities.length; eIdx++) {
+                        const ent = optEntities[eIdx];
+                        if (!ent || ent === ignored || ent.isDead) continue;
+                        const hitR = (ent.radius || ent.baseWidth || 22) * 0.65;
+                        const dx = node.x - ent.x;
+                        const dy = node.y - ent.y;
+                        if (Math.abs(dx) > hitR || Math.abs(dy) > hitR) continue;
+                        const d = Math.hypot(dx, dy);
+                        if (d > 0.001 && d < hitR) {
+                            const push = (hitR - d) / d;
+                            node.x += dx * push;
+                            node.y += dy * push;
+                        }
+                    }
+                }
+            }
+            if (optObstacles && optObstacles.length > 0) {
+                for (let i = 1; i < nCount; i++) {
+                    const node = this.nodes[i];
+                    for (let oIdx = 0; oIdx < optObstacles.length; oIdx++) {
+                        const obs = optObstacles[oIdx];
+                        if (!obs) continue;
+                        const hitR = (obs.radius || 40) + 3.0;
+                        const dx = node.x - obs.x;
+                        const dy = node.y - obs.y;
+                        if (Math.abs(dx) > hitR || Math.abs(dy) > hitR) continue;
+                        const d = Math.hypot(dx, dy);
+                        if (d > 0.001 && d < hitR) {
+                            const push = (hitR - d) / d;
+                            node.x += dx * push;
+                            node.y += dy * push;
+                        }
+                    }
+                }
+            }
+
+            const invDt = 1.0 / safeDt;
+            for (let i = 1; i < nCount; i++) {
+                const node = this.nodes[i];
+                node.vx = (node.x - node.oldX) * invDt;
+                node.vy = (node.y - node.oldY) * invDt;
+            }
+        }
+
         _getRapier() {
             return (typeof root.RAPIER !== 'undefined') ? root.RAPIER : (typeof RAPIER !== 'undefined' ? RAPIER : null);
         }
@@ -134,7 +265,7 @@
                 const ballRadius = 3.2;
 
                 for (let i = 0; i < n; i++) {
-                    const isPin = (i === 0 || i === n - 1);
+                    const isPin = this.isFreeTailChain ? (i === 0) : (i === 0 || i === n - 1);
                     const desc = isPin
                         ? rapier.RigidBodyDesc.kinematicPositionBased()
                         : rapier.RigidBodyDesc.dynamic().setLinearDamping(4.5).setAngularDamping(2.0);

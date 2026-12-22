@@ -150,12 +150,12 @@ function registerTests(ctx) {
             harpoonWhale.harpoon.tipY = 1000;
             harpoonWhale.harpoon.rootX = 1075;
             harpoonWhale.harpoon.rootY = 1000;
-            harpoonWhale.disorientTimer = 0;
+            harpoonWhale.clearDaze();
 
             // Deflection test: Harpoon clashing with enemy tusk
             harpoonWhale.harpoon.deflect(0, 1, 1120, 1000);
             testAssert(harpoonWhale.harpoon.state === 'DEFLECTED', 'Harpoon enters DEFLECTED state upon clash');
-            testAssert(harpoonWhale.disorientTimer >= 1.4, 'Shooter whale is DAZED when harpoon is deflected');
+            testAssert(Math.abs(harpoonWhale.dazeValue - 40) < 0.001, 'Shooter whale is DAZED (50 * 0.80 = 40) when harpoon is deflected');
 
             // 8F. Non-Lethal Projectile Damage & 2-Second Panic Thrash
             const victimWhale = new Narwhal(false, 1200, 1000, "Victim", 'DEFAULT', false, 2);
@@ -763,7 +763,7 @@ function registerTests(ctx) {
             testAssert(clashShooter.harpoon.isUnanchored === true, 'Harpoon is left unanchored upon clashing with enemy tusk');
             testAssert(clashShooter.harpoon.hasStruckTusk === true, 'Harpoon marks hasStruckTusk upon clashing with enemy tusk');
             testAssert(clashShooter.harpoon.isDropping === true, 'Harpoon striking enemy tusk initiates dropping illusion (isDropping = true)');
-            testAssert(clashShooter.disorientTimer > 0, 'Shooter is dazed by tusk deflection');
+            testAssert(clashShooter.dazeValue > 0, 'Shooter is dazed by tusk deflection');
             testAssert(enemyDefender.blinkElapsed >= 0, 'Enemy whale safely executes triggerReflexBlink without crashing');
 
             // Harpoon tusk deflection dropping illusion verification

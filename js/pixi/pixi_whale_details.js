@@ -1300,9 +1300,31 @@
                 const headInkSlot = (hasHead && ent.inkedSegments && ent.inkedSegments.length > 0 && ent.inkedSegments[0] && ent.inkedSegments[0].active)
                     ? ent.inkedSegments[0]
                     : null;
+                const telType = (!isRagdoll && ent.dashTelegraphType && ent.dashTelegraphType !== 'none') ? ent.dashTelegraphType : 'none';
+                const telProg = (telType !== 'none') ? Math.max(0.0, Math.min(1.0, Number(ent.dashTelegraphProgress) || 0.0)) : 0.0;
+                const telEase = (telProg > 0.01) ? (telProg * telProg * (3.0 - 2.0 * telProg)) : 0.0;
+                const isOrganicRagDaze = Boolean(isRagdoll && !ent.isRobo && !ent.isZombie && !ent.isMothership && (ent.hasPermanentDaze || ent.hasDazedEyes));
+                const dazeValForEye = (!ent.isRobo && !ent.isZombie && !ent.isMothership)
+                    ? (isRagdoll
+                        ? (isOrganicRagDaze ? Math.max(0, Math.min(100, Number(ent.dazeValueAtDeath) || (ent.hasPermanentDaze ? 50 : 0))) : 0)
+                        : Math.max(0, Math.min(100, Number(ent.dazeValue) || 0)))
+                    : 0;
+                const dazeEyeClose = (!ent.isRobo && !ent.isZombie && !ent.isMothership)
+                    ? (isRagdoll
+                        ? (isOrganicRagDaze
+                            ? ((typeof ent.dazeEyeClosure === 'number')
+                                ? Math.max(0.0, Math.min(1.0, ent.dazeEyeClosure))
+                                : (dazeValForEye >= 80 ? 1.0 : (dazeValForEye <= 30 ? 0.0 : (dazeValForEye - 30.0) / 50.0)))
+                            : 0.0)
+                        : ((typeof ent.dazeEyeClosure === 'number')
+                            ? Math.max(0.0, Math.min(1.0, ent.dazeEyeClosure))
+                            : (dazeValForEye >= 80 ? 1.0 : (dazeValForEye <= 30 ? 0.0 : (dazeValForEye - 30.0) / 50.0))))
+                    : 0.0;
                 const hasFxVector = Boolean(
                     ent.isMothership ||
                     headInkSlot ||
+                    telEase > 0.01 ||
+                    (dazeEyeClose > 0.01 && dazeEyeClose < 0.98) ||
                     (ent.isRobo && ent.visualVariant && ent.visualVariant.hasAngler && ent.visualVariant.anglerNodes && ent.visualVariant.anglerNodes.length > 1) ||
                     (isRagdoll && ent.isZombie)
                 );
@@ -1328,8 +1350,8 @@
                 // Eyes (Mothership / Robo / Zombie / Organic + Corpse Variants)
                 const isHurt = typeof ent.isInjured === 'function' ? ent.isInjured() : Boolean(ent.wasInjured || ent.isHurt || ent.isHealing === 1 || (ent.maxHealth > 1 && ent.health < ent.maxHealth));
                 let expr = 'NORMAL';
-                if (isRagdoll) expr = ent.hasPermanentDaze ? 'DAZED' : 'DEAD';
-                else if (ent.disorientTimer > 0) expr = 'DAZED';
+                if (isRagdoll) expr = (ent.hasPermanentDaze || (ent.hasDazedEyes && (ent.dazeValueAtDeath || 0) >= 50)) ? 'DAZED' : (ent.hasDazedEyes ? 'NORMAL' : 'DEAD');
+                else if (ent.isDazedFaceActive || (ent.dazeValue || 0) >= 50) expr = 'DAZED';
                 else if (isHurt) expr = 'CRY';
                 else if (ent.isDashing) expr = (typeof ent.isDashTowardsWhale === 'function' && ent.isDashTowardsWhale()) ? 'ATTACK_DASH' : 'NEUTRAL_DASH';
                 else if (ent.rmbProtectTimer > 0) expr = 'RMB_DASH';
@@ -1342,14 +1364,18 @@
                 if (ent.isMothership) {
                     ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
                 } else if (ent.isRobo) {
-                    const lensCol = ent.aiRole === 'HARVESTING' ? 0x22c55e : (ent.aiRole === 'ROBO_DEFEND' ? 0x38bdf8 : 0xef4444);
+                    const lensCol = (telType === 'reverse' && telEase > 0.05) ? 0xf59e0b
+                        : (ent.aiRole === 'HARVESTING' ? 0x22c55e : (ent.aiRole === 'ROBO_DEFEND' ? 0x38bdf8 : 0xef4444));
+                    const roboScaleX = 0.25 * (telType === 'forward' ? (1.0 - 0.36 * telEase) : (telType === 'reverse' ? (1.0 + 0.14 * telEase) : 1.0));
+                    const roboScaleY = 0.25 * (telType === 'forward' ? (1.0 + 0.10 * telEase) : (telType === 'reverse' ? (1.0 + 0.18 * telEase) : 1.0));
+                    const roboShift = (telType === 'sideways') ? ((ent.dashTelegraphSide >= 0 ? 1 : -1) * 1.1 * telEase) : 0;
                     ng.pupL.visible = false; ng.pupR.visible = false;
                     ng.eyeWL.texture = this.roboEyeLensTexture || this.eyeWhiteTexture;
                     ng.eyeWR.texture = ng.eyeWL.texture;
                     ng.eyeWL.tint = lensCol; ng.eyeWR.tint = lensCol;
                     ng.eyeWL.visible = true; ng.eyeWR.visible = true;
-                    ng.eyeWL.position.set(elx, ely); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(0.25);
-                    ng.eyeWR.position.set(erx, ery); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(0.25);
+                    ng.eyeWL.position.set(elx + hPerpX * roboShift, ely + hPerpY * roboShift); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(roboScaleX, roboScaleY);
+                    ng.eyeWR.position.set(erx + hPerpX * roboShift, ery + hPerpY * roboShift); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(roboScaleX, roboScaleY);
                 } else if (ent.isZombie) {
                     if (isRagdoll) {
                         ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
@@ -1411,21 +1437,56 @@
                     }
                 } else {
                     let blinkRatio = 0;
-                    if (ent.isBlinking && ent.blinkDuration > 0) blinkRatio = Math.sin(Math.min(1.0, Math.max(0.0, ent.blinkElapsed / ent.blinkDuration)) * Math.PI);
-                    const isFullBlink = blinkRatio >= 0.85;
+                    if (!isRagdoll && ent.isBlinking && ent.blinkDuration > 0) blinkRatio = Math.sin(Math.min(1.0, Math.max(0.0, ent.blinkElapsed / ent.blinkDuration)) * Math.PI);
+                    const isDazeEyesClosed = (dazeValForEye >= 80) || (dazeEyeClose >= 0.98);
+                    const canDazeBlink = !isRagdoll && (dazeValForEye < 80);
+                    const isFullBlink = isDazeEyesClosed || (canDazeBlink && blinkRatio >= 0.85 && telEase <= 0.05);
+                    const useTelEye = (telEase > 0.01 && expr !== 'DAZED' && !isDazeEyesClosed);
+                    const useDazeSquint = (!isFullBlink && dazeEyeClose > 0.01);
                     let texL = this.eyeWhiteTexture, texR = this.eyeWhiteTexture;
                     if (isFullBlink && this.eyeBlinkTexture) { texL = this.eyeBlinkTexture; texR = this.eyeBlinkTexture; }
                     else if (expr === 'DAZED' && this.eyeDazedTexture) { texL = this.eyeDazedTexture; texR = this.eyeDazedTexture; }
+                    else if (useTelEye && telType === 'forward' && telEase > 0.45 && this.eyeTelegraphFwdTexture) { texL = this.eyeTelegraphFwdTexture; texR = this.eyeTelegraphFwdTexture; }
+                    else if (useTelEye && telType === 'reverse' && telEase > 0.35 && this.eyeTelegraphRevTexture) { texL = this.eyeTelegraphRevTexture; texR = this.eyeTelegraphRevTexture; }
+                    else if (useTelEye && telType === 'sideways' && telEase > 0.35 && this.eyeTelegraphSideTexture) { texL = this.eyeTelegraphSideTexture; texR = this.eyeTelegraphSideTexture; }
                     else if (expr === 'ATTACK_DASH' && this.eyeAttackTexture) { texL = this.eyeAttackTexture; texR = this.eyeAttackTexture; }
                     else if (expr === 'NEUTRAL_DASH' && this.eyeNeutralTexture) { texL = this.eyeNeutralTexture; texR = this.eyeNeutralTexture; }
                     else if (expr === 'RMB_DASH' && this.eyeRmbLeftTexture && this.eyeRmbRightTexture) { texL = this.eyeRmbLeftTexture; texR = this.eyeRmbRightTexture; }
                     else if (expr === 'CRY' && this.eyeCryTexture) { texL = this.eyeCryTexture; texR = this.eyeCryTexture; }
+
+                    let eyeSX = 0.25, eyeSY = 0.25;
+                    if (useTelEye) {
+                        if (telType === 'forward') {
+                            // Continuum squint: close horizontally across the face (narrow front-to-back axis)
+                            eyeSX = 0.25 * (1.0 - 0.60 * telEase);
+                            eyeSY = 0.25 * (1.0 + 0.08 * telEase);
+                        } else if (telType === 'reverse') {
+                            // Continuum scared/shocked: widen sclera smoothly
+                            eyeSX = 0.25 * (1.0 + 0.10 * telEase);
+                            eyeSY = 0.25 * (1.0 + 0.16 * telEase);
+                        } else if (telType === 'sideways') {
+                            // Focused side-glance tension
+                            eyeSX = 0.25 * (1.0 + 0.04 * telEase);
+                            eyeSY = 0.25 * (1.0 - 0.10 * telEase);
+                        }
+                    }
+                    if (useDazeSquint) {
+                        // Daze squint (30%..80%) and slow reopen (<80%): close horizontally across the face
+                        const dazeSX = 0.25 * (1.0 - 0.88 * dazeEyeClose);
+                        if (dazeSX < eyeSX) eyeSX = dazeSX;
+                    }
+                    // Allow mid-blink narrowing smoothly while under 80% daze
+                    if (canDazeBlink && !isFullBlink && blinkRatio > 0.01) {
+                        const blinkSX = 0.25 * Math.max(0.12, 1.0 - blinkRatio * 0.90);
+                        if (blinkSX < eyeSX) eyeSX = blinkSX;
+                    }
+
                     ng.eyeWL.tint = 0xffffff; ng.eyeWR.tint = 0xffffff;
                     if (texL) ng.eyeWL.texture = texL;
                     if (texR) ng.eyeWR.texture = texR;
                     ng.eyeWL.visible = Boolean(ng.eyeWL.texture); ng.eyeWR.visible = Boolean(ng.eyeWR.texture);
-                    ng.eyeWL.position.set(elx, ely); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(0.25, -0.25);
-                    ng.eyeWR.position.set(erx, ery); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(0.25, 0.25);
+                    ng.eyeWL.position.set(elx, ely); ng.eyeWL.rotation = headAng; ng.eyeWL.scale.set(eyeSX, -eyeSY);
+                    ng.eyeWR.position.set(erx, ery); ng.eyeWR.rotation = headAng; ng.eyeWR.scale.set(eyeSX, eyeSY);
 
                     ng.pupL.visible = !isFullBlink && Boolean(this.eyePupilTexture);
                     ng.pupR.visible = !isFullBlink && Boolean(this.eyePupilTexture);
@@ -1433,9 +1494,36 @@
                         const offX = (ent.pupilOffsetX !== undefined) ? ent.pupilOffsetX : cosA * 1.3;
                         const offY = (ent.pupilOffsetY !== undefined) ? ent.pupilOffsetY : sinA * 1.3;
                         if (expr === 'DAZED') {
+                            const dPupSX = 0.25 * (1.4 / 1.9) * (useDazeSquint ? Math.max(0.25, 1.0 - 0.72 * dazeEyeClose) : 1.0);
+                            const dPupSY = 0.25 * (1.4 / 1.9);
                             ng.pupL.position.set(elx - cosA * 1.0 - hPerpX * 1.8, ely - sinA * 1.0 - hPerpY * 1.8);
                             ng.pupR.position.set(erx - cosA * 1.0 + hPerpX * 1.8, ery - sinA * 1.0 + hPerpY * 1.8);
-                            ng.pupL.scale.set(0.25 * (1.4 / 1.9)); ng.pupR.scale.set(0.25 * (1.4 / 1.9));
+                            ng.pupL.scale.set(dPupSX, dPupSY); ng.pupR.scale.set(dPupSX, dPupSY);
+                        } else if (useTelEye) {
+                            if (telType === 'forward') {
+                                const pmF = 1.0 - 0.18 * telEase;
+                                const shiftX = cosA * (1.1 * telEase);
+                                const shiftY = sinA * (1.1 * telEase);
+                                ng.pupL.position.set(elx + offX * (1.0 - telEase) + shiftX, ely + offY * (1.0 - telEase) + shiftY);
+                                ng.pupR.position.set(erx + offX * (1.0 - telEase) + shiftX, ery + offY * (1.0 - telEase) + shiftY);
+                                ng.pupL.scale.set(0.25 * pmF); ng.pupR.scale.set(0.25 * pmF);
+                            } else if (telType === 'reverse') {
+                                const pmR = 1.0 - 0.34 * telEase;
+                                const backX = -cosA * (0.45 * telEase);
+                                const backY = -sinA * (0.45 * telEase);
+                                ng.pupL.position.set(elx + offX * (1.0 - telEase) + backX, ely + offY * (1.0 - telEase) + backY);
+                                ng.pupR.position.set(erx + offX * (1.0 - telEase) + backX, ery + offY * (1.0 - telEase) + backY);
+                                ng.pupL.scale.set(0.25 * pmR); ng.pupR.scale.set(0.25 * pmR);
+                            } else {
+                                // Sideways dash: pupils dart sharply toward dashTelegraphSide (-1 left | +1 right)
+                                const sDir = (ent.dashTelegraphSide >= 0) ? 1 : -1;
+                                const dartX = hPerpX * (1.85 * sDir * telEase) + cosA * (0.35 * telEase);
+                                const dartY = hPerpY * (1.85 * sDir * telEase) + sinA * (0.35 * telEase);
+                                const pmS = 1.0 - 0.12 * telEase;
+                                ng.pupL.position.set(elx + offX * (1.0 - telEase) + dartX, ely + offY * (1.0 - telEase) + dartY);
+                                ng.pupR.position.set(erx + offX * (1.0 - telEase) + dartX, ery + offY * (1.0 - telEase) + dartY);
+                                ng.pupL.scale.set(0.25 * pmS); ng.pupR.scale.set(0.25 * pmS);
+                            }
                         } else {
                             let pm = 1.0, om = 1.0, op = 0.0;
                             if (expr === 'ATTACK_DASH' || expr === 'NEUTRAL_DASH') { pm = 1.8 / 1.9; om = 0.65; op = 0.6; }
@@ -1445,6 +1533,62 @@
                             ng.pupR.position.set(erx + offX * om + hPerpX * op, ery + offY * om + hPerpY * op);
                             ng.pupL.scale.set(0.25 * pm); ng.pupR.scale.set(0.25 * pm);
                         }
+                    }
+
+                    // Continuum eyelid / brow overlays matching the concept sketch
+                    if (useTelEye && !isFullBlink) {
+                        const lineCol = 0x0f172a;
+                        fx.lineStyle(1.35, lineCol, Math.min(1.0, telEase * 1.15));
+                        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                            const side = sideIdx === 0 ? -1 : 1;
+                            const ex = side < 0 ? elx : erx;
+                            const ey = side < 0 ? ely : ery;
+                            const outX = hPerpX * side, outY = hPerpY * side;
+                            if (telType === 'forward') {
+                                // Flat front & rear horizontal squint eyelid bars closing across the face
+                                const halfLen = 3.85;
+                                const lidDist = 3.4 - 1.75 * telEase;
+                                fx.moveTo(ex - outX * halfLen + cosA * lidDist, ey - outY * halfLen + sinA * lidDist);
+                                fx.lineTo(ex + outX * halfLen + cosA * lidDist, ey + outY * halfLen + sinA * lidDist);
+                                fx.moveTo(ex - outX * halfLen - cosA * lidDist, ey - outY * halfLen - sinA * lidDist);
+                                fx.lineTo(ex + outX * halfLen - cosA * lidDist, ey + outY * halfLen - sinA * lidDist);
+                            } else if (telType === 'reverse') {
+                                // Scared / worried angled eyebrows: outer end lower, inner end raised higher
+                                const browBase = -5.1;
+                                const halfLen = 3.2;
+                                const tilt = 1.65 * telEase;
+                                const ix = ex + outX * (browBase - tilt * 0.5) + cosA * (halfLen * 0.75);
+                                const iy = ey + outY * (browBase - tilt * 0.5) + sinA * (halfLen * 0.75);
+                                const oxB = ex + outX * (browBase + tilt) - cosA * (halfLen * 0.85);
+                                const oyB = ey + outY * (browBase + tilt) - sinA * (halfLen * 0.85);
+                                fx.moveTo(oxB, oyB);
+                                fx.lineTo(ix, iy);
+                            } else {
+                                // Sideways dash: flat straight horizontal brow bar over each focused eye
+                                const browDist = -4.9;
+                                const halfLen = 3.4;
+                                fx.moveTo(ex - cosA * halfLen + outX * browDist, ey - sinA * halfLen + outY * browDist);
+                                fx.lineTo(ex + cosA * halfLen + outX * browDist, ey + sinA * halfLen + outY * browDist);
+                            }
+                        }
+                        fx._hasFxContent = true;
+                    }
+                    // Daze squint horizontal eyelid lines (30%..80% and slow reopen under 80%)
+                    if (useDazeSquint && !(useTelEye && telType === 'forward')) {
+                        const halfLenD = 3.7;
+                        const lidDistD = 3.4 - 2.65 * dazeEyeClose;
+                        fx.lineStyle(1.3, 0x0f172a, Math.min(1.0, dazeEyeClose * 1.3));
+                        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                            const side = sideIdx === 0 ? -1 : 1;
+                            const ex = side < 0 ? elx : erx;
+                            const ey = side < 0 ? ely : ery;
+                            const outX = hPerpX * side, outY = hPerpY * side;
+                            fx.moveTo(ex - outX * halfLenD + cosA * lidDistD, ey - outY * halfLenD + sinA * lidDistD);
+                            fx.lineTo(ex + outX * halfLenD + cosA * lidDistD, ey + outY * halfLenD + sinA * lidDistD);
+                            fx.moveTo(ex - outX * halfLenD - cosA * lidDistD, ey - outY * halfLenD - sinA * lidDistD);
+                            fx.lineTo(ex + outX * halfLenD - cosA * lidDistD, ey + outY * halfLenD - sinA * lidDistD);
+                        }
+                        fx._hasFxContent = true;
                     }
                 }
 

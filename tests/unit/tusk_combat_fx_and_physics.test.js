@@ -212,7 +212,7 @@ function registerTests(ctx) {
         testAssert(aLow.clashSurgeTimer === 0 && bLow.clashSurgeTimer === 0, 'Sub-threshold tusk contact does not trigger clash surge');
         testAssert(aLow.x < 465 && bLow.x > 535, 'Sub-threshold tusk contact separates whales positionally');
 
-        // B. Between 1.0x and 1.5x cut threshold -> combat hit fires, but NO whale is dazed
+        // B. Between 1.0x and 1.5x cut threshold -> combat hit fires, minimum tusk FX daze (10) applied to loser
         particles.length = 0;
         const aMid = new Narwhal(false, 465, 465, 'MidA', 'DEFAULT', false, 1);
         const bMid = new Narwhal(false, 535, 465, 'MidB', 'DEFAULT', false, 2);
@@ -220,31 +220,31 @@ function registerTests(ctx) {
         aMid.vx = 250; aMid.vy = 0; // 1.14x cut threshold
         bMid.vx = -100; bMid.vy = 0;
         aMid.isDashing = false; bMid.isDashing = false;
-        aMid.disorientTimer = 0; bMid.disorientTimer = 0;
+        aMid.clearDaze(); bMid.clearDaze();
         aMid.tuskClashFxCooldown = 0; bMid.tuskClashFxCooldown = 0;
         aMid.buildInitialSpine(); bMid.buildInitialSpine();
         entities = [aMid, bMid];
         resolveTuskCombatCollisions(entities, 2);
         const hasClashFxMid = particles.some(p => p && p.isTuskClashStrike);
         testAssert(hasClashFxMid, 'Qualifying combat hit (1.0x..1.5x) spawns combat FX');
-        testAssert(aMid.disorientTimer === 0 && bMid.disorientTimer === 0, 'Impact energy below 1.5x cut threshold triggers zero daze');
+        testAssert(aMid.dazeValue === 0 && bMid.dazeValue >= 8, 'Qualifying combat hit applies continuum daze strictly to lesser E_k whale');
 
-        // C. At >= 1.5x cut threshold -> strictly 1 whale dazed (the lesser E_k), rotational force boosts E_k
+        // C. High rotational whip boosts E_k to win clash and daze opponent (strictly 1 whale)
         particles.length = 0;
         const aSpin = new Narwhal(false, 465, 465, 'SpinA', 'DEFAULT', false, 1);
         const bStr = new Narwhal(false, 535, 465, 'StrB', 'DEFAULT', false, 2);
         aSpin.angle = Math.PI / 4; bStr.angle = 3 * Math.PI / 4;
         aSpin.vx = 230; aSpin.vy = 0;
-        aSpin.angularVelocity = 5.0; // Strong tusk rotational whip boosts E_k well past bStr & 1.5x!
+        aSpin.angularVelocity = 5.0; // Strong tusk rotational whip boosts E_k well past bStr
         bStr.vx = -240; bStr.vy = 0;
         bStr.angularVelocity = 0;
         aSpin.isDashing = false; bStr.isDashing = false;
-        aSpin.disorientTimer = 0; bStr.disorientTimer = 0;
+        aSpin.clearDaze(); bStr.clearDaze();
         aSpin.tuskClashFxCooldown = 0; bStr.tuskClashFxCooldown = 0;
         aSpin.buildInitialSpine(); bStr.buildInitialSpine();
         entities = [aSpin, bStr];
         resolveTuskCombatCollisions(entities, 2);
-        testAssert(aSpin.disorientTimer === 0 && bStr.disorientTimer > 0,
+        testAssert(aSpin.dazeValue === 0 && bStr.dazeValue > 0,
             'High tusk rotational force raises E_k to win clash and daze opponent (strictly 1 dazed)');
         const recoilSpin = Math.abs(aSpin.vx - 230);
         const recoilStr = Math.abs(bStr.vx - (-240));
@@ -278,21 +278,21 @@ function registerTests(ctx) {
         const dummyStartAng = dummy.angle;
         rammer.vx = 420; rammer.vy = 0; rammer.isDashing = true;
         dummy.vx = 0; dummy.vy = 0; dummy.isDashing = false;
-        rammer.disorientTimer = 0; dummy.disorientTimer = 0;
+        rammer.clearDaze(); dummy.clearDaze();
         rammer.tuskClashFxCooldown = 0; dummy.tuskClashFxCooldown = 0;
         rammer.buildInitialSpine(); dummy.buildInitialSpine();
         entities = [rammer, dummy];
         resolveTuskCombatCollisions(entities, 2);
         testAssert(rammer.vx === 420 && rammer.vy === 0,
             'Ramming a stationary whale tusk-to-tusk imparts zero knockback onto the attacker');
-        const frame1DummyDaze = dummy.disorientTimer;
+        const frame1DummyDaze = dummy.dazeValue;
         for (let f = 0; f < 4; f++) {
             dummy.update(0.016);
             rammer.x += rammer.vx * 0.016; rammer.y += rammer.vy * 0.016;
             rammer.buildInitialSpine();
             resolveTuskCombatCollisions(entities, 2);
         }
-        testAssert(rammer.disorientTimer === 0 && dummy.disorientTimer > 0 && dummy.disorientTimer <= frame1DummyDaze,
+        testAssert(rammer.dazeValue === 0 && dummy.dazeValue > 0 && dummy.dazeValue <= frame1DummyDaze,
             'Multi-frame ram into stationary no-AI whale dazes the no-AI whale and never flips daze onto the player');
         testAssert(Math.abs(dummy.angularVelocity) > 0.5 && Math.abs(normalizeAngle(dummy.angle - dummyStartAng)) > 0.05,
             'High-impact tusk-to-tusk ram imparts rotational knockback that turns the no-AI whale head');
@@ -303,13 +303,13 @@ function registerTests(ctx) {
         chaser.angle = Math.PI / 4; fleeing.angle = 3 * Math.PI / 4;
         chaser.vx = 380; chaser.vy = 0; chaser.isDashing = true;
         fleeing.vx = 340; fleeing.vy = 0; fleeing.isDashing = false; // Moving AWAY from contact point (+X)
-        chaser.disorientTimer = 0; fleeing.disorientTimer = 0;
+        chaser.clearDaze(); fleeing.clearDaze();
         chaser.tuskClashFxCooldown = 0; fleeing.tuskClashFxCooldown = 0;
         chaser.invulnTimer = 0; fleeing.invulnTimer = 0;
         chaser.buildInitialSpine(); fleeing.buildInitialSpine();
         entities = [chaser, fleeing];
         resolveTuskCombatCollisions(entities, 2);
-        testAssert(chaser.disorientTimer === 0 && fleeing.disorientTimer > 0,
+        testAssert(chaser.dazeValue === 0 && fleeing.dazeValue > 0,
             'Ramming a retreating whale does not let fleeing velocity daze the attacker');
 
         obstacles = savedObs;
@@ -491,30 +491,154 @@ function registerTests(ctx) {
         const vicSegFX = particles.filter(p => p && p.isTuskClashStrike && p.isSegmentCutFX);
         testAssert(vicSplatters.length > 0 && vicSegFX.length === 1 && vicSegFX[0].tintColor === '#a855f7',
             'Whale segment cut emits both splatter FX and tinted segment-cut combat FX');
-        testAssert(vic60.hitstopFrames === 3, 'At 60 FPS cap, hitstop is exactly 3 frames');
+        testAssert(vic60.hitstopFrames === 2, 'At 60 FPS cap, hitstop is exactly 2 frames');
         vic60.vx = 300; vic60.vy = 150;
         const preX = vic60.x, preY = vic60.y;
-        for (let f = 0; f < 3; f++) {
+        for (let f = 0; f < 2; f++) {
             vic60.update(0.016);
-            testAssert(vic60.x === preX && vic60.y === preY && vic60.hitstopFrames === (2 - f),
-                'Hurt whale stays frozen on hitstop frame ' + (f + 1) + ' of 3');
+            testAssert(vic60.x === preX && vic60.y === preY && vic60.hitstopFrames === (1 - f),
+                'Hurt whale stays frozen on hitstop frame ' + (f + 1) + ' of 2');
         }
         vic60.vx = 300; vic60.vy = 150;
         vic60.update(0.016);
         testAssert(vic60.x !== preX || vic60.y !== preY,
-            'Hurt whale resumes moving on frame 4 after 3-frame hitstop');
+            'Hurt whale resumes moving on frame 3 after 2-frame hitstop');
 
-        testAssert(runCutWithCap(70).hitstopFrames === 4, 'At 70 FPS cap, hitstop is 4 frames');
-        testAssert(runCutWithCap(90).hitstopFrames === 6, 'At 90 FPS cap, hitstop is 6 frames');
-        testAssert(runCutWithCap(120).hitstopFrames === 9, 'At 120 FPS cap, hitstop is 9 frames');
-        testAssert(runCutWithCap(144).hitstopFrames === 11, 'At 144 FPS cap, hitstop is 11 frames');
-        testAssert(runCutWithCap(0).hitstopFrames === 9, 'Uncapped FPS (0) falls back to 120 FPS (9 frames)');
+        testAssert(runCutWithCap(70).hitstopFrames === 2, 'At 70 FPS cap, hitstop is 2 frames');
+        testAssert(runCutWithCap(80).hitstopFrames === 3, 'At 80 FPS cap, hitstop is 3 frames');
+        testAssert(runCutWithCap(100).hitstopFrames === 4, 'At 100 FPS cap, hitstop is 4 frames');
+        testAssert(runCutWithCap(120).hitstopFrames === 5, 'At 120 FPS cap, hitstop is 5 frames');
+        testAssert(runCutWithCap(144).hitstopFrames === 6, 'At 144 FPS cap, hitstop is 6 frames');
+        testAssert(runCutWithCap(0).hitstopFrames === 5, 'Uncapped FPS (0) falls back to 120 FPS (5 frames)');
+
+        // 1-hit kill headshot corpse receives hitstop and freezes during hitstop frames
+        fpsCap = 60;
+        ragdollPieces.length = 0;
+        particles.length = 0;
+        const hsAtk = new Narwhal(true, 100, 200, 'HsAtk', 'DEFAULT', false, 1);
+        hsAtk.isNoAI = true; hsAtk.angle = 0; hsAtk.vx = 480; hsAtk.vy = 0; hsAtk.isDashing = true;
+        hsAtk.buildInitialSpine();
+        const hsTusk = hsAtk.getTuskLine();
+        const hsHitX = (hsTusk.rootX + hsTusk.tipX) * 0.5;
+        const hsVic = new Narwhal(false, hsHitX, 200, 'HsVic', 'DEFAULT', false, 2);
+        hsVic.isNoAI = true; hsVic.angle = -Math.PI * 0.5; hsVic.vx = 0; hsVic.vy = 0;
+        hsVic.invulnTimer = 0; hsVic.hitGraceTimer = 0; hsVic.buildInitialSpine();
+        hsVic.nodes[0].x = hsHitX; hsVic.nodes[0].y = 200;
+        hsVic.x = hsHitX; hsVic.y = 200; hsVic._bbMinX = undefined;
+        entities = [hsAtk, hsVic];
+        resolveCollisions();
+        const hsCorpse = ragdollPieces.find(p => p && p.hasHead && p.ownerWhale === hsVic);
+        testAssert(Boolean(hsCorpse) && hsCorpse.hitstopFrames === 2 && hsVic.hitstopFrames === 2,
+            '1-hit headshot corpse receives 2-frame hitstop at 60 FPS');
+        if (hsCorpse) {
+            hsCorpse.pinnedToWhale = null;
+            const cPreX = hsCorpse.nodes[0].x, cPreY = hsCorpse.nodes[0].y;
+            for (let f = 0; f < 2; f++) {
+                hsCorpse.update(0.016);
+                testAssert(hsCorpse.nodes[0].x === cPreX && hsCorpse.nodes[0].y === cPreY && hsCorpse.hitstopFrames === (1 - f),
+                    'Killed corpse stays frozen on hitstop frame ' + (f + 1) + ' of 2');
+            }
+        }
 
         fpsCap = savedFpsCap;
         entities = savedEnt2;
         obstacles = savedObs2;
         ragdollPieces = savedRag2;
         particles.length = 0;
+
+        console.log('\\n[Test 43: Advanced AI Close-Quarters Tusk Sword Swipe]');
+        const savedDiff = (typeof aiDifficulty !== 'undefined') ? aiDifficulty : 'advanced';
+        const savedRand = Math.random;
+        try {
+            aiDifficulty = 'advanced';
+            const swipeBot = new Narwhal(false, 500, 500, 'Swiper', 'DEFAULT', false, 1);
+            swipeBot.angle = 0;
+            swipeBot.chargeMeter = 0;
+            swipeBot._tuskSwipeCooldown = 0;
+            swipeBot.isDashing = false;
+            swipeBot.dashWindupTimer = 0;
+            swipeBot.clearDaze();
+            swipeBot.invulnTimer = 0;
+            swipeBot.buildInitialSpine();
+
+            const swipeEnemy = new Narwhal(false, 610, 500, 'Target', 'DEFAULT', false, 2);
+            swipeEnemy.angle = Math.PI;
+            swipeEnemy.vx = 0;
+            swipeEnemy.vy = 0;
+            swipeEnemy.invulnTimer = 0;
+            swipeEnemy.buildInitialSpine();
+            swipeBot.aiTarget = swipeEnemy;
+            swipeBot.aiState = 1;
+
+            // Deterministic trigger check: close-quarters Advanced AI starts a tusk swipe occasionally
+            Math.random = () => 0.001;
+            const started = AIDefault.updateTuskSwipe(swipeBot, 0.016, 0, 0, 110, swipeEnemy);
+            testAssert(started === true && swipeBot._tuskSwipeTimer > 0,
+                'Advanced AI triggers close-quarters tusk swipe when within sword reach');
+
+            // Active swipe sweeps targetAngle to both sides of the opponent (left and right arc)
+            let minOff = Infinity, maxOff = -Infinity;
+            for (let step = 0; step < 30 && swipeBot._tuskSwipeTimer > 0; step++) {
+                AIDefault.updateTuskSwipe(swipeBot, 0.02, 0, 0, 110, swipeEnemy);
+                const off = normalizeAngle(swipeBot.targetAngle);
+                if (off < minOff) minOff = off;
+                if (off > maxOff) maxOff = off;
+            }
+            testAssert(minOff < -0.5 && maxOff > 0.5,
+                'Active tusk swipe oscillates targetAngle across both sides of enemy (' + minOff.toFixed(2) + ' .. ' + maxOff.toFixed(2) + ' rad)');
+
+            // Decoupled movement active during swipe
+            testAssert(swipeBot._advMoveActive === true,
+                'Active tusk swipe keeps decoupled Advanced Movement spacing enabled');
+
+            // Finish swipe -> sets cooldown so it only happens occasionally
+            for (let step = 0; step < 60 && swipeBot._tuskSwipeTimer > 0; step++) {
+                AIDefault.updateTuskSwipe(swipeBot, 0.02, 0, 0, 110, swipeEnemy);
+            }
+            testAssert(swipeBot._tuskSwipeTimer === 0 && swipeBot._tuskSwipeCooldown > 1.0,
+                'Finished tusk swipe enforces cooldown (' + swipeBot._tuskSwipeCooldown.toFixed(2) + 's)');
+
+            // Simple difficulty never swipes and cancels active swipe
+            aiDifficulty = 'simple';
+            swipeBot._tuskSwipeTimer = 0.5;
+            swipeBot._tuskSwipeCooldown = 0;
+            AIDefault.updateCombatTactics(swipeBot, 0.016, 0, 110);
+            testAssert(swipeBot._tuskSwipeTimer === 0,
+                'Simple AI difficulty disables close-quarters tusk swipes');
+
+            // Out of close range -> does not trigger
+            aiDifficulty = 'advanced';
+            swipeBot._tuskSwipeCooldown = 0;
+            Math.random = () => 0.001;
+            const farStarted = AIDefault.updateTuskSwipe(swipeBot, 0.016, 0, 0, 420, swipeEnemy);
+            testAssert(farStarted === false && swipeBot._tuskSwipeTimer === 0,
+                'Advanced AI does not start tusk swipe when target is out of close-quarters range');
+
+            // High probability roll (> threshold) does not trigger every tick
+            Math.random = () => 0.99;
+            const skippedRoll = AIDefault.updateTuskSwipe(swipeBot, 0.016, 0, 0, 110, swipeEnemy);
+            testAssert(skippedRoll === false && swipeBot._tuskSwipeTimer === 0,
+                'Close-quarters tusk swipe only triggers probabilistically (sometimes)');
+
+            // Active swipe resists head-on divert and cranks physics angularVelocity
+            swipeBot._tuskSwipeTimer = 0.5;
+            swipeBot._tuskSwipePhase = 1.4;
+            swipeBot._tuskSwipeDir = 1;
+            swipeBot.targetAngle = 0.9;
+            swipeBot.angle = 0;
+            swipeBot.angularVelocity = 0;
+            swipeBot.isNoAI = false;
+            entities = [swipeBot, swipeEnemy];
+            const prevAngVel = Math.abs(swipeBot.angularVelocity);
+            swipeBot.update(0.016);
+            testAssert(Math.abs(swipeBot.angularVelocity) > prevAngVel + 0.1,
+                'Physics torque accelerates tusk swipe angular velocity cleanly');
+        } finally {
+            Math.random = savedRand;
+            aiDifficulty = savedDiff;
+            entities = savedEnt2;
+            particles.length = 0;
+        }
     })();
     `, sandbox);
 }

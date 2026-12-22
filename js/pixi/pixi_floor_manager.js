@@ -687,7 +687,8 @@
             const filtersEnabled = (typeof waterFiltersEnabled === 'undefined' || waterFiltersEnabled);
 
             const timeScaled = (time || 0) * warpSpeed;
-            const warpFactor = (warpEnabled && warpStrength > 0.001) ? (0.003 * warpStrength) : 0.0;
+            const floorDepthFilterActive = Boolean(this.floorLayer && this.floorLayer.filters && this.floorLayer.filters.length > 0);
+            const warpFactor = (!floorDepthFilterActive && warpEnabled && warpStrength > 0.001) ? (0.003 * warpStrength) : 0.0;
 
             let gradeActive = (filtersEnabled && mode !== 'none') ? 1.0 : 0.0;
             let gammaInv = 1.0, contrast = 1.0, saturation = 1.0, brightness = 1.0, blue = 1.0;

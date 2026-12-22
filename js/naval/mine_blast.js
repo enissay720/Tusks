@@ -10,6 +10,7 @@
         root.checkObstacleShielding = m.checkObstacleShielding;
         root.severWhaleFromBlast = m.severWhaleFromBlast;
         root.NavalExplosionFX = m.NavalExplosionFX;
+        root.executeNavalMineBlast = m.executeNavalMineBlast;
         root.lerpRgbColor = m.lerpRgbColor;
     }
 }(typeof self !== 'undefined' ? self : this, function () {
@@ -408,6 +409,302 @@
         }
     }
 
+    function executeNavalMineBlast(x, y, opts = {}) {
+        const powerScale = (typeof opts.powerScale === 'number' && Number.isFinite(opts.powerScale)) ? Math.max(0.05, opts.powerScale) : 1.0;
+        const baseRadius = (typeof NAVAL_MINE_BLAST_RADIUS !== 'undefined') ? NAVAL_MINE_BLAST_RADIUS : 680;
+        const blastRadius = (typeof opts.blastRadius === 'number' && Number.isFinite(opts.blastRadius))
+            ? opts.blastRadius
+            : (baseRadius * powerScale);
+        const anchorX = (opts.anchorX !== undefined) ? opts.anchorX : null;
+        const anchorY = (opts.anchorY !== undefined) ? opts.anchorY : null;
+        const emitShrapnel = Boolean(opts.emitShrapnel);
+        const noKillEntity = opts.noKillEntity || null;
+        const throwerTeam = (opts.throwerTeam !== undefined)
+            ? (opts.throwerTeam || 0)
+            : (noKillEntity ? (noKillEntity.team || 0) : 0);
+        const dazeRadius = (typeof opts.dazeRadius === 'number' && Number.isFinite(opts.dazeRadius) && opts.dazeRadius > blastRadius)
+            ? opts.dazeRadius
+            : blastRadius;
+        const maxDaze = (typeof opts.maxDaze === 'number' && Number.isFinite(opts.maxDaze))
+            ? opts.maxDaze
+            : (30 * powerScale);
+
+        // 1. Hardware-Accelerated WebGL Shockwave Water Ripple
+        if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.overlayManager) {
+            if (typeof rendererPixi.overlayManager.triggerShockwave === 'function') {
+                rendererPixi.overlayManager.triggerShockwave(x, y, 48 * powerScale, 180 * powerScale, 650 * powerScale, 750 * powerScale, true);
+            }
+        }
+
+        // 2. Distance-Based Camera Screen Shake
+        let playerDist = 9999;
+        if (typeof player !== 'undefined' && player && !player.isDead) {
+            playerDist = Math.hypot(player.x - x, player.y - y);
+        }
+        const maxShakeDist = blastRadius * 2.5;
+        if (playerDist < maxShakeDist) {
+            const shakeNorm = Math.max(0.18, 1.0 - playerDist / maxShakeDist);
+            const intensity = 5.2 * powerScale * Math.pow(shakeNorm, 1.2);
+            const shakeDur = Math.max(0.28, 0.85 * Math.sqrt(powerScale));
+            if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.viewportManager) {
+                if (typeof rendererPixi.viewportManager.triggerShake === 'function') {
+                    rendererPixi.viewportManager.triggerShake(intensity, shakeDur, true);
+                }
+            }
+            if (typeof triggerScreenShake === 'function') {
+                triggerScreenShake(intensity, shakeDur);
+            }
+        }
+
+        // 3. Audio Detonation
+        if (typeof sfx !== 'undefined' && sfx && typeof sfx.playNavalMineExplosion === 'function') {
+            sfx.playNavalMineExplosion(x, y);
+        }
+
+        // 4. Dedicated Hardware-Accelerated Naval Explosion FX (scaled by blastRadius)
+        if (typeof particles !== 'undefined') {
+            const fx = new NavalExplosionFX(x, y, blastRadius);
+            fx.powerScale = powerScale;
+            if (powerScale !== 1.0) {
+                for (let i = 0; i < fx.puffs.length; i++) {
+                    fx.puffs[i].targetDist *= powerScale;
+                    fx.puffs[i].size *= (0.55 + 0.45 * powerScale);
+                }
+                for (let s = 0; s < fx.sparks.length; s++) {
+                    fx.sparks[s].vx *= (0.5 + 0.5 * powerScale);
+                    fx.sparks[s].vy *= (0.5 + 0.5 * powerScale);
+                    fx.sparks[s].len *= (0.55 + 0.45 * powerScale);
+                }
+            }
+            particles.push(fx);
+        }
+
+        // 4b. Shrapnel FX Burst (Mini Mine & scaled blast variants)
+        if (emitShrapnel && typeof spawnShrapnelFX === 'function') {
+            spawnShrapnelFX(x, y, Math.max(10, Math.round(22 * (0.65 + 0.35 * powerScale))), powerScale);
+        }
+
+        // 4c. Dense Boiling Cavitation Foam Bubbles
+        if (typeof BubbleParticle === 'function' && typeof bubbleParticles !== 'undefined') {
+            const bubCount = Math.max(12, Math.round(45 * powerScale));
+            for (let b = 0; b < bubCount; b++) {
+                const bAng = Math.random() * Math.PI * 2;
+                const bSpd = (140 + Math.random() * 420) * (0.55 + 0.45 * powerScale);
+                const bub = new BubbleParticle(
+                    x + Math.cos(bAng) * (15 + Math.random() * 25) * powerScale,
+                    y + Math.sin(bAng) * (15 + Math.random() * 25) * powerScale,
+                    Math.cos(bAng) * bSpd,
+                    Math.sin(bAng) * bSpd,
+                    500 * powerScale
+                );
+                bubbleParticles.push(bub);
+            }
+        }
+
+        // 4d. Deep Sea Silt & Sediment Cloud
+        if (typeof spawnSiltBurst === 'function') {
+            spawnSiltBurst(x, y, Math.max(12, Math.round(45 * powerScale)), null, Math.PI * 2, 2.0 * powerScale, true, 0, 0);
+            if (anchorX && anchorY) {
+                spawnSiltBurst(anchorX, anchorY, Math.max(8, Math.round(20 * powerScale)), null, Math.PI * 2, 1.3 * powerScale, true, 0, 0);
+            }
+        }
+
+        // 5. Blast Force, Harm, Segment Severing & Daze Radius Physics
+        if (typeof entities !== 'undefined' && entities) {
+            for (let i = 0; i < entities.length; i++) {
+                const target = entities[i];
+                if (!target || target.isDead) continue;
+
+                const d = Math.hypot(target.x - x, target.y - y);
+                if (d > dazeRadius) continue;
+
+                const isImmuneThrower = Boolean(noKillEntity && target === noKillEntity);
+                const isImmuneTeammate = Boolean(throwerTeam !== 0 && (target.team || 0) === throwerTeam);
+                const isImmune = isImmuneThrower || isImmuneTeammate;
+                const isShielded = checkObstacleShielding(x, y, target.x, target.y);
+
+                // Outer daze ring (beyond blastRadius, inside dazeRadius)
+                if (d > blastRadius) {
+                    if (!isShielded && !isImmune && maxDaze > 0) {
+                        const dazeFalloff = Math.max(0, 1.0 - (d / dazeRadius));
+                        const dazeAmt = Math.round(maxDaze * dazeFalloff);
+                        if (dazeAmt > 0) {
+                            if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
+                            else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
+                        }
+                    }
+                    continue;
+                }
+
+                const distRatio = d / blastRadius;
+                const blastAngle = Math.atan2(target.y - y, target.x - x);
+
+                const forceMag = isShielded
+                    ? (420 * powerScale * (1.0 - distRatio) * 0.18)
+                    : (1650 * powerScale * (1.0 - distRatio));
+
+                if (!isImmune) {
+                    target.vx += Math.cos(blastAngle) * forceMag;
+                    target.vy += Math.sin(blastAngle) * forceMag;
+                    if (target.nodes) {
+                        for (let n = 0; n < target.nodes.length; n++) {
+                            target.nodes[n].vx += Math.cos(blastAngle) * forceMag * 0.45;
+                            target.nodes[n].vy += Math.sin(blastAngle) * forceMag * 0.45;
+                        }
+                    }
+                }
+
+                if (isShielded || isImmune) continue;
+
+                if (distRatio < 0.28) {
+                    severWhaleFromBlast(target, 2, blastAngle, forceMag);
+                } else if (distRatio < 0.65) {
+                    const cutIdx = Math.max(3, Math.floor((target.nodes ? target.nodes.length : 6) * 0.52));
+                    severWhaleFromBlast(target, cutIdx, blastAngle, forceMag);
+                } else {
+                    if (target.nodes && target.nodes.length > 6 && Math.random() < 0.40) {
+                        severWhaleFromBlast(target, target.nodes.length - 1, blastAngle, forceMag * 0.6);
+                    } else {
+                        const dazeAmt = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius)));
+                        if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
+                        else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
+                    }
+                }
+            }
+        }
+
+        // 6. Blast Knockback Impulse on Severed Ragdolls & Sinking Carcasses
+        if (typeof ragdollPieces !== 'undefined' && ragdollPieces && ragdollPieces.length > 0) {
+            for (let r = 0; r < ragdollPieces.length; r++) {
+                const piece = ragdollPieces[r];
+                if (!piece || !piece.nodes || piece.nodes.length === 0) continue;
+                const centerNode = piece.nodes[Math.floor(piece.nodes.length * 0.5)] || piece.nodes[0];
+                const rdx = centerNode.x - x;
+                const rdy = centerNode.y - y;
+                const d = Math.hypot(rdx, rdy);
+                if (d > blastRadius) continue;
+
+                const isShielded = checkObstacleShielding(x, y, centerNode.x, centerNode.y);
+                const distRatio = d / blastRadius;
+                const forceMag = isShielded
+                    ? (350 * powerScale * (1.0 - distRatio) * 0.20)
+                    : (1450 * powerScale * (1.0 - distRatio));
+                const blastAngle = Math.atan2(rdy, rdx);
+                const fx = Math.cos(blastAngle) * forceMag;
+                const fy = Math.sin(blastAngle) * forceMag;
+
+                for (let n = 0; n < piece.nodes.length; n++) {
+                    const node = piece.nodes[n];
+                    node.vx = (node.vx || 0) + fx * (0.85 + Math.random() * 0.3);
+                    node.vy = (node.vy || 0) + fy * (0.85 + Math.random() * 0.3);
+                }
+                piece.angularVel = (piece.angularVel || 0) + (Math.random() - 0.5) * 8.0 * powerScale;
+            }
+        }
+
+        // 7. Blast Shockwave Scatter on XP Orbs
+        if (typeof xpOrbs !== 'undefined' && xpOrbs && xpOrbs.length > 0) {
+            for (let o = 0; o < xpOrbs.length; o++) {
+                const orb = xpOrbs[o];
+                if (!orb || orb.life <= 0) continue;
+                const odx = orb.x - x;
+                const ody = orb.y - y;
+                const d = Math.hypot(odx, ody);
+                if (d > blastRadius) continue;
+
+                const isShielded = checkObstacleShielding(x, y, orb.x, orb.y);
+                const distRatio = d / blastRadius;
+                const forceMag = isShielded
+                    ? (280 * powerScale * (1.0 - distRatio) * 0.20)
+                    : (1200 * powerScale * (1.0 - distRatio));
+                const blastAngle = Math.atan2(ody, odx);
+                orb.vx = (orb.vx || 0) + Math.cos(blastAngle) * forceMag;
+                orb.vy = (orb.vy || 0) + Math.sin(blastAngle) * forceMag;
+                orb.spreadTimer = Math.max(orb.spreadTimer || 0, 1.8);
+                orb.clumpTimer = 0;
+            }
+        }
+
+        // 8. Blast Force, Harm & Lethal Severance Physics on Fauna (Fish, Crabs, Squids)
+        if ((typeof faunaEnabled === 'undefined' || (faunaEnabled && faunaFishEnabled)) && typeof envFish !== 'undefined' && envFish && envFish.length > 0) {
+            for (let f = envFish.length - 1; f >= 0; f--) {
+                const fish = envFish[f];
+                if (!fish || fish.isDead || !fish.spine || fish.spine.length === 0) continue;
+                const head = fish.spine[0];
+                const fdx = head.x - x;
+                const fdy = head.y - y;
+                const d = Math.hypot(fdx, fdy);
+                if (d > blastRadius) continue;
+                const isShielded = checkObstacleShielding(x, y, head.x, head.y);
+                const distRatio = d / blastRadius;
+                const blastAngle = Math.atan2(fdy, fdx);
+                const forceMag = isShielded ? (420 * powerScale * (1.0 - distRatio) * 0.18) : (1650 * powerScale * (1.0 - distRatio));
+                if (!isShielded && distRatio < 0.65 && typeof sliceFishWithTusk === 'function') {
+                    sliceFishWithTusk(fish, { angle: blastAngle, isBlastAttacker: true, blastForce: forceMag }, 1);
+                } else {
+                    const fKx = Math.cos(blastAngle) * forceMag;
+                    const fKy = Math.sin(blastAngle) * forceMag;
+                    fish.x += fKx * 0.12;
+                    fish.y += fKy * 0.12;
+                    head.x += fKx * 0.12;
+                    head.y += fKy * 0.12;
+                    fish.targetAngle = blastAngle;
+                    fish.angle = blastAngle;
+                    fish.frightIntensity = 1.0;
+                    fish.currSpeed = Math.max(fish.currSpeed || 0, forceMag * 0.95);
+                    fish.wiggleRate = 24.0;
+                }
+            }
+        }
+
+        if ((typeof faunaEnabled === 'undefined' || (faunaEnabled && faunaCrabsEnabled)) && typeof envCrabs !== 'undefined' && envCrabs && envCrabs.length > 0) {
+            for (let c = envCrabs.length - 1; c >= 0; c--) {
+                const crab = envCrabs[c];
+                if (!crab) continue;
+                const cdx = crab.x - x;
+                const cdy = crab.y - y;
+                const d = Math.hypot(cdx, cdy);
+                if (d > blastRadius) continue;
+                const isShielded = checkObstacleShielding(x, y, crab.x, crab.y);
+                const distRatio = d / blastRadius;
+                const blastAngle = Math.atan2(cdy, cdx);
+                const forceMag = isShielded ? (420 * powerScale * (1.0 - distRatio) * 0.18) : (1650 * powerScale * (1.0 - distRatio));
+                if (!isShielded && distRatio < 0.65 && typeof sliceCrabWithTusk === 'function') {
+                    sliceCrabWithTusk(crab, { angle: blastAngle, isBlastAttacker: true, blastForce: forceMag });
+                } else {
+                    crab.vx = (crab.vx || 0) + Math.cos(blastAngle) * forceMag;
+                    crab.vy = (crab.vy || 0) + Math.sin(blastAngle) * forceMag;
+                    crab.panicTimer = 3.2;
+                    crab.isWalking = true;
+                }
+            }
+        }
+
+        if ((typeof faunaEnabled === 'undefined' || (faunaEnabled && faunaSquidsEnabled)) && typeof envSquids !== 'undefined' && envSquids && envSquids.length > 0) {
+            for (let s = envSquids.length - 1; s >= 0; s--) {
+                const squid = envSquids[s];
+                if (!squid || squid.isDead) continue;
+                const sdx = squid.x - x;
+                const sdy = squid.y - y;
+                const d = Math.hypot(sdx, sdy);
+                if (d > blastRadius) continue;
+                const isShielded = checkObstacleShielding(x, y, squid.x, squid.y);
+                const distRatio = d / blastRadius;
+                const blastAngle = Math.atan2(sdy, sdx);
+                const forceMag = isShielded ? (420 * powerScale * (1.0 - distRatio) * 0.18) : (1650 * powerScale * (1.0 - distRatio));
+                if (!isShielded && distRatio < 0.60 && typeof killSquidWithTusk === 'function') {
+                    killSquidWithTusk(squid, { angle: blastAngle, isBlastAttacker: true, blastForce: forceMag });
+                } else {
+                    squid.vx = (squid.vx || 0) + Math.cos(blastAngle) * forceMag * 0.75;
+                    squid.vy = (squid.vy || 0) + Math.sin(blastAngle) * forceMag * 0.75;
+                    squid.frightIntensity = 1.0;
+                }
+            }
+        }
+
+        return { blastRadius, powerScale };
+    }
+
     // Helper: Interpolate between two RGB colors (0..1)
     function lerpRgbColor(r1, g1, b1, r2, g2, b2, t) {
         const r = Math.round(r1 + (r2 - r1) * t);
@@ -415,5 +712,5 @@
         const b = Math.round(b1 + (b2 - b1) * t);
         return `rgb(${r}, ${g}, ${b})`;
     }
-    return { getCapsulePoints, checkObstacleShielding, severWhaleFromBlast, NavalExplosionFX, lerpRgbColor };
+    return { getCapsulePoints, checkObstacleShielding, severWhaleFromBlast, executeNavalMineBlast, NavalExplosionFX, lerpRgbColor };
 }));

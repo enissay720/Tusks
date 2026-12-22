@@ -160,7 +160,8 @@
             'obstacles.js',
             'mineralDeposit.js',
             '@naval',
-            '@dodgeball'
+            '@dodgeball',
+            'grabbable_items.js'
         );
         if (includeRapier) {
             tokens.push('lib/rapier2d.js', 'rapier_rope.js');
@@ -221,6 +222,7 @@
             '@projectiles',
             '@naval',
             '@dodgeball',
+            'grabbable_items.js',
             '@aiDodgeball',
             'obstacles.js',
             '@environment',
@@ -255,6 +257,7 @@
             '@naval',
             '@dodgeball',
             'rapier_rope.js',
+            'grabbable_items.js',
             '@projectiles',
             'ai/aiDodging.js',
             'ai/aiDefault.js',

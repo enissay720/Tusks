@@ -252,12 +252,72 @@ class Narwhal {
         this.eyeTarget = null;
         this.dodgeballTeammateAlpha = 1.0;
         this.aiAimJitter = 0;
+        this._tuskSwipeTimer = 0;
+        this._tuskSwipeDuration = 0;
+        this._tuskSwipePhase = 0;
+        this._tuskSwipeFreq = 11.5;
+        this._tuskSwipeAmp = 0.90;
+        this._tuskSwipeDir = 1;
+        this._tuskSwipeCooldown = 0.4 + Math.random() * 0.8;
+        this._tuskSwipeCrampedCheckTimer = 0;
+        this._acroType = null;      // null | 'BARREL_ROLL' | 'SPIN_PIROUETTE' | 'CORKSCREW_FEINT' | 'WHIP_BACKFLIP'
+        this._acroTimer = 0;
+        this._acroDuration = 0;
+        this._acroCooldown = 0.8 + Math.random() * 1.4;
+        this._acroSide = (Math.random() < 0.5) ? -1 : 1;
+        this._acroBaseAngle = this.angle;
+        this._acroRollVisual = 0;   // 0..1 visual roll/flip progress
+        this._aiConcussTarget = null;
+        this._aiConcussFollowupsLeft = 0;
+        this._aiConcussWindowTimer = 0;
         this.dashWindupTimer = 0;
+        this.dashWindupDuration = 0;
         this.dashLockedHeading = 0;
         this.retractWindupTimer = 0;
+        this.retractWindupDuration = 0;
         this.retractLockedHeading = 0;
+        this.dashTelegraphType = 'none'; // 'none' | 'forward' | 'reverse' | 'sideways'
+        this.dashTelegraphSide = 0;      // -1 (left) | 0 | 1 (right)
+        this.dashTelegraphProgress = 0;  // 0..1 windup continuum
+        this._pendingDashDirX = 0;
+        this._pendingDashDirY = 0;
+        this._hasPendingDashDir = false;
+        this.dazeValue = 0;
+        this.dazeHoldTimer = 0;
+        this.dazeEyeClosure = 0; // 0 = open (<30%), 0..1 = squinting (30..80%), 1 = closed (>=80%)
+        this.isDazedFaceActive = false;
+        this.isAiDazeLocked = false;
+        this.aiToneLossTimer = 0; // >0 when hit with >=40 daze: AI loses muscle tone & stops inputting movement for 0.4..0.8s
         this.disorientTimer = 0;
         this.dazeEffectFadeTimer = 0;
+        this.baseMistakeChance = 0.08;
+        this.aiMistakeChanceBonus = 0;
+        this.aiEffectiveMistakeChance = 0.08;
+        this.aiReactionTimeBase = 0.16 + Math.random() * 0.16; // 160-320ms
+        this.aiAttentionCap = 3;
+        this._aiSimTime = 0;
+        this._aiReactionReadyAt = 0;
+        this._aiHesitationTimer = 0;
+        this._aiMistakeCooldown = 0;
+        this._aiMistakeActive = null;
+        this._aiMistakeTimer = 0;
+        this._aiMistakeAngleOffset = 0;
+        this._aiLastMistakeType = null;
+        this._aiLastThreatRef = null;
+        this._aiLastThreatDash = false;
+        this._aiLastThreatVx = 0;
+        this._aiLastThreatVy = 0;
+        this._aiPerceivedTargetRef = null;
+        this._aiPerceivedTargetX = 0;
+        this._aiPerceivedTargetY = 0;
+        this._aiPerceivedTargetVx = 0;
+        this._aiPerceivedTargetVy = 0;
+        this._aiPerceivedRefreshAt = 0;
+        this._aiSparState = 'SPACING'; // 'SPACING' | 'PROBE' | 'SIDEDASH' | 'BACKSTRAFE' | 'DISENGAGE'
+        this._aiSparTimer = 0;
+        this._aiSparSide = (Math.random() < 0.5) ? -1 : 1;
+        this._aiSparFeintPhase = Math.random() * Math.PI * 2;
+        this._aiLastDashWindupAt = -99;
         this.inkDisorientCooldown = 0;
         this.bumpMemoryTimer = 0;
         this.lastBumpedEntity = null;
@@ -314,6 +374,22 @@ class Narwhal {
         this.dodgeballThrowAnimDuration = 0.55;
         this.dodgeballThrowAnimStrength = 0.0;
 
+        // Modular grabbable item state (Mini Mine, future throwables)
+        this.heldItem = null;
+        this.heldItemFlipper = null; // 'left' | 'right'
+        this.heldItemGrabAnim = 0.0;
+        this.heldItemThrowAnim = 0.0;
+        this.heldItemThrowFlipper = null;
+        this.heldItemThrowAnimTimer = 0.0;
+        this.heldItemThrowAnimDuration = 0.55;
+        this.heldItemThrowAnimStrength = 0.0;
+        this.heldItemCharge = 0.0;
+        this.lastThrownItem = null;
+        this._prevItemGrabDown = false;
+        this._prevLmbGrabDown = false;
+        this._prevRtGrabDown = false;
+        this._heldItemInputSource = null;
+
         this.nodes = [];
         this.updateStats(false);
         if (!this.nodes || this.nodes.length === 0) {
@@ -341,6 +417,9 @@ class Narwhal {
         if (this.isDead) {
             this.dodgeballThrowAnimTimer = 0.0;
             this.dodgeballThrowAnimStrength = 0.0;
+            this.heldItemThrowAnimTimer = 0.0;
+            this.heldItemThrowAnimStrength = 0.0;
+            this.heldItemThrowFlipper = null;
             const targetRest = 1.57;
             this.finVelLeft = (this.finVelLeft || 0) + (targetRest - this.finAngleLeft) * 45 * dt - (this.finVelLeft || 0) * 12 * dt;
             this.finAngleLeft = (this.finAngleLeft || 0) + this.finVelLeft * dt;
@@ -546,13 +625,171 @@ class Narwhal {
             }
         }
 
-        const subSteps = Math.max(1, Math.ceil(dt / 0.016));
+        // Grabbable Item Holding Flipper (tick timers here; apply isolated override AFTER all other animations)
+        if (this.heldItemGrabAnim > 0) {
+            this.heldItemGrabAnim = Math.max(0.0, this.heldItemGrabAnim - dt / 0.24);
+        }
+        if (this.heldItemThrowAnim > 0) {
+            this.heldItemThrowAnim = Math.max(0.0, this.heldItemThrowAnim - dt / 0.30);
+        }
+        let isolatedFinSide = null;
+        let isolatedFinTarget = 1.57;
+        let isolatedSpringK = 420;
+        let isolatedDampingK = 36;
+        if (this.heldItem && this.heldItemFlipper) {
+            const holdCharge = Math.max(0.0, Math.min(0.80, this.heldItem.spinCharge !== undefined ? this.heldItem.spinCharge : (this.heldItemCharge || 0.0)));
+            const normCharge = holdCharge / 0.80;
+            // Starts strictly at T-pose (1.57 rad / 90 deg) and smoothly cocks back purely from charge energy (0..max 0.80)
+            isolatedFinSide = this.heldItemFlipper;
+            isolatedFinTarget = 1.57 - normCharge * 1.08;
+            isolatedSpringK = 460;
+            isolatedDampingK = 42;
+        } else if (this.isPlayer && !this.heldDodgeball && !(this.heldItemThrowAnimTimer > 0)
+            && typeof globalThis !== 'undefined' && globalThis.activeGrabCandidate
+            && globalThis.activeGrabCandidate.state === 'idle_world'
+            && globalThis.activeGrabCandidate.isGrabCandidate
+            && (globalThis.activeGrabCandidate.promptAlpha || 0) > 0.02
+            && typeof getWhaleFlipperWorldPos === 'function') {
+            // Reach closest flipper out toward the grabbable item while its RT / LMB prompt is rendered
+            const cand = globalThis.activeGrabCandidate;
+            const lPos = getWhaleFlipperWorldPos(this, 'left');
+            const rPos = getWhaleFlipperWorldPos(this, 'right');
+            const dL = Math.hypot(cand.x - lPos.x, cand.y - lPos.y);
+            const dR = Math.hypot(cand.x - rPos.x, cand.y - rPos.y);
+            const reachSide = (dL <= dR) ? 'left' : 'right';
+            const sideSign = reachSide === 'left' ? -1 : 1;
+            const sock = reachSide === 'left' ? lPos : rPos;
+            const toX = cand.x - sock.sockX;
+            const toY = cand.y - sock.sockY;
+            const toLen = Math.hypot(toX, toY) || 1;
+            const fx = Math.cos(this.angle || 0), fy = Math.sin(this.angle || 0);
+            const sNx = -fy * sideSign, sNy = fx * sideSign;
+            const backComp = -(toX / toLen) * fx - (toY / toLen) * fy;
+            const latComp = Math.max(0.05, (toX / toLen) * sNx + (toY / toLen) * sNy);
+            const desiredFinAng = Math.atan2(latComp, backComp);
+            isolatedFinSide = reachSide;
+            isolatedFinTarget = Math.max(0.44, Math.min(2.70, desiredFinAng));
+            isolatedSpringK = 360;
+            isolatedDampingK = 32;
+        } else if (this.heldItemThrowAnimTimer > 0 && this.heldItemThrowFlipper) {
+            const animDuration = this.heldItemThrowAnimDuration || 0.55;
+            const strength = Math.max(0.0, Math.min(1.0, this.heldItemThrowAnimStrength || 0.0));
+            const elapsed = Math.max(0.0, animDuration - this.heldItemThrowAnimTimer);
+            const p = Math.max(0.0, Math.min(1.0, elapsed / animDuration));
+
+            this.heldItemThrowAnimTimer = Math.max(0.0, this.heldItemThrowAnimTimer - dt);
+            if (this.heldItemThrowAnimTimer <= 0.0) {
+                this.heldItemThrowAnimStrength = 0.0;
+            }
+
+            if (strength > 0.001) {
+                const startCock = 1.57 - strength * 1.08;
+                const forwardPeak = 1.57 + strength * 1.12;
+                const followSweep = 1.57 - strength * 0.90;
+                const baseOther = (this.heldItemThrowFlipper === 'left') ? targetL : targetR;
+                let throwAngle = 1.57;
+                if (p < 0.22) {
+                    const u = p / 0.22;
+                    const easeOut = 1.0 - Math.pow(1.0 - u, 3);
+                    throwAngle = startCock + (forwardPeak - startCock) * easeOut;
+                } else if (p < 0.58) {
+                    const u = (p - 0.22) / 0.36;
+                    const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
+                    throwAngle = forwardPeak + (followSweep - forwardPeak) * smooth;
+                } else {
+                    const u = (p - 0.58) / 0.42;
+                    const smooth = u * u * (3.0 - 2.0 * u);
+                    throwAngle = followSweep + (baseOther - followSweep) * smooth;
+                }
+                isolatedFinSide = this.heldItemThrowFlipper;
+                isolatedFinTarget = throwAngle;
+                isolatedSpringK = p < 0.58 ? 420 : 260;
+                isolatedDampingK = p < 0.58 ? 28 : 22;
+            }
+            if (this.heldItemThrowAnimTimer <= 0.0) {
+                this.heldItemThrowFlipper = null;
+            }
+        }
+
+        // Diegetic Pre-Dash Telegraph Flipper Sweep (single smoothstep continuum 0..1)
+        const telType = this.dashTelegraphType;
+        const telProg = Math.max(0.0, Math.min(1.0, Number(this.dashTelegraphProgress) || 0.0));
+        if (telType && telType !== 'none' && telProg > 0.001) {
+            const ease = telProg * telProg * (3.0 - 2.0 * telProg);
+            let goalL = 1.57;
+            let goalR = 1.57;
+            if (telType === 'forward') {
+                // Both flippers sweep outward and angle forward toward the tusk
+                goalL = 2.42;
+                goalR = 2.42;
+            } else if (telType === 'reverse') {
+                // Both flippers animate in the opposite direction (swept back toward tail)
+                goalL = 0.70;
+                goalR = 0.70;
+            } else if (telType === 'sideways') {
+                // Asymmetric sweep: lead-side flipper flares forward/out; trailing flipper tucks back
+                const side = (this.dashTelegraphSide >= 0) ? 1 : -1;
+                if (side > 0) {
+                    goalR = 2.38;
+                    goalL = 0.80;
+                } else {
+                    goalL = 2.38;
+                    goalR = 0.80;
+                }
+            }
+            targetL = targetL * (1.0 - ease) + goalL * ease;
+            targetR = targetR * (1.0 - ease) + goalR * ease;
+            springK = Math.max(springK, 920);
+            dampingK = Math.max(dampingK, 52);
+        }
+
+        // Acrobatic Flipper Banking / Whip (when not overridden by dash telegraph)
+        const acroType = (!this.isDead && this._acroType) ? this._acroType : null;
+        const acroProg = Math.max(0.0, Math.min(1.0, Number(this._acroRollVisual) || 0.0));
+        if (acroType && !(telType && telType !== 'none' && telProg > 0.001)) {
+            const acroWave = Math.sin(acroProg * Math.PI);
+            if (acroType === 'BARREL_ROLL') {
+                const bank = (this._acroSide >= 0 ? 1 : -1) * Math.sin(acroProg * Math.PI * 2.0) * 0.72;
+                targetL = 1.57 + bank;
+                targetR = 1.57 - bank;
+                springK = Math.max(springK, 420);
+                dampingK = Math.max(dampingK, 26);
+            } else if (acroType === 'SPIN_PIROUETTE') {
+                const side = (this._acroSide >= 0 ? 1 : -1);
+                targetL = 1.57 + side * 0.75 * acroWave;
+                targetR = 1.57 - side * 0.75 * acroWave;
+                springK = Math.max(springK, 380);
+                dampingK = Math.max(dampingK, 24);
+            } else if (acroType === 'CORKSCREW_FEINT') {
+                const weave = Math.sin(acroProg * Math.PI * 3.0) * 0.52;
+                targetL = 1.57 + weave;
+                targetR = 1.57 - weave;
+                springK = Math.max(springK, 320);
+                dampingK = Math.max(dampingK, 22);
+            } else if (acroType === 'WHIP_BACKFLIP') {
+                const tuck = 0.78 * acroWave;
+                targetL = 1.57 + tuck;
+                targetR = 1.57 + tuck;
+                springK = Math.max(springK, 400);
+                dampingK = Math.max(dampingK, 26);
+            }
+        }
+
+        const springKL = (isolatedFinSide === 'left') ? isolatedSpringK : springK;
+        const dampingKL = (isolatedFinSide === 'left') ? isolatedDampingK : dampingK;
+        const springKR = (isolatedFinSide === 'right') ? isolatedSpringK : springK;
+        const dampingKR = (isolatedFinSide === 'right') ? isolatedDampingK : dampingK;
+        if (isolatedFinSide === 'left') targetL = isolatedFinTarget;
+        else if (isolatedFinSide === 'right') targetR = isolatedFinTarget;
+
+        const stepCap = (telType && telType !== 'none' && telProg > 0.001) ? 0.008 : 0.016;
+        const subSteps = Math.max(1, Math.ceil(dt / stepCap));
         const subDt = dt / subSteps;
         for (let s = 0; s < subSteps; s++) {
-            this.finVelLeft = (this.finVelLeft || 0) + (targetL - this.finAngleLeft) * springK * subDt - (this.finVelLeft || 0) * dampingK * subDt;
+            this.finVelLeft = (this.finVelLeft || 0) + (targetL - this.finAngleLeft) * springKL * subDt - (this.finVelLeft || 0) * dampingKL * subDt;
             this.finAngleLeft = (this.finAngleLeft || 0) + this.finVelLeft * subDt;
 
-            this.finVelRight = (this.finVelRight || 0) + (targetR - this.finAngleRight) * springK * subDt - (this.finVelRight || 0) * dampingK * subDt;
+            this.finVelRight = (this.finVelRight || 0) + (targetR - this.finAngleRight) * springKR * subDt - (this.finVelRight || 0) * dampingKR * subDt;
             this.finAngleRight = (this.finAngleRight || 0) + this.finVelRight * subDt;
         }
 
@@ -562,13 +799,167 @@ class Narwhal {
     }
 
     /**
-     * Global daze visual/audio strength (0..1): 1.0 while disorientTimer > 0,
-     * fading smoothly to 0.0 over 1.0 second starting when disorientTimer ends.
+     * Computes bonus AI mistake probability from the 0..100 daze continuum:
+     * +0.2% (+0.002) per 1 point of dazeValue.
+     */
+    getAiMistakeChanceBonus() {
+        const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+        return daze * 0.002;
+    }
+
+    /**
+     * Effective AI mistake chance clamped strictly to [0, 1]:
+     * clamp(baseMistakeChance + dazeValue * 0.002, 0, 1).
+     */
+    getEffectiveAiMistakeChance(baseChance) {
+        const base = (typeof baseChance === 'number' && Number.isFinite(baseChance))
+            ? baseChance
+            : ((typeof this.baseMistakeChance === 'number' && Number.isFinite(this.baseMistakeChance)) ? this.baseMistakeChance : 0.08);
+        return Math.max(0, Math.min(1, base + this.getAiMistakeChanceBonus()));
+    }
+
+    /**
+     * Clears all diegetic pre-dash telegraph state.
+     */
+    clearDashTelegraph() {
+        this.dashTelegraphType = 'none';
+        this.dashTelegraphSide = 0;
+        this.dashTelegraphProgress = 0;
+        this._pendingDashDirX = 0;
+        this._pendingDashDirY = 0;
+        this._hasPendingDashDir = false;
+    }
+
+    /**
+     * Keeps derived daze threshold flags synchronized with dazeValue:
+     * - isDazedFaceActive: true when dazeValue >= 50 (clears when < 50)
+     * - isAiDazeLocked: true for AI whales strictly while aiToneLossTimer > 0 (triggered by any hit dealing >= 40 daze)
+     * - aiMistakeChanceBonus: dazeValue * 0.002 (+0.2% per daze point)
+     */
+    _syncDazeFlags() {
+        if (this.isDead) {
+            this.isDazedFaceActive = false;
+            this.isAiDazeLocked = false;
+            this.aiToneLossTimer = 0;
+            this.aiMistakeChanceBonus = 0;
+            this.aiEffectiveMistakeChance = Math.max(0, Math.min(1, Number(this.baseMistakeChance) || 0.08));
+            return;
+        }
+        const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+        this.dazeValue = daze;
+        this.isDazedFaceActive = (daze >= 50);
+        this.isAiDazeLocked = (!this.isPlayer && (this.aiToneLossTimer || 0) > 0);
+        this.aiMistakeChanceBonus = daze * 0.002;
+        this.aiEffectiveMistakeChance = this.getEffectiveAiMistakeChance();
+    }
+
+    /**
+     * Adds daze to the [0, 100] continuum and extends the hold timer:
+     * Baseline 1.0s at dazeValue <= 10, plus 0.15s per 10 points above 10, capped at 80 (2.05s max).
+     * Any single hit dealing >= 40 daze causes AI whales to lose all tone for 0.4s..0.8s.
+     */
+    addDaze(amount) {
+        if (this.isDead) return 0;
+        const delta = Number(amount) || 0;
+        if (delta <= 0) {
+            this._syncDazeFlags();
+            return this.dazeValue;
+        }
+        const prev = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+        const next = Math.max(0, Math.min(100, prev + delta));
+        this.dazeValue = next;
+        const holdBasis = Math.min(80, next);
+        let holdDuration = 1.0 + Math.max(0, (holdBasis - 10) / 10) * 0.15;
+        if (next > 50) {
+            holdDuration *= 0.85; // 15% shorter hold timer before daze regresses above 50
+        }
+        this.dazeHoldTimer = Math.max(this.dazeHoldTimer || 0, holdDuration);
+        if (!this.isPlayer && delta >= 40) {
+            const toneLossDur = 0.4 + Math.random() * 0.4;
+            this.aiToneLossTimer = Math.max(this.aiToneLossTimer || 0, toneLossDur);
+            this.dashWindupTimer = 0;
+            this.retractWindupTimer = 0;
+            if (typeof this.clearDashTelegraph === 'function') this.clearDashTelegraph();
+        }
+        if (next >= 80) {
+            this.dazeEyeClosure = 1.0;
+        }
+        this._syncDazeFlags();
+        this.dazeEffectFadeTimer = next / 100.0;
+        return next;
+    }
+
+    /**
+     * Applies hit-sourced daze with the global 20% reduction (x0.80).
+     */
+    addDazeHit(amount) {
+        return this.addDaze((Number(amount) || 0) * 0.80);
+    }
+
+    /**
+     * Advances daze hold timer and continuum decay (10 points per 0.7s after hold expires).
+     */
+    updateDaze(dt) {
+        const stepDt = (dt > 0) ? dt : 0;
+        if (this.isDead) {
+            this.clearDaze();
+            return;
+        }
+        const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+        this.dazeValue = daze;
+        if (this.dazeHoldTimer > 0) {
+            this.dazeHoldTimer = Math.max(0, this.dazeHoldTimer - stepDt);
+        } else if (daze > 0) {
+            this.dazeValue = Math.max(0, daze - (10.0 / 0.7) * stepDt);
+        }
+        if (this.aiToneLossTimer > 0) {
+            this.aiToneLossTimer = Math.max(0, this.aiToneLossTimer - stepDt);
+        }
+        this._syncDazeFlags();
+        // Smooth daze eyelid continuum:
+        //   < 30%  : open (0.0)
+        //   30-80% : progressive squint (0..1)
+        //   >= 80% : fully closed (1.0)
+        //   falling under 80% : eyes reopen slowly (0.45 / sec)
+        const effDaze = this.dazeValue;
+        const targetClosure = (effDaze >= 80) ? 1.0 : (effDaze <= 30 ? 0.0 : (effDaze - 30.0) / 50.0);
+        const curClosure = Math.max(0.0, Math.min(1.0, Number(this.dazeEyeClosure) || 0.0));
+        if (effDaze >= 80) {
+            this.dazeEyeClosure = 1.0;
+        } else if (targetClosure > curClosure) {
+            this.dazeEyeClosure = Math.min(targetClosure, curClosure + stepDt * 3.5);
+        } else if (targetClosure < curClosure) {
+            this.dazeEyeClosure = Math.max(targetClosure, curClosure - stepDt * 0.45);
+        } else {
+            this.dazeEyeClosure = targetClosure;
+        }
+        this.dazeEffectFadeTimer = this.getDazeEffectStrength();
+        this.disorientTimer = 0;
+    }
+
+    /**
+     * Immediately resets all daze continuum state and threshold flags.
+     */
+    clearDaze() {
+        this.dazeValue = 0;
+        this.dazeHoldTimer = 0;
+        this.dazeEyeClosure = 0;
+        this.isDazedFaceActive = false;
+        this.isAiDazeLocked = false;
+        this.aiToneLossTimer = 0;
+        this.aiMistakeChanceBonus = 0;
+        this.aiEffectiveMistakeChance = Math.max(0, Math.min(1, Number(this.baseMistakeChance) || 0.08));
+        this.disorientTimer = 0;
+        this.dazeEffectFadeTimer = 0;
+    }
+
+    /**
+     * Global daze visual/audio strength (0..1): strictly normalized dazeValue / 100.
      */
     getDazeEffectStrength() {
         if (this.isDead) return 0.0;
-        if (this.disorientTimer > 0) return 1.0;
-        return Math.max(0.0, Math.min(1.0, this.dazeEffectFadeTimer || 0.0));
+        const clamped = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+        return clamped / 100.0;
     }
 
     /**

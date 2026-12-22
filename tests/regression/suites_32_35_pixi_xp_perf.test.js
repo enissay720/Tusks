@@ -45,14 +45,14 @@ function registerSuites(ctx) {
           const testP = new Narwhal(true, 500, 500, 'PenaltyTester', 'DEFAULT', false, 1);
           const normalRegen = testP.getDazedDashRegenMultiplier();
           const normalHealing = testP.getDynamicHealingMultiplier();
-          testP.disorientTimer = 1.0;
+          testP.addDaze(100);
           const dazedRegen = testP.getDazedDashRegenMultiplier();
-          testP.disorientTimer = 0.0;
+          testP.clearDaze();
           testP.maxTargetSegments = 10;
           // Simulate losing 3 body segments
           while (testP.nodes.length > 7) testP.nodes.pop();
           const woundedHealing = testP.getDynamicHealingMultiplier();
-          return (normalRegen === 1.0 && dazedRegen === 0.50 && normalHealing === 1.0 && woundedHealing < 1.0);
+          return (normalRegen === 1.0 && Math.abs(dazedRegen - 0.30) < 0.001 && normalHealing === 1.0 && woundedHealing < 1.0);
         })(),
         dashSquareColorProgression: (() => {
           const testP = new Narwhal(true, 600, 600, 'DashSquareTester', 'DEFAULT', false, 1);

@@ -216,7 +216,18 @@ Narwhal.prototype.applyIdleMineAvoidance = function() {
 }
 
 Narwhal.prototype.updateAI = function(dt) {
-    if (this.isNoAI || this.disorientTimer > 0) return;
+    if (this.isNoAI || this.isAiDazeLocked) return;
+
+    // Keep AI humanization & daze mistake scaling synchronized once per tick
+    const stepDt = (dt > 0 && dt < 0.25) ? dt : 0.016;
+    if (typeof this.updateTick !== 'number' || this._aiSimTick !== this.updateTick) {
+        this._aiSimTime = (this._aiSimTime || 0) + stepDt;
+        if (typeof this.updateTick === 'number') this._aiSimTick = this.updateTick;
+    }
+    if (typeof this.getAiMistakeChanceBonus === 'function') {
+        this.aiMistakeChanceBonus = this.getAiMistakeChanceBonus();
+        this.aiEffectiveMistakeChance = this.getEffectiveAiMistakeChance();
+    }
 
     // Dedicated Dodgeball AI Hook
     const isDodgeballBot = (this.isDodgeballAI !== false) && (
@@ -517,7 +528,8 @@ Narwhal.prototype.updateAI = function(dt) {
 
         let candidateWhales = entities;
         if ((this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER') && typeof AIDefault !== 'undefined') {
-            candidateWhales = AIDefault.getTrackedThreats(this, entities, 3);
+            const cap = (typeof this.aiAttentionCap === 'number' && this.aiAttentionCap > 0) ? this.aiAttentionCap : 3;
+            candidateWhales = AIDefault.getTrackedThreats(this, entities, cap);
         }
 
         const bx = this.x, by = this.y;
@@ -555,6 +567,12 @@ Narwhal.prototype.updateAI = function(dt) {
             const d = dist(bx, by, other.x, other.y);
             let score = 1000 - d;
             if (other.isPlayer) score += 150;
+            // Opportunistically notice and prioritize any nearby dazed whale (even dazed by another source)
+            if (!this.isZombie && (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER')) {
+                const od = Math.max(0, Math.min(100, Number(other.dazeValue) || 0));
+                if (od >= 80 || other.isAiDazeLocked) score += 360;
+                else if (other.isDazedFaceActive || od >= 30) score += 240;
+            }
             if (hasPlayerFriendlyBoost && distSq(other.x, other.y, player.x, player.y) < 250000) {
                 score += 250;
             }
@@ -710,8 +728,9 @@ Narwhal.prototype.updateAI = function(dt) {
             const directAngleToEnemy = angleBetween(this.x, this.y, this.aiTarget.x, this.aiTarget.y);
             const facingDiff = Math.abs(normalizeAngle(this.angle - this.aiTarget.angle));
             const isHeadOnClosing = facingDiff > (135 * Math.PI / 180) && d < 320;
+            const isDefaultAi = (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER');
 
-            if (isHeadOnClosing && !this.aiTarget.isMothership) {
+            if (isHeadOnClosing && !isDefaultAi && !this.aiTarget.isMothership && (this._tuskSwipeTimer || 0) <= 0) {
                 const divertSide = (Math.sin(this.swimPhase) >= 0 ? 1 : -1) * 1.15;
                 this.targetAngle = directAngleToEnemy + divertSide;
             } else if (this.isRobo) {

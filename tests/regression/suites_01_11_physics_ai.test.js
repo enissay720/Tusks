@@ -401,6 +401,7 @@ function registerSuites(ctx) {
       target.angle = Math.PI; // pointing left toward flanker
       flanker.aiTarget = target;
       flanker.aiState = 1; // Combat state
+      flanker._aiMistakeCooldown = 5.0; // keep deterministic test free of random mistake rolls
       const directAngle = 0;
       const approachDist = 300;
       if (typeof AIFlanker !== 'undefined' && AIFlanker.updateCombatTactics) {
@@ -420,16 +421,63 @@ function registerSuites(ctx) {
       const expectedFallDuration = Math.max(0.6, Math.min(3.2, testPart.life * 0.35)); // 4.0 * 0.35 = 1.4s
       const fallDurationMatches = Math.abs(testPart.fallDuration - expectedFallDuration) < 0.001;
 
-      // Verify doubled friction factor:
+      // Verify living-whale exponential water drag parity + passive ragdoll flipper physics:
       const initialVx = 100;
       for (let n of testPart.nodes) { n.vx = initialVx; n.vy = 0; }
       testPart.angularVel = 10.0;
       const initialAngVel = 10.0;
       const dtFriction = 0.05;
       testPart.update(dtFriction);
-      const expectedDamp = Math.max(0, 1 - globalFriction * dtFriction * 18.0);
+      const expectedDamp = Math.exp(-globalFriction * dtFriction * 42);
       const frictionMatches = Math.abs(testPart.angularVel - (initialAngVel * expectedDamp)) < 0.001 &&
                               Math.abs(testPart.nodes[0].vx - (initialVx * expectedDamp)) < 0.01;
+
+      // Verify ragdoll flippers respond dynamically to velocity/spin drag and stay within living-whale clamps
+      const finRag = new SeveredPart(
+        [{ x: 1000, y: 1000, radius: 14, angle: 0 }, { x: 989, y: 1000, radius: 13, angle: 0 }, { x: 978, y: 1000, radius: 12, angle: 0 }],
+        '#1e88e5', { x: 450, y: 0 }, 0, true, false, 42, 28, false, false, '', 10.9, false, null,
+        { finAngleLeft: 1.57, finAngleRight: 1.57, finVelLeft: 0, finVelRight: 0 }, true, false, 1
+      );
+      for (let n of finRag.nodes) { n.vx = 450; n.vy = 0; }
+      for (let step = 0; step < 12; step++) finRag.update(0.016);
+      const finsSweptBack = (finRag.finAngleLeft < 1.35 && finRag.finAngleRight < 1.35);
+
+      for (let n of finRag.nodes) { n.vx = -450; n.vy = 0; }
+      for (let step = 0; step < 18; step++) finRag.update(0.016);
+      const finsSweptFwdRev = (finRag.finAngleLeft > 1.75 && finRag.finAngleRight > 1.75);
+
+      finRag.finAngleLeft = 1.57; finRag.finAngleRight = 1.57;
+      finRag.finVelLeft = 0; finRag.finVelRight = 0;
+      finRag.angularVel = 5.0;
+      for (let n of finRag.nodes) { n.vx = 0; n.vy = 0; }
+      for (let step = 0; step < 10; step++) finRag.update(0.016);
+      const finsReactToSpin = (finRag.finAngleLeft > finRag.finAngleRight + 0.05) &&
+                              finRag.finAngleLeft >= 0.44 && finRag.finAngleLeft <= 2.70 &&
+                              finRag.finAngleRight >= 0.44 && finRag.finAngleRight <= 2.70;
+      const ragdollFlippersHavePhysics = finsSweptBack && finsSweptFwdRev && finsReactToSpin;
+
+      // Verify cloneVisualVariantForPart copies living whale flipper state to ragdoll
+      const livingSrc = new Narwhal(false, 1200, 1200, 'FinSrc', 'DEFAULT', false, 1);
+      livingSrc.finAngleLeft = 2.15;
+      livingSrc.finAngleRight = 0.95;
+      livingSrc.finVelLeft = 1.2;
+      livingSrc.finVelRight = -0.8;
+      const clonedVar = cloneVisualVariantForPart(livingSrc, true);
+      const clonedPart = new SeveredPart(livingSrc.nodes.slice(0), livingSrc.color, { x: 0, y: 0 }, 0, true, true, 42, 28, false, false, '', 10.9, false, null, clonedVar, true);
+      const ragdollInheritsFins = Math.abs(clonedPart.finAngleLeft - 2.15) < 0.001 &&
+                                  Math.abs(clonedPart.finAngleRight - 0.95) < 0.001 &&
+                                  Math.abs(clonedPart.finVelLeft - 1.2) < 0.001 &&
+                                  Math.abs(clonedPart.finVelRight + 0.8) < 0.001;
+
+      // Verify living-whale speed cap parity
+      const fastRag = new SeveredPart(
+        [{ x: 1500, y: 1500, radius: 14, angle: 0 }, { x: 1489, y: 1500, radius: 13, angle: 0 }],
+        '#ef4444', { x: 5000, y: 0 }, 0, true, false, 42, 28, false, false, '', 10.9, false, null, null, true
+      );
+      for (let n of fastRag.nodes) { n.vx = 5000; n.vy = 0; }
+      fastRag.update(0.016);
+      const expectedCap = advSpeedCap * (typeof globalBaseSpeed !== 'undefined' ? globalBaseSpeed : 1.0);
+      const ragdollSpeedCapped = Math.hypot(fastRag.vx, fastRag.vy) <= expectedCap + 0.01;
 
       // Let remainder of fallDuration pass so ragdoll lands on seabed
       siltParticles = [];
@@ -490,6 +538,9 @@ function registerSuites(ctx) {
         flankerSteeredAway,
         fallDurationMatches,
         frictionMatches,
+        ragdollFlippersHavePhysics,
+        ragdollInheritsFins,
+        ragdollSpeedCapped,
         floorHitConfirmed,
         siltPuffCreated,
         canSenseResult,
@@ -503,7 +554,10 @@ function registerSuites(ctx) {
 
     assert(suite10Tests.flankerAvoidedHeadOn && suite10Tests.flankerSteeredAway, 'Flanker AI detects head-on approach, strafes laterally via decoupled movement, and keeps tusk tracking target');
     assert(suite10Tests.fallDurationMatches, 'Ragdoll fall duration dynamically scales with ragdoll lifetime setting');
-    assert(suite10Tests.frictionMatches, 'Ragdoll physics applies doubled friction damping (18.0x globalFriction)');
+    assert(suite10Tests.frictionMatches, 'Ragdoll physics matches living-whale exponential water drag (exp(-globalFriction * dt * 42))');
+    assert(suite10Tests.ragdollFlippersHavePhysics, 'Ragdoll flippers simulate passive hydrodynamic forward/reverse sweep & spin drag physics');
+    assert(suite10Tests.ragdollInheritsFins, 'Severed ragdolls inherit exact flipper angles & velocities from living whale');
+    assert(suite10Tests.ragdollSpeedCapped, 'Ragdoll velocity respects living-whale advSpeedCap parity');
     assert(suite10Tests.floorHitConfirmed && suite10Tests.siltPuffCreated, 'Ragdoll floor contact triggers seabed impact silt burst');
     assert(suite10Tests.canSenseResult === false, 'Invisible to NPCs setting prevents AI bots from sensing or targeting player');
     assert(suite10Tests.fishSeparated, 'Fish mutual collisions push overlapping fish circles apart');
@@ -561,10 +615,12 @@ function registerSuites(ctx) {
       chargerBot.vx = -800; // charging directly at defender
       chargerBot.vy = 0;
 
-      const dodgeResult = AIDefault.checkDefensiveDodge(defenderBot, 0.016, [chargerBot], { dodgeChance: 1.0 });
+      const dodgeResult = AIDefault.checkDefensiveDodge(defenderBot, 0.016, [chargerBot], { dodgeChance: 1.0, bypassReactionDelay: true, noMistakes: true });
       const executedBackwardsDash = (dodgeResult !== null && dodgeResult.dashed === true);
-      const retractBufferActive = Boolean(defenderBot._hasAdvDashVector === true || defenderBot.retractWindupTimer > 0);
-      defenderBot.update(0.15);
+      const retractBufferActive = Boolean(defenderBot._hasAdvDashVector === true || defenderBot.retractWindupTimer > 0 || defenderBot.dashWindupTimer > 0);
+      for (let step = 0; step < 20 && !(defenderBot.isRetracting || defenderBot.isDashing); step++) {
+        defenderBot.update(0.05);
+      }
       const retractCompleted = Boolean(defenderBot.isRetracting === true || defenderBot.isDashing === true);
 
       // Simple difficulty disables dodging completely

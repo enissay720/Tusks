@@ -453,7 +453,7 @@
                     sp.position.set(drop.x, drop.y);
 
                     const col = hexToNumber(drop.color, 0xef4444);
-                    const alpha = Math.max(0, Math.min(1.0, drop.life / 0.7));
+                    const alpha = Math.max(0, Math.min(1.0, drop.life / 0.7)) * 0.55;
                     sp.alpha = alpha;
                     sp.tint = col;
 
@@ -492,7 +492,7 @@
                         const drop = bloodDroplets[i];
                         if (drop.life <= 0 || drop.x < viewL || drop.x > viewR || drop.y < viewT || drop.y > viewB) continue;
                         const col = hexToNumber(drop.color, 0xef4444);
-                        const alpha = Math.max(0, Math.min(1.0, drop.life / 0.7));
+                        const alpha = Math.max(0, Math.min(1.0, drop.life / 0.7)) * 0.55;
                         this.bloodGraphics.beginFill(col, alpha);
                         this.bloodGraphics.drawCircle(drop.x, drop.y, drop.size);
                         this.bloodGraphics.endFill();

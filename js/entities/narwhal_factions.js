@@ -63,18 +63,18 @@ Narwhal.prototype.getDynamicSpeedTurnMultiplier = function() {
 }
 
 Narwhal.prototype.getDazedMovementMultiplier = function() {
-    if (!(this.disorientTimer > 0)) return 1.0;
-    return (typeof dazedMovementPenaltyMulti !== 'undefined' ? dazedMovementPenaltyMulti : 0.50);
+    const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+    return Math.max(0.0, 1.0 - daze * 0.005);
 }
 
 Narwhal.prototype.getDazedTurnMultiplier = function() {
-    if (!(this.disorientTimer > 0)) return 1.0;
-    return (typeof dazedTurnPenaltyMulti !== 'undefined' ? dazedTurnPenaltyMulti : 0.50);
+    const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+    return Math.max(0.0, 1.0 - daze * 0.005);
 }
 
 Narwhal.prototype.getDazedDashRegenMultiplier = function() {
-    if (!(this.disorientTimer > 0)) return 1.0;
-    return (typeof dazedDashRegenPenaltyMulti !== 'undefined' ? dazedDashRegenPenaltyMulti : 0.50);
+    const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+    return Math.max(0.0, 1.0 - daze * 0.007);
 }
 
 Narwhal.prototype.getDodgeballChargeSpeedMultiplier = function() {

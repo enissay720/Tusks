@@ -80,6 +80,14 @@
         return str + (str - back) * a;
     }
 
+    function getDazePenaltyMultiplier(whaleOrDazeValue) {
+        const raw = (typeof whaleOrDazeValue === 'number')
+            ? whaleOrDazeValue
+            : (whaleOrDazeValue ? (whaleOrDazeValue.dazeValue || 0) : 0);
+        const clamped = Math.max(0, Math.min(100, Number(raw) || 0));
+        return Math.max(0.0, 1.0 - clamped * 0.005);
+    }
+
     function getSwimSpeedMultiplier(alignDot) {
         const strafe = (typeof advSwimStrafeMulti === 'number') ? advSwimStrafeMulti : DEFAULT_SWIM_STRAFE_MULTI;
         const back = (typeof advSwimBacktrackMulti === 'number') ? advSwimBacktrackMulti : DEFAULT_SWIM_BACKTRACK_MULTI;
@@ -228,6 +236,7 @@
         computeAlignmentMultiplier,
         getSwimSpeedMultiplier,
         getDashMultiplier,
+        getDazePenaltyMultiplier,
         resolvePlayerMovementIntent,
         getDashVector
     };

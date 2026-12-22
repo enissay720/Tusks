@@ -621,7 +621,7 @@ function registerTests(ctx) {
             testAssert(sbTusk.state === 'FIRED', 'Speedball stays FIRED when overlapping teammate tusk and held ball');
             testAssert(sbTusk.isSpeedBall === true, 'Speedball keeps speedBall status after passing teammate tusk');
             testAssert(sbTusk.vx > 1900, 'Speedball velocity unaffected by teammate tusk/held ball');
-            testAssert(allyTusk.disorientTimer === 0, 'Teammate is NOT dazed by friendly speedball');
+            testAssert(allyTusk.dazeValue === 0, 'Teammate is NOT dazed by friendly speedball');
             testAssert(allyTusk.heldDodgeball === allyHeld && allyHeld.state === 'CARRIED', 'Teammate keeps held dodgeball intact');
             testAssert(allyTusk.vx === 0 && allyTusk.vy === 0, 'Teammate receives zero tusk impulse from friendly speedball');
 

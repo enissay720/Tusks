@@ -147,6 +147,9 @@
             this.eyeRmbRightTexture = null;
             this.eyeCryTexture = null;
             this.eyeBlinkTexture = null;
+            this.eyeTelegraphFwdTexture = null;
+            this.eyeTelegraphRevTexture = null;
+            this.eyeTelegraphSideTexture = null;
             this.dashFwdTexture = null;
             this.dashRevTexture = null;
             this.roboBlowholeTexture = null;
@@ -684,48 +687,9 @@
                 this._syncAllWhaleDetails(ng, ent, workNodes, tangents, this._leftBorder, this._rightBorder, count, tintNum, shadeAlphas);
             }
 
-            // 7. NPC Dash Direction Arrow Indicator
-            if (!ent.isPlayer && !ent.isMothership && (this.dashFwdTexture || this.dashRevTexture)) {
-                const isReverse = (ent.retractWindupTimer > 0 || ent.isRetracting);
-                const isForward = (ent.dashWindupTimer > 0 || ent.isDashing);
-                if (isReverse || isForward) {
-                    const isAltCol = Boolean(ent.isRobo || ent.isZombie);
-                    const arrowCol = isAltCol ? 0xef4444 : 0xffffff;
-                    const arrowDist = (ent.isHarpoonWhale)
-                        ? (snoutDist + ((ent.harpoon && ent.harpoon.isDocked) ? 54 : 14))
-                        : (snoutDist + tuskLen);
-                    const ax = (head.x - ox) + cosA * (arrowDist - 4);
-                    const ay = (head.y - oy) + sinA * (arrowDist - 4);
-
-                    ng.dashArrow.visible = true;
-                    ng.dashArrow.texture = isReverse ? (this.dashRevTexture || this.dashFwdTexture) : this.dashFwdTexture;
-                    ng.dashArrow.tint = arrowCol;
-                    ng.dashArrow.position.set(ax, ay);
-                    ng.dashArrow.rotation = ent.angle;
-                    ng.dashArrow.scale.set(0.5);
-
-                    if (ng.dashGlowSprite && this.glowDiscTexture) {
-                        ng.dashGlowSprite.visible = true;
-                        ng.dashGlowSprite.tint = arrowCol;
-                        ng.dashGlowSprite.alpha = 0.55;
-                        const gx = ax + cosA * 11.5;
-                        const gy = ay + sinA * 11.5;
-                        if (ng.glowInSharedLayer) {
-                            ng.dashGlowSprite.position.set(ox + gx * total3DScale, oy + gy * total3DScale);
-                            ng.dashGlowSprite.scale.set((28 / 64) * total3DScale);
-                        } else {
-                            ng.dashGlowSprite.position.set(gx, gy);
-                            ng.dashGlowSprite.scale.set(28 / 64);
-                        }
-                    }
-                } else {
-                    ng.dashArrow.visible = false;
-                    if (ng.dashGlowSprite) ng.dashGlowSprite.visible = false;
-                }
-            } else {
-                ng.dashArrow.visible = false;
-                if (ng.dashGlowSprite) ng.dashGlowSprite.visible = false;
-            }
+            // 7. Legacy UI dash direction arrow indicators removed in favor of diegetic eye/flipper telegraphs.
+            if (ng.dashArrow) ng.dashArrow.visible = false;
+            if (ng.dashGlowSprite) ng.dashGlowSprite.visible = false;
 
             if (ng.glowInSharedLayer && ng.stalkGlowSprite && ng.stalkGlowSprite.visible) {
                 ng.stalkGlowSprite.alpha *= alpha;
@@ -739,9 +703,27 @@
                 );
             }
 
+            // Subtle 3D lift & belly-roll highlight shimmer during acrobatic rolls/flips
+            let acroLiftScale = 1.0;
+            if (!ent._isRagdollPiece && ent._acroType && ent._acroRollVisual > 0.001) {
+                const ap = Math.max(0.0, Math.min(1.0, ent._acroRollVisual));
+                const crest = Math.sin(ap * Math.PI);
+                if (ent._acroType === 'BARREL_ROLL') {
+                    acroLiftScale = 1.0 + 0.10 * crest;
+                    const bellyFlash = Math.pow(Math.abs(Math.sin(ap * Math.PI * 2.0)), 1.5) * 0.22;
+                    uCol[0] = Math.min(1.0, uCol[0] + (1.0 - uCol[0]) * bellyFlash);
+                    uCol[1] = Math.min(1.0, uCol[1] + (1.0 - uCol[1]) * bellyFlash);
+                    uCol[2] = Math.min(1.0, uCol[2] + (1.0 - uCol[2]) * bellyFlash);
+                } else if (ent._acroType === 'WHIP_BACKFLIP') {
+                    acroLiftScale = 1.0 + 0.14 * crest;
+                } else if (ent._acroType === 'SPIN_PIROUETTE') {
+                    acroLiftScale = 1.0 + 0.06 * crest;
+                }
+            }
+
             ng.container.visible = true;
             ng.container.position.set(ox, oy);
-            ng.container.scale.set(total3DScale);
+            ng.container.scale.set(total3DScale * acroLiftScale);
             ng.container.alpha = alpha;
 
             // 8. GPU-Matched Tapered Shadow Silhouette
@@ -901,7 +883,9 @@
                 this.shieldAuraTexture, this.bodyStripTexture, this.finFillTexture, this.finRimTexture,
                 this.tuskTexture, this.blowholeTexture, this.eyeWhiteTexture, this.eyePupilTexture,
                 this.eyeDazedTexture, this.eyeAttackTexture, this.eyeNeutralTexture, this.eyeRmbLeftTexture,
-                this.eyeRmbRightTexture, this.eyeCryTexture, this.eyeBlinkTexture, this.dashFwdTexture,
+                this.eyeRmbRightTexture, this.eyeCryTexture, this.eyeBlinkTexture,
+                this.eyeTelegraphFwdTexture, this.eyeTelegraphRevTexture, this.eyeTelegraphSideTexture,
+                this.dashFwdTexture,
                 this.dashRevTexture, this.roboBlowholeTexture, this.zombieBlowholeTexture,
                 this.roboEyeLensTexture, this.zombieEyeDotTexture, this.zombieEyeScratchTexture,
                 this.roboTuskTexture, this.harpoonDockedTexture, this.harpoonEmptyClampTexture,
@@ -932,6 +916,9 @@
             this.eyeRmbRightTexture = null;
             this.eyeCryTexture = null;
             this.eyeBlinkTexture = null;
+            this.eyeTelegraphFwdTexture = null;
+            this.eyeTelegraphRevTexture = null;
+            this.eyeTelegraphSideTexture = null;
             this.dashFwdTexture = null;
             this.dashRevTexture = null;
             this.roboBlowholeTexture = null;

@@ -37,7 +37,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 // Prevent phantom multi-frame re-clash:
                 // 1) while overlapping tusks are already separating from knockback, OR
                 // 2) immediately after one whale was dazed by the pair's recent clash
-                const alreadyDazedPair = (a.disorientTimer > 0 || b.disorientTimer > 0) &&
+                const alreadyDazedPair = ((a.dazeValue || 0) > 0 || (b.dazeValue || 0) > 0) &&
                     (a.tuskClashFxCooldown > 0 && b.tuskClashFxCooldown > 0);
                 if (!a.isDashing && !b.isDashing && (relClosing < -5 || alreadyDazedPair)) {
                     const hasDensitySep = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled);
@@ -73,17 +73,17 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 const toHitBLen = Math.max(0.001, Math.hypot(toHitBX, toHitBY));
                 const towardHitB = (b.vx * toHitBX + b.vy * toHitBY) / toHitBLen;
 
-                // Dazed whales and non-dashing whales moving away from the contact contribute zero offensive speed
-                const effSpeedA = (a.disorientTimer > 0) ? 0 : (a.isDashing ? Math.max(speedA, cutSpeedThresh) : (towardHitA >= -5 ? speedA : 0));
-                const effSpeedB = (b.disorientTimer > 0) ? 0 : (b.isDashing ? Math.max(speedB, cutSpeedThresh) : (towardHitB >= -5 ? speedB : 0));
+                // Daze-locked whales and non-dashing whales moving away from the contact contribute zero offensive speed
+                const effSpeedA = a.isAiDazeLocked ? 0 : (a.isDashing ? Math.max(speedA, cutSpeedThresh) : (towardHitA >= -5 ? speedA : 0));
+                const effSpeedB = b.isAiDazeLocked ? 0 : (b.isDashing ? Math.max(speedB, cutSpeedThresh) : (towardHitB >= -5 ? speedB : 0));
 
                 const hasDensity = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled);
                 const massA = (hasDensity && typeof a.getDensity === 'function') ? a.getDensity() : 1.0;
                 const massB = (hasDensity && typeof b.getDensity === 'function') ? b.getDensity() : 1.0;
 
-                // Dazed whales tumbling from prior knockback do not gain offensive rotational E_k bonus
-                const angVelA = (a.disorientTimer > 0) ? 0 : Math.abs(a.angularVelocity || 0);
-                const angVelB = (b.disorientTimer > 0) ? 0 : Math.abs(b.angularVelocity || 0);
+                // Daze-locked whales tumbling from prior knockback do not gain offensive rotational E_k bonus
+                const angVelA = a.isAiDazeLocked ? 0 : Math.abs(a.angularVelocity || 0);
+                const angVelB = b.isAiDazeLocked ? 0 : Math.abs(b.angularVelocity || 0);
                 const tuskRotForceA = 1.0 + Math.min(2.5, angVelA * ((a.tuskLength || 52) / 52.0) * 0.35);
                 const tuskRotForceB = 1.0 + Math.min(2.5, angVelB * ((b.tuskLength || 52) / 52.0) * 0.35);
 
@@ -194,11 +194,21 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         : (typeof window !== 'undefined' && typeof window.spawnTuskClashStrikeFX === 'function'
                             ? window.spawnTuskClashStrikeFX
                             : (typeof spawnTuskClashStrikeFX === 'function' ? spawnTuskClashStrikeFX : null));
+                    const fnSelectFX = (typeof selectTuskCombatFXType === 'function') ? selectTuskCombatFXType : null;
+                    const fxChoice = fnSelectFX
+                        ? fnSelectFX(dirAX, dirAY, dirBX, dirBY, tuskRotForceA, tuskRotForceB, impactEnergy, cutThreshold)
+                        : { fxType: 'slice', variant: 0, powerScale: Math.max(0.42, Math.min(1.0, impactEnergy / (cutThreshold * 2.6))) };
+                    const clashPowerScale = (fxChoice && typeof fxChoice.powerScale === 'number')
+                        ? fxChoice.powerScale
+                        : Math.max(0.42, Math.min(1.0, impactEnergy / (cutThreshold * 2.6)));
+                    const clashIntensity = (fxChoice && typeof fxChoice.fxIntensity === 'number')
+                        ? fxChoice.fxIntensity
+                        : Math.max(0.0, Math.min(1.0, (clashPowerScale - 0.42) / (1.0 - 0.42)));
+                    const clashDazeGain = (fxChoice && typeof fxChoice.dazeGain === 'number')
+                        ? fxChoice.dazeGain
+                        : ((10 + clashIntensity * 70) * 0.80);
+
                     if (fnClashStrikeFX) {
-                        const fnSelectFX = (typeof selectTuskCombatFXType === 'function') ? selectTuskCombatFXType : null;
-                        const fxChoice = fnSelectFX
-                            ? fnSelectFX(dirAX, dirAY, dirBX, dirBY, tuskRotForceA, tuskRotForceB, impactEnergy, cutThreshold)
-                            : { fxType: 'slice', variant: 0, powerScale: Math.max(0.42, Math.min(1.0, impactEnergy / (cutThreshold * 2.6))) };
 
                         let fxAngle = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI * 0.5;
                         if (fxChoice.fxType === 'bash') {
@@ -222,6 +232,45 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         if (rendererPixi.overlayManager) rendererPixi.overlayManager.triggerShockwave(hit.x, hit.y, 25, 140, 500, 380);
                         if (rendererPixi.particlesManager) rendererPixi.particlesManager.emitSparks(hit.x, hit.y, 16);
                     }
+
+                    // Daze Continuum Resolution (Single-Winner Rule, debounced per clash via canSpawnClashFX):
+                    // Maps normalized tusk clash FX intensity [0, 1] linearly onto [10, 80] daze points.
+                    let dazedWhale = null;
+                    let dazeWinner = null;
+                    if (ekA > ekB) {
+                        dazedWhale = b;
+                        dazeWinner = a;
+                    } else if (ekB > ekA) {
+                        dazedWhale = a;
+                        dazeWinner = b;
+                    } else if (Math.random() < 0.5) {
+                        dazedWhale = a;
+                        dazeWinner = b;
+                    } else {
+                        dazedWhale = b;
+                        dazeWinner = a;
+                    }
+                    if (dazedWhale && typeof dazedWhale.addDaze === 'function') {
+                        dazedWhale.addDaze(clashDazeGain);
+                    }
+                    // Notify Advanced AI winner that it successfully dazed the opponent so it can chain concussive follow-ups before going for the body
+                    if (dazeWinner && !dazeWinner.isPlayer && !dazeWinner.isDead && dazedWhale && !dazedWhale.isDead && dazeWinner.archetype && (dazeWinner.archetype.id === 'DEFAULT' || dazeWinner.archetype.id === 'FLANKER')) {
+                        if (dazeWinner._aiConcussTarget === dazedWhale && (dazeWinner._aiConcussFollowupsLeft || 0) > 0) {
+                            // Landed a follow-up concussive strike! Decrement remaining follow-ups (or go straight for body if target is heavily dazed >= 80 / tone-lost)
+                            dazeWinner._aiConcussFollowupsLeft = (dazedWhale.dazeValue >= 80 || dazedWhale.isAiDazeLocked) ? 0 : Math.max(0, dazeWinner._aiConcussFollowupsLeft - 1);
+                            dazeWinner._aiConcussWindowTimer = dazeWinner._aiConcussFollowupsLeft > 0 ? 2.4 : 0;
+                        } else if ((dazedWhale.dazeValue || 0) >= 80 || dazedWhale.isAiDazeLocked) {
+                            // Target already heavily stunned/closed-eyes: skip extra tusk hits and go straight for the body finish
+                            dazeWinner._aiConcussTarget = dazedWhale;
+                            dazeWinner._aiConcussFollowupsLeft = 0;
+                            dazeWinner._aiConcussWindowTimer = 0;
+                        } else if ((dazedWhale.dazeValue || 0) >= 15) {
+                            dazeWinner._aiConcussTarget = dazedWhale;
+                            dazeWinner._aiConcussFollowupsLeft = ((dazedWhale.dazeValue || 0) >= 50) ? 1 : 2;
+                            dazeWinner._aiConcussWindowTimer = 2.6;
+                        }
+                    }
+                    particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
                 }
 
                 // Asymmetric Kinetic Energy Knockback Distribution:
@@ -289,45 +338,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     spawnSiltBurst(b.x, b.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9);
                 }
 
-                // Revamped Daze Resolution Rules:
-                // - Single-Winner Rule: strictly ONE whale can be dazed (the one with lesser E_k)
-                // - Minimum Threshold: impact energy must be >= 1.5x the segment-cut threshold
-                const dazeThreshold = 1.5 * cutThreshold;
-                if (impactEnergy >= dazeThreshold) {
-                    let dazedWhale = null;
-                    if (ekA > ekB) {
-                        dazedWhale = b;
-                    } else if (ekB > ekA) {
-                        dazedWhale = a;
-                    } else {
-                        dazedWhale = (Math.random() < 0.5) ? a : b;
-                    }
-
-                    const baseStunA = a.isRobo ? advRoboClashStun : advClashStun;
-                    const baseStunB = b.isRobo ? advRoboClashStun : advClashStun;
-                    const impactScale = Math.max(0.65, Math.min(1.65, totalImpactSpeed / 320));
-                    const dazeReducExp = (typeof densityDazeDurationMulti !== 'undefined') ? densityDazeDurationMulti : 1.0;
-
-                    if (dazedWhale === a) {
-                        const durationScaleA = hasDensity
-                            ? Math.max(0.18, 1.0 / Math.pow(massA, dazeReducExp))
-                            : 1.0;
-                        a.disorientTimer = Math.max(0.06, Math.min(2.0, baseStunA * factorA * impactScale * durationScaleA));
-                        b.disorientTimer = 0;
-                        particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
-                    } else {
-                        const durationScaleB = hasDensity
-                            ? Math.max(0.18, 1.0 / Math.pow(massB, dazeReducExp))
-                            : 1.0;
-                        b.disorientTimer = Math.max(0.06, Math.min(2.0, baseStunB * factorB * impactScale * durationScaleB));
-                        a.disorientTimer = 0;
-                        particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#fef08a'));
-                    }
-                } else {
-                    // Below 1.5x cut threshold: combat hit registered, but NO whale is dazed
-                    a.disorientTimer = 0;
-                    b.disorientTimer = 0;
-                }
+                // Daze continuum applied once per clash inside canSpawnClashFX block above.
 
                 a.dashWindupTimer = 0;
                 a.retractWindupTimer = 0;
@@ -451,7 +462,8 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                             spawnSiltBurst(attacker.x, attacker.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9, true);
                         }
                     }
-                    attacker.disorientTimer = 0.35;
+                    if (typeof attacker.addDazeHit === 'function') attacker.addDazeHit(20);
+                    else if (typeof attacker.addDaze === 'function') attacker.addDaze(20 * 0.80);
                     particles.push(_spawnSpark(tusk.tipX, tusk.tipY, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#ffffff'));
                     break;
                 }
@@ -509,9 +521,8 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     }
                 }
 
-                const isHeadHit = (cutIndex === 0) || (cutIndex === 1 && hitSegIndex === 0 && hitSegUb < 0.5);
-                const requireDashForHeadshot = (typeof headshotRequireDash === 'undefined' || headshotRequireDash);
-                const isHeadshot = isHeadHit && !victim.isMothership && !(victim.isRobo && victim.health > 1) && (!requireDashForHeadshot || attackerIsDashing);
+                // Tusk headshots are disabled: head hits fall through to normal angle-gated tusk slicing/severing.
+                const isHeadshot = false;
 
                 // 25° Angle Gate (Reject parallel strikes < 25 degrees, unless striking head from front/side)
                 if (!isHeadshot && totalNodes >= 2 && minAngleRad > 0.001) {
@@ -716,9 +727,13 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         fnSegCutFX(headNode.x, headNode.y, attacker.angle, Math.cos(vHeadAng), Math.sin(vHeadAng), rotAtk, rotVic, attackerSpeed, sliceCol, cutThresh, fallbackAng);
                     }
 
+                    const activeCapHs = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
+                    const effectiveFpsHs = activeCapHs > 0 ? activeCapHs : 120;
+                    const hsHitstop = 2 + Math.max(0, Math.floor((effectiveFpsHs - 60) / 20));
                     attacker.addKill();
                     victim.health = 0;
                     victim.die();
+                    victim.hitstopFrames = hsHitstop;
 
                     const hadTailBeforeCut = (victim.isHealing === 0 && !victim.hasPermanentStump);
                     const intactBody = new SeveredPart(
@@ -749,6 +764,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     if (!hadTailBeforeCut && victim.stumpGibProfile) {
                         intactBody.backGibProfile = victim.stumpGibProfile;
                     }
+                    intactBody.hitstopFrames = hsHitstop;
                     intactBody.pinnedToWhale = attacker;
                     intactBody.pinnedTimer = (typeof headshotPinDuration !== 'undefined') ? headshotPinDuration : 0.5;
                     intactBody.ownerWhale = victim;
@@ -797,7 +813,8 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                             spawnSiltBurst(attacker.x, attacker.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9, true);
                         }
                     }
-                    attacker.disorientTimer = 0.40;
+                    if (typeof attacker.addDazeHit === 'function') attacker.addDazeHit(25);
+                    else if (typeof attacker.addDaze === 'function') attacker.addDaze(25 * 0.80);
                     break;
                 }
 
@@ -863,8 +880,12 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 }
 
                 if (isFatalCut) {
+                    const activeCapFatal = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
+                    const effectiveFpsFatal = activeCapFatal > 0 ? activeCapFatal : 120;
+                    const fatalHitstop = 2 + Math.max(0, Math.floor((effectiveFpsFatal - 60) / 20));
                     attacker.addKill();
                     victim.die();
+                    victim.hitstopFrames = fatalHitstop;
 
                     const headHasFins = cutIndex > 2;
                     const tailHasFins = cutIndex <= 2;
@@ -906,6 +927,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     headPart.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')
                         ? calculateSeveredPartXpOrbs(victim, frontNodes.length, totalNodes)
                         : 0;
+                    headPart.hitstopFrames = fatalHitstop;
                     ragdollPieces.push(headPart);
 
                     if (victim.isPlayer) {
@@ -942,6 +964,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         if (!hadTailBeforeCut && victim.stumpGibProfile) {
                             tailPart.backGibProfile = victim.stumpGibProfile;
                         }
+                        tailPart.hitstopFrames = fatalHitstop;
                         ragdollPieces.push(tailPart);
                     }
                     if (typeof GameEvents !== 'undefined') {
@@ -957,10 +980,10 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     victim.bleedTimer = bloodDurationSetting;
                     victim.recalculateNodeRadii();
                     victim.protectionTimer = advProtectionDuration;
-                    // FPS-scaled hitstop: 3 frames at 60 FPS, +1 frame per 10 FPS above 60 (uncapped 0 falls back to 120 FPS)
+                    // FPS-scaled hitstop: 2 frames at 60 FPS, +1 frame per 20 FPS above 60 (uncapped 0 falls back to 120 FPS)
                     const activeCap = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
                     const effectiveFps = activeCap > 0 ? activeCap : 120;
-                    victim.hitstopFrames = 3 + Math.max(0, Math.floor((effectiveFps - 60) / 10));
+                    victim.hitstopFrames = 2 + Math.max(0, Math.floor((effectiveFps - 60) / 20));
                     if (victim.isZombie) {
                         victim.hasPermanentStump = false;
                     }

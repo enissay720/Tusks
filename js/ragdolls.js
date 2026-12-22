@@ -7,6 +7,10 @@ class SeveredPart {
         this.isHeadshot = Boolean(isHeadshot);
         this.hasFins = Boolean(hasFins);
         this.finNodeIndex = (finNodeIndex !== undefined) ? finNodeIndex : (this.hasHead ? 2 : 1);
+        this.finAngleLeft = (visualVariant && typeof visualVariant.finAngleLeft === 'number') ? visualVariant.finAngleLeft : 1.57;
+        this.finAngleRight = (visualVariant && typeof visualVariant.finAngleRight === 'number') ? visualVariant.finAngleRight : 1.57;
+        this.finVelLeft = (visualVariant && typeof visualVariant.finVelLeft === 'number') ? visualVariant.finVelLeft : 0;
+        this.finVelRight = (visualVariant && typeof visualVariant.finVelRight === 'number') ? visualVariant.finVelRight : 0;
         this.tuskLength = tuskLength;
         this.baseWidth = baseWidth;
         this.isRobo = isRobo;
@@ -37,7 +41,7 @@ class SeveredPart {
         this.pinnedToWhale = null;
         this.pinnedTimer = 0;
         this.sinkElevation = 1.0;
-        this.floorDepth = 0; // Unified depth-illusion coordinate (0 = newly severed at play plane, 100 = settled on seabed)
+        this.floorDepth = 0; // Unified depth-illusion coordinate (0 = newly severed at play plane, 40 = settled on seabed)
         this.fallDuration = Math.max(0.6, Math.min(3.2, this.life * 0.35));
         this.sinkSpeed = 1.0 / this.fallDuration;
         this.hasHitFloor = false;
@@ -51,7 +55,11 @@ class SeveredPart {
         this.dematerializePulsePhase = 0;
         this.isDodgeballCorpse = false;
         this.hasPermanentDaze = false;
+        this.dazeValueAtDeath = (this.hasHead && visualVariant && typeof visualVariant.dazeValueAtDeath === 'number') ? Math.max(0, Math.min(100, visualVariant.dazeValueAtDeath)) : 0;
+        this.dazeEyeClosure = (this.hasHead && visualVariant && typeof visualVariant.dazeEyeClosure === 'number') ? Math.max(0, Math.min(1, visualVariant.dazeEyeClosure)) : (this.dazeValueAtDeath >= 80 ? 1.0 : (this.dazeValueAtDeath <= 30 ? 0.0 : (this.dazeValueAtDeath - 30.0) / 50.0));
+        this.hasDazedEyes = Boolean(this.hasHead && visualVariant && (visualVariant.hasDazedEyes || this.dazeValueAtDeath >= 30 || this.dazeEyeClosure > 0.01));
         this.isSwimmingToWall = false;
+        this.hitstopFrames = 0;
         this.isGettingUp = false;
         this.getUpElapsed = 0;
         this.getUpDuration = 0.55;
@@ -188,6 +196,74 @@ class SeveredPart {
         }
     }
 
+    get vx() {
+        return (this.nodes && this.nodes[0]) ? (this.nodes[0].vx || 0) : 0;
+    }
+
+    get vy() {
+        return (this.nodes && this.nodes[0]) ? (this.nodes[0].vy || 0) : 0;
+    }
+
+    /**
+     * Passive hydrodynamic spring-damper flipper physics matching living whales:
+     * reacts to linear water flow (forward/reverse sweep), rotational spin (angularVel drag),
+     * and relaxes smoothly to neutral 90° (1.57 rad) when drifting to a stop.
+     */
+    updateFinPhysics(dt) {
+        if (!this.hasFins || this.isMineralFragment || this.isFishRagdoll || this.isCrabRagdoll || this.isSquidRagdoll) return;
+        if (!this.nodes || this.nodes.length === 0 || !(dt > 0)) return;
+
+        const fIdx = Math.min(this.nodes.length - 1, Math.max(0, this.finNodeIndex !== undefined ? this.finNodeIndex : 1));
+        const fNode = this.nodes[fIdx] || this.nodes[0];
+        const prevNode = fIdx > 0 ? this.nodes[fIdx - 1] : null;
+        const bodyAng = (prevNode && fNode)
+            ? Math.atan2(prevNode.y - fNode.y, prevNode.x - fNode.x)
+            : (fNode.angle !== undefined ? fNode.angle : (this.angle || 0));
+
+        const fvx = fNode.vx || 0;
+        const fvy = fNode.vy || 0;
+        const curSpd = Math.hypot(fvx, fvy);
+        const speedRatio = Math.min(1.0, curSpd / 550);
+
+        const dashAngleRad = ((typeof finDashAngleDeg !== 'undefined' ? finDashAngleDeg : 45) * Math.PI) / 180;
+        const retractAngleRad = ((typeof finRetractAngleDeg !== 'undefined' ? finRetractAngleDeg : 135) * Math.PI) / 180;
+        const useFluidDrag = (typeof finFluidDragEnabled === 'undefined') || finFluidDragEnabled;
+
+        let baseAngle = 1.57;
+        if (useFluidDrag && curSpd > 1e-3) {
+            const fwdSpd = fvx * Math.cos(bodyAng) + fvy * Math.sin(bodyAng);
+            const flowDir = Math.max(-1.0, Math.min(1.0, fwdSpd / curSpd));
+            if (flowDir >= 0) {
+                baseAngle = 1.57 - (speedRatio * flowDir) * (1.57 - dashAngleRad);
+            } else {
+                baseAngle = 1.57 + (speedRatio * -flowDir) * (retractAngleRad - 1.57);
+            }
+        }
+
+        // Rotational drag: inside flipper sweeps toward flank, outside flipper trails/flares outward
+        const turnDrag = useFluidDrag
+            ? Math.max(-0.45, Math.min(0.45, (this.angularVel || 0) * 0.08))
+            : 0;
+        const targetL = baseAngle + turnDrag;
+        const targetR = baseAngle - turnDrag;
+
+        // Limp, buoyant spring-damper integration (matching living whale [0.44, 2.70] clamps)
+        const springK = 65;
+        const dampingK = 11;
+        const subSteps = Math.max(1, Math.ceil(dt / 0.016));
+        const subDt = dt / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+            this.finVelLeft = (this.finVelLeft || 0) + (targetL - (this.finAngleLeft !== undefined ? this.finAngleLeft : 1.57)) * springK * subDt - (this.finVelLeft || 0) * dampingK * subDt;
+            this.finAngleLeft = (this.finAngleLeft !== undefined ? this.finAngleLeft : 1.57) + this.finVelLeft * subDt;
+
+            this.finVelRight = (this.finVelRight || 0) + (targetR - (this.finAngleRight !== undefined ? this.finAngleRight : 1.57)) * springK * subDt - (this.finVelRight || 0) * dampingK * subDt;
+            this.finAngleRight = (this.finAngleRight !== undefined ? this.finAngleRight : 1.57) + this.finVelRight * subDt;
+        }
+
+        this.finAngleLeft = Math.max(0.44, Math.min(2.70, this.finAngleLeft));
+        this.finAngleRight = Math.max(0.44, Math.min(2.70, this.finAngleRight));
+    }
+
     _solveAdjacentDistances(segDist, blendVel) {
         const count = this.nodes.length;
         for (let i = 1; i < count; i++) {
@@ -227,7 +303,10 @@ class SeveredPart {
         const passes = Math.max(1, advRagdollConstraintIters);
         const segDist = this.segmentDist || 10.9;
         const baseMaxBend = (typeof advMaxSpineBend !== 'undefined') ? advMaxSpineBend : 0.42;
-        const maxRagdollBend = Math.max(0.50, baseMaxBend * 1.38);
+        const isWhaleRagdoll = (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll);
+        const maxRagdollBend = isWhaleRagdoll
+            ? (this.isMothership ? 0.35 : baseMaxBend)
+            : Math.max(0.50, baseMaxBend * 1.38);
         const allowSelfSep = (!this.isMineralFragment && !this.isCrabRagdoll && count >= 4);
 
         for (let iter = 0; iter < passes; iter++) {
@@ -322,6 +401,10 @@ class SeveredPart {
 
     update(dt) {
         if (this.hasBurstIntoOrbs) return;
+        if (this.hitstopFrames > 0) {
+            this.hitstopFrames--;
+            return;
+        }
 
         if (this.isSwimmingToWall) {
             this.updateDodgeballSwimExit(dt);
@@ -395,7 +478,7 @@ class SeveredPart {
             this.sinkElevation -= this.sinkSpeed * dt;
             if (this.sinkElevation <= 0) {
                 this.sinkElevation = 0;
-                this.floorDepth = 100;
+                this.floorDepth = 40;
                 this.hasHitFloor = true;
                 if (siltDisturbanceEnabled && siltTriggerRagdollFloor && this.nodes.length > 0) {
                     const hitNode = this.nodes[0];
@@ -407,7 +490,7 @@ class SeveredPart {
                     }
                 }
             } else {
-                this.floorDepth = Math.max(0, Math.min(100, (1.0 - this.sinkElevation) * 100));
+                this.floorDepth = Math.max(0, Math.min(40, (1.0 - this.sinkElevation) * 40));
             }
         }
 
@@ -504,7 +587,14 @@ class SeveredPart {
             }
         }
 
-        const frictionDamp = Math.max(0, 1 - globalFriction * dt * 18.0);
+        const isWhaleRagdoll = (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll);
+        // Match living whale water drag parity: Math.exp(-globalFriction * dt * 42)
+        const waterDrag = Math.exp(-globalFriction * dt * 42);
+        const whaleSpeedCap = (isWhaleRagdoll && typeof advSpeedCap !== 'undefined')
+            ? (advSpeedCap * (typeof globalBaseSpeed !== 'undefined' ? globalBaseSpeed : 1.0))
+            : Infinity;
+        const boundPad = isWhaleRagdoll ? ((this.baseWidth || 28) + 5) : 15;
+        const wallBounce = isWhaleRagdoll ? 0.5 : 0.6;
 
         const arenaW = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
         const arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
@@ -552,10 +642,10 @@ class SeveredPart {
                     }
                 }
 
-                if (n.x < 15) { n.x = 15; n.vx = Math.abs(n.vx) * 0.6; }
-                if (n.x > arenaW - 15) { n.x = arenaW - 15; n.vx = -Math.abs(n.vx) * 0.6; }
-                if (n.y < 15) { n.y = 15; n.vy = Math.abs(n.vy) * 0.6; }
-                if (n.y > arenaH - 15) { n.y = arenaH - 15; n.vy = -Math.abs(n.vy) * 0.6; }
+                if (n.x < boundPad) { n.x = boundPad; n.vx = Math.abs(n.vx) * wallBounce; }
+                if (n.x > arenaW - boundPad) { n.x = arenaW - boundPad; n.vx = -Math.abs(n.vx) * wallBounce; }
+                if (n.y < boundPad) { n.y = boundPad; n.vy = Math.abs(n.vy) * wallBounce; }
+                if (n.y > arenaH - boundPad) { n.y = arenaH - boundPad; n.vy = -Math.abs(n.vy) * wallBounce; }
             }
 
             if (nCount > 0) {
@@ -584,11 +674,23 @@ class SeveredPart {
         }
 
         for (let i = 0; i < nCount; i++) {
-            this.nodes[i].vx *= frictionDamp;
-            this.nodes[i].vy *= frictionDamp;
+            const node = this.nodes[i];
+            node.vx *= waterDrag;
+            node.vy *= waterDrag;
+            if (isWhaleRagdoll && Number.isFinite(whaleSpeedCap)) {
+                const spd = Math.hypot(node.vx, node.vy);
+                if (spd > whaleSpeedCap) {
+                    const inv = whaleSpeedCap / spd;
+                    node.vx *= inv;
+                    node.vy *= inv;
+                }
+            }
         }
         if (nCount > 0) {
-            this.angularVel *= frictionDamp;
+            this.angularVel *= waterDrag;
+            if (isWhaleRagdoll && this.hasFins) {
+                this.updateFinPhysics(dt);
+            }
             if (this.isSquidRagdoll) {
                 if (nCount >= 2) {
                     this.angle = Math.atan2(this.nodes[0].y - this.nodes[1].y, this.nodes[0].x - this.nodes[1].x);

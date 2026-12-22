@@ -457,21 +457,21 @@ function registerSuites(ctx) {
       resolveCollisions();
 
       // W1 was dashing and W2 was not: W1 guaranteed immune, W2 dazed
-      const dazeDashImmuneW1 = (w1.disorientTimer === 0);
-      const dazeDashStunW2 = (w2.disorientTimer > 0);
-      const dazeExactlyOne1 = ((w1.disorientTimer > 0 ? 1 : 0) + (w2.disorientTimer > 0 ? 1 : 0) === 1);
+      const dazeDashImmuneW1 = (w1.dazeValue === 0);
+      const dazeDashStunW2 = (w2.dazeValue > 0);
+      const dazeExactlyOne1 = ((w1.dazeValue > 0 ? 1 : 0) + (w2.dazeValue > 0 ? 1 : 0) === 1);
 
       // Both dashing: W1 has higher velocity than W2
-      w1.x = 465; w1.y = 465; w1.angle = Math.PI / 4; w1.invulnTimer = 0; w1.angularVelocity = 0; w1.buildInitialSpine();
-      w2.x = 535; w2.y = 465; w2.angle = 3 * Math.PI / 4; w2.invulnTimer = 0; w2.angularVelocity = 0; w2.buildInitialSpine();
-      w1.vx = 350; w1.vy = 350; w1.isDashing = true; w1.disorientTimer = 0;
-      w2.vx = -140; w2.vy = 140; w2.isDashing = true; w2.disorientTimer = 0;
+      w1.x = 465; w1.y = 465; w1.angle = Math.PI / 4; w1.invulnTimer = 0; w1.angularVelocity = 0; w1.tuskClashFxCooldown = 0; w1.buildInitialSpine();
+      w2.x = 535; w2.y = 465; w2.angle = 3 * Math.PI / 4; w2.invulnTimer = 0; w2.angularVelocity = 0; w2.tuskClashFxCooldown = 0; w2.buildInitialSpine();
+      w1.vx = 350; w1.vy = 350; w1.isDashing = true; w1.clearDaze();
+      w2.vx = -140; w2.vy = 140; w2.isDashing = true; w2.clearDaze();
       entities = [w1, w2];
       resolveCollisions();
       obstacles = savedObs15;
-      const dazeHigherSpeedImmune = (w1.disorientTimer === 0);
-      const dazeLowerSpeedStun = (w2.disorientTimer > 0);
-      const dazeExactlyOne2 = ((w1.disorientTimer > 0 ? 1 : 0) + (w2.disorientTimer > 0 ? 1 : 0) === 1);
+      const dazeHigherSpeedImmune = (w1.dazeValue === 0);
+      const dazeLowerSpeedStun = (w2.dazeValue > 0);
+      const dazeExactlyOne2 = ((w1.dazeValue > 0 ? 1 : 0) + (w2.dazeValue > 0 ? 1 : 0) === 1);
 
       // 2. Harvest Rules: 5 deposits default & defeat at 3 lost
       currentMode = 'HARVEST';

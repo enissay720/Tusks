@@ -66,8 +66,9 @@ window.addEventListener('mousedown', (e) => {
 
     if (isPlacementMode) {
         if (e.button === 0) {
-            const spawnX = mouse.x + camera.x;
-            const spawnY = mouse.y + camera.y;
+            const wc = (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.worldContainer) ? rendererPixi.worldContainer : null;
+            const spawnX = (wc && wc.scale && wc.scale.x > 0.01) ? ((mouse.x - wc.x) / wc.scale.x) : (mouse.x + camera.x);
+            const spawnY = (wc && wc.scale && wc.scale.y > 0.01) ? ((mouse.y - wc.y) / wc.scale.y) : (mouse.y + camera.y);
 
             const spawnLv = (typeof placementEntityLevel !== 'undefined' && Number.isFinite(placementEntityLevel))
                 ? Math.min(20, Math.max(1, Math.round(placementEntityLevel)))
@@ -86,10 +87,34 @@ window.addEventListener('mousedown', (e) => {
                 return whale;
             };
 
+            const isGrabbablePlacement = (placementEntityType === 'mini_mine') ||
+                (typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && Boolean(GRABBABLE_ITEM_TYPES[placementEntityType]));
+            if (isGrabbablePlacement && typeof grabbableItems !== 'undefined' && Array.isArray(grabbableItems) && grabbableItems.length > 0 && !e.shiftKey) {
+                for (let gi = 0; gi < grabbableItems.length; gi++) {
+                    const gItem = grabbableItems[gi];
+                    if (!gItem || gItem.isDead || gItem.state !== 'idle_world') continue;
+                    const hitR = Math.max(40, (gItem.radius || 16) * 2.4);
+                    const gdx = gItem.x - spawnX;
+                    const gdy = gItem.y - spawnY;
+                    if (gdx <= hitR && gdx >= -hitR && gdy <= hitR && gdy >= -hitR && Math.hypot(gdx, gdy) <= hitR) {
+                        isPlacementMode = false;
+                        if (typeof player !== 'undefined' && player && !player.isDead && !player.heldItem && !player.heldDodgeball && typeof tryPlayerGrabActiveItem === 'function') {
+                            tryPlayerGrabActiveItem(player, { activeDevice: 'kbm', mouseWorldX: spawnX, mouseWorldY: spawnY });
+                        }
+                        return;
+                    }
+                }
+            }
+
             if (placementEntityType === 'mineral') {
                 spawnMineralDeposit(spawnX, spawnY);
             } else if (placementEntityType === 'mine') {
                 if (typeof spawnNavalMine === 'function') spawnNavalMine(spawnX, spawnY);
+            } else if (placementEntityType === 'mini_mine') {
+                if (typeof spawnMiniMine === 'function') spawnMiniMine(spawnX, spawnY);
+                else if (typeof spawnGrabbableItem === 'function') spawnGrabbableItem('mini_mine', spawnX, spawnY);
+            } else if (typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && GRABBABLE_ITEM_TYPES[placementEntityType] && typeof spawnGrabbableItem === 'function') {
+                spawnGrabbableItem(placementEntityType, spawnX, spawnY);
             } else if (placementEntityType === 'dodgeball') {
                 if (typeof spawnDodgeball === 'function') spawnDodgeball(spawnX, spawnY);
             } else if (placementEntityType === 'dodgeball_team1') {

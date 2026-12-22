@@ -72,7 +72,7 @@
         this.swimFadeTimer = 0;
         this.corpseAlpha = 0.90;
         this.hasHitFloor = true;
-        const startElev = Math.max(0, Math.min(1.0, this.sinkElevation !== undefined ? this.sinkElevation : (this.floorDepth !== undefined ? (1.0 - this.floorDepth * 0.01) : 0)));
+        const startElev = Math.max(0, Math.min(1.0, this.sinkElevation !== undefined ? this.sinkElevation : (this.floorDepth !== undefined ? (1.0 - this.floorDepth / 40) : 0)));
         this._getUpStartElev = startElev;
         this.getUpElapsed = 0;
         this.getUpDuration = (startElev < 0.999) ? Math.max(0.05, 0.55 * (1.0 - startElev)) : 0;
@@ -108,7 +108,7 @@
             const u = (this.getUpDuration > 0) ? Math.min(1.0, this.getUpElapsed / this.getUpDuration) : 1.0;
             const smoothU = u * u * (3.0 - 2.0 * u);
             this.sinkElevation = this._getUpStartElev + (1.0 - this._getUpStartElev) * smoothU;
-            this.floorDepth = Math.max(0, Math.min(100, (1.0 - this.sinkElevation) * 100));
+            this.floorDepth = Math.max(0, Math.min(40, (1.0 - this.sinkElevation) * 40));
 
             for (let i = 0; i < this.nodes.length; i++) {
                 this.nodes[i].vx = 0;

@@ -8,6 +8,18 @@ var _dbArrowOutScratch1 = [0, 0, 0, 0, 0, 0];
 var _dbArrowFillScratch0 = [0, 0, 0, 0, 0, 0];
 var _dbArrowFillScratch1 = [0, 0, 0, 0, 0, 0];
 var _dbCursorHiddenState = false;
+var _heldItemCursorVariantActive = false;
+
+/**
+ * Toggle the item-held console cursor variant when grabbing/releasing grabbable items.
+ */
+function syncHeldItemCursorVariant(isHeld) {
+    _heldItemCursorVariantActive = Boolean(isHeld);
+    if (typeof globalThis !== 'undefined') {
+        globalThis._heldItemCursorVariantActive = _heldItemCursorVariantActive;
+    }
+    return _heldItemCursorVariantActive;
+}
 
 /**
  * Show or hide the OS/browser system cursor when actively holding a dodgeball in play.
@@ -903,7 +915,7 @@ const _dbExports = {
     DODGEBALL_CHARGE_HOLD_DURATION, isCoolColor, isWarmColor,
     getDodgeballReticleState, renderPixiDodgeballReticle,
     castDodgeballAimRay, computeDodgeballChargeTelemetry,
-    syncDodgeballSystemCursor,
+    syncDodgeballSystemCursor, syncHeldItemCursorVariant,
     DODGEBALL_COUNTDOWN_RATE, DODGEBALL_RETICLE_MAX_RANGE,
     dodgeballEliminatedTeam1, dodgeballEliminatedTeam2,
     recordDodgeballElimination, getNextEliminatedTeammate, reinstateLastEliminatedTeammate,

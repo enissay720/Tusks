@@ -516,6 +516,26 @@ document.getElementById('btnSpawnEntity').addEventListener('click', () => {
     isPlacementMode = true;
 });
 
+// Tab 4 Spawn — Grabbable Items subsection
+const selSpawnItemEl = document.getElementById('selSpawnItem');
+const btnSpawnItemEl = document.getElementById('btnSpawnItem');
+if (selSpawnItemEl && typeof getGrabbableItemTypes === 'function') {
+    const registeredItems = getGrabbableItemTypes();
+    if (registeredItems && registeredItems.length > 0 && typeof selSpawnItemEl.innerHTML === 'string') {
+        selSpawnItemEl.innerHTML = registeredItems
+            .map(it => `<option value="${it.id}">${it.label}${it.description ? ' (' + it.description + ')' : ''}</option>`)
+            .join('');
+    }
+}
+if (btnSpawnItemEl) {
+    btnSpawnItemEl.addEventListener('click', () => {
+        placementEntityType = (selSpawnItemEl && selSpawnItemEl.value) ? selSpawnItemEl.value : 'mini_mine';
+        syncSpawnEntityLevelVisibility(placementEntityType);
+        isPlacementMode = true;
+        if (typeof closeSettingsMenu === 'function') closeSettingsMenu();
+    });
+}
+
 // Tab 5 Combat
 bindAdvSlider('slRespawnTime', 'valRespawnTime', v => playerRespawnDelaySetting = v, _fSec1);
 bindAdvSlider('slSliceSpeed', 'valSliceSpeed', v => sliceSpeedThresholdSetting = v, _fInt);

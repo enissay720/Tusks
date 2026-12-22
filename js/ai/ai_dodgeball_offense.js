@@ -111,7 +111,7 @@
             }
 
             // Close stunned / close open target: fast low-Green snap shot (> 0 charge so it throws cleanly with 0% rock penalty)
-            if (dist < 410 && (target.disorientTimer > 0 || (bot._dbOffenseState === 'AIM' && (bot.heldDodgeball ? bot.heldDodgeball.spinCharge : 0) < 0.25))) {
+            if (dist < 410 && (target.isAiDazeLocked || (target.dazeValue || 0) >= 50 || (bot._dbOffenseState === 'AIM' && (bot.heldDodgeball ? bot.heldDodgeball.spinCharge : 0) < 0.25))) {
                 return 0.15;
             }
 
@@ -121,7 +121,7 @@
             }
 
             // Mid-range (410..1050px): scale smoothly from Yellow into Speedball threshold so ball reaches reliably
-            if (dist < 560 && target.disorientTimer > 0) {
+            if (dist < 560 && (target.isAiDazeLocked || (target.dazeValue || 0) >= 50)) {
                 return 0.56;
             }
             return Math.max(0.73, Math.min(0.84, 0.70 + (dist - 400) / 4500));
@@ -413,7 +413,7 @@
                 }
 
                 // Target state priorities
-                if (other.disorientTimer > 0) score += 700; // Dazed targets cannot catch or dodge cleanly!
+                if (other.isAiDazeLocked || (other.dazeValue || 0) >= 50) score += 700; // Dazed targets cannot catch or dodge cleanly!
                 if (other.heldDodgeball) {
                     score += 550;
                     if ((other.heldDodgeball.spinCharge || 0) >= 0.50) score += 250; // Urgent threat charging shot
@@ -505,7 +505,7 @@
                 if (!ally || ally === bot || ally.isDead) continue;
                 const allyTeam = ally.jerseyTeam || ally.team;
                 if (allyTeam !== myTeam) continue;
-                if (ally.heldDodgeball || ally.disorientTimer > 0) continue;
+                if (ally.heldDodgeball || ally.isAiDazeLocked) continue;
 
                 if (ally._dbRetrievalTarget === ball) {
                     return true;

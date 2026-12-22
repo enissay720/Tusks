@@ -393,8 +393,8 @@ class HarpoonProjectile extends Projectile {
 
         // Deflecting harpoon dazes the shooter!
         if (this.shooter && !this.shooter.isDead) {
-            const dazeDur = (typeof singleNarwhalDazeDuration !== 'undefined') ? singleNarwhalDazeDuration : 1.5;
-            this.shooter.disorientTimer = Math.max(this.shooter.disorientTimer || 0, dazeDur);
+            if (typeof this.shooter.addDazeHit === 'function') this.shooter.addDazeHit(50);
+            else if (typeof this.shooter.addDaze === 'function') this.shooter.addDaze(50 * 0.80);
             if (typeof this.shooter.triggerReflexBlink === 'function') {
                 this.shooter.triggerReflexBlink(0.3);
             }

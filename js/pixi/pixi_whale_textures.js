@@ -586,6 +586,32 @@
                     g.quadraticCurveTo(0, 0.5 * s, 3.4 * s, 0);
                 });
 
+                // Concept-art hook: diegetic dash telegraph eye variants (4x supersampled)
+                // Forward dash climax: full-height rounded rect sclera scaled along X by eyeSX so it never double-shrinks
+                this.eyeTelegraphFwdTexture = bakeEye((g, s) => {
+                    g.beginFill(0xffffff);
+                    g.drawRoundedRect(-3.6 * s, -3.6 * s, 7.2 * s, 7.2 * s, 1.2 * s);
+                    g.endFill();
+                });
+
+                // Reverse dash climax: widened startled eye slightly arched upward
+                this.eyeTelegraphRevTexture = bakeEye((g, s) => {
+                    g.beginFill(0xffffff);
+                    g.moveTo(-3.9 * s, 2.2 * s);
+                    g.quadraticCurveTo(-3.8 * s, -3.9 * s, 0, -4.1 * s);
+                    g.quadraticCurveTo(3.8 * s, -3.9 * s, 3.9 * s, 2.2 * s);
+                    g.quadraticCurveTo(0, 3.3 * s, -3.9 * s, 2.2 * s);
+                    g.closePath();
+                    g.endFill();
+                });
+
+                // Sideways dash climax: focused round sclera paired with flat horizontal brow
+                this.eyeTelegraphSideTexture = bakeEye((g, s) => {
+                    g.beginFill(0xffffff);
+                    g.drawEllipse(0, 0, 3.7 * s, 3.35 * s);
+                    g.endFill();
+                });
+
                 // 7. NPC Dash Direction Arrow Textures (2x supersampled)
                 const bakeDashArrow = (isRev) => bake(56, 36, 4, 18, 2, (g) => {
                     g.lineStyle({ width: 1.3, color: 0x0f172a, alpha: 1, cap: capRound, join: joinRound });

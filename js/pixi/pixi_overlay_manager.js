@@ -793,8 +793,7 @@
             if (typeof player.getDazeEffectStrength === 'function') {
                 return player.getDazeEffectStrength();
             }
-            if (player.disorientTimer > 0) return 1.0;
-            return Math.max(0.0, Math.min(1.0, player.dazeEffectFadeTimer || 0.0));
+            return Math.max(0.0, Math.min(1.0, (Number(player.dazeValue) || 0) / 100.0));
         }
 
         /**
@@ -1256,17 +1255,18 @@
 
         /**
          * Apply unified floorDepth water ripple, depth blur, and slight darkening to a target container.
+         * Supports clamping to ground depth (40) and safely shares the filter across floor/decal containers.
          * Cleanly bypasses container filters when floorDepth <= 0.5.
          */
         updateFloorDepth(targetContainer, floorDepth = 0, screenRect = null, width = 1920, height = 1080) {
             if (!targetContainer) return;
-            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? Math.max(0, Math.min(100, floorDepth)) : 0;
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? Math.max(0, Math.min(groundDepth, floorDepth)) : 0;
             const active = (fd > 0.5 && this.floorDepthFilter && this.floorDepthFilter.filter && this.floorDepthFilter.filterArray);
             if (!active) {
-                if (this._floorDepthActive || targetContainer.filters !== null) {
+                if (targetContainer.filters !== null && targetContainer.filters !== undefined) {
                     targetContainer.filters = null;
                     targetContainer.filterArea = null;
-                    this._floorDepthActive = false;
                 }
                 return;
             }
@@ -1835,9 +1835,11 @@
                     if (titleEl) {
                         let deployName = 'Random FFA Enemy (T0)';
                         const pType = (typeof placementEntityType !== 'undefined') ? placementEntityType : '';
-                        const isPropType = (pType === 'mineral' || pType === 'mine' || pType === 'dodgeball');
+                        const isPropType = (pType === 'mineral' || pType === 'mine' || pType === 'dodgeball' || pType === 'mini_mine'
+                            || Boolean(typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && GRABBABLE_ITEM_TYPES[pType]));
                         if (pType === 'mineral') deployName = 'Mineral Deposit (15 HP)';
                         else if (pType === 'mine') deployName = 'Naval Mine (Explosive • 8 Prongs)';
+                        else if (pType === 'mini_mine') deployName = 'Mini Mine (Throwable Item • 0.7s Fuse)';
                         else if (pType === 'mothership') deployName = 'Mothership Boss (T3, Non-Mission)';
                         else if (pType === 'robowhale') deployName = 'Robowhale (Tier 1)';
                         else if (pType === 'robowhale_t2') deployName = 'Tier 2 Robowhale [Lv 10, 2 HP]';
@@ -2117,10 +2119,43 @@
             gPtrOut.lineStyle(1.8, 0x000000, 1.0);
             gPtrOut.drawPolygon(ptrPoly);
 
+            // 4. Split 4-quadrant console cursor arc (SE quadrant, rotated 0/90/180/270 for NW/NE/SE/SW)
+            // Exact same hollow ring dimensions (rIn=7.6, rOut=12.4) with parallel horizontal/vertical gaps.
+            const qSize = 36;
+            const qHalf = qSize * 0.5;
+            const qRIn = 7.6;
+            const qROut = 12.4;
+            const qGapHalf = 1.65;
+            const qOutStart = Math.asin(qGapHalf / qROut);
+            const qOutEnd = Math.PI * 0.5 - qOutStart;
+            const qInStart = Math.asin(qGapHalf / qRIn);
+            const qInEnd = Math.PI * 0.5 - qInStart;
+            const qSteps = 12;
+            const qPoly = [];
+            for (let s = 0; s <= qSteps; s++) {
+                const a = qOutStart + (qOutEnd - qOutStart) * (s / qSteps);
+                qPoly.push(Math.cos(a) * qROut, Math.sin(a) * qROut);
+            }
+            for (let s = qSteps; s >= 0; s--) {
+                const a = qInStart + (qInEnd - qInStart) * (s / qSteps);
+                qPoly.push(Math.cos(a) * qRIn, Math.sin(a) * qRIn);
+            }
+            const gQuadFill = new PIXI.Graphics();
+            gQuadFill.lineStyle(0);
+            gQuadFill.beginFill(0xffffff, 1.0);
+            gQuadFill.drawPolygon(qPoly);
+            gQuadFill.endFill();
+
+            const gQuadOut = new PIXI.Graphics();
+            gQuadOut.lineStyle(1.25, 0x000000, 1.0);
+            gQuadOut.drawPolygon(qPoly);
+
             this._ctrlIndTexPack = {
                 aaScale,
                 cursor: PixiUtils.bakeGraphicsTexture(gc, curSize * aaScale, curSize * aaScale, cHalf * aaScale, cHalf * aaScale, aaScale, aaScale, texOpts),
                 cursorOutline: PixiUtils.bakeGraphicsTexture(gcOut, curSize * aaScale, curSize * aaScale, cHalf * aaScale, cHalf * aaScale, aaScale, aaScale, texOpts),
+                cursorQuadFill: PixiUtils.bakeGraphicsTexture(gQuadFill, qSize * aaScale, qSize * aaScale, qHalf * aaScale, qHalf * aaScale, aaScale, aaScale, texOpts),
+                cursorQuadOutline: PixiUtils.bakeGraphicsTexture(gQuadOut, qSize * aaScale, qSize * aaScale, qHalf * aaScale, qHalf * aaScale, aaScale, aaScale, texOpts),
                 arrowFill: PixiUtils.bakeGraphicsTexture(gFill, arrSize * aaScale, arrSize * aaScale, aHalf * aaScale, aHalf * aaScale, aaScale, aaScale, texOpts),
                 arrowOutline: PixiUtils.bakeGraphicsTexture(gOut, arrSize * aaScale, arrSize * aaScale, aHalf * aaScale, aHalf * aaScale, aaScale, aaScale, texOpts),
                 mouseCursorFill: PixiUtils.bakeGraphicsTexture(gPtrFill, ptrSize * aaScale, ptrSize * aaScale, ptrOffX * aaScale, ptrOffY * aaScale, aaScale, aaScale, texOpts),
@@ -2202,7 +2237,11 @@
                     mouseCursorAlpha: 0,
                     mouseCursorTint: 0x1e88e5,
                     mouseCursorBaseColorHex: 0x1e88e5,
-                    mouseCursorDarkened: false
+                    mouseCursorDarkened: false,
+                    mouseCursorHeldItem: false,
+                    cursorSplitActive: false,
+                    cursorSplitSpread: 0,
+                    cursorSplitCloseProgress: 0
                 };
             }
             const res = out || this._ctrlIndScratch;
@@ -2218,6 +2257,10 @@
             res.mouseCursorHideSystem = false;
             res.mouseCursorAlpha = 0;
             res.mouseCursorDarkened = false;
+            res.mouseCursorHeldItem = false;
+            res.cursorSplitActive = false;
+            res.cursorSplitSpread = 0;
+            res.cursorSplitCloseProgress = 0;
 
             const isAdv = (typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
             const inp = (typeof InputManager !== 'undefined' && InputManager) ? InputManager.state : null;
@@ -2280,9 +2323,64 @@
             const customCursorEn = (typeof customMouseCursorEnabled === 'undefined') ? true : Boolean(customMouseCursorEnabled);
             const clickDarkenFac = (typeof mouseClickDarkenFactor === 'number' && Number.isFinite(mouseClickDarkenFactor)) ? mouseClickDarkenFactor : 0.80;
 
+            const holdingGrabbableItem = Boolean(p.heldItem || (typeof globalThis !== 'undefined' && globalThis._heldItemCursorVariantActive && p.heldItem));
+            res.mouseCursorHeldItem = holdingGrabbableItem;
+            // Animate split 4-quadrant console cursor:
+            // - While holding: shows exact 4-quadrant ring, spreading radially outward with item charge (0..1)
+            // - On throw/release: quickly snaps all 4 quadrants back together (0.20s) to reform the normal console cursor
+            const MAX_CHARGE_SPREAD_PX = 12.0;
+            const CLOSE_ANIM_SEC = 0.20;
+            if (holdingGrabbableItem) {
+                const rawItemCharge = (p.heldItem && typeof p.heldItem.spinCharge === 'number')
+                    ? p.heldItem.spinCharge
+                    : (p.heldItemCharge || 0.0);
+                const maxItemCharge = (p.heldItem && typeof p.heldItem.getMaxCharge === 'function')
+                    ? (p.heldItem.getMaxCharge() || 1.0)
+                    : 1.0;
+                const clampedCharge = Math.max(0.0, Math.min(1.0, maxItemCharge > 0 ? (rawItemCharge / maxItemCharge) : rawItemCharge));
+                const targetSpread = clampedCharge * MAX_CHARGE_SPREAD_PX;
+                if (!this._heldItemCursorActive) {
+                    this._heldItemCursorActive = true;
+                    this._heldItemCursorClosing = false;
+                    this._heldItemCursorCloseElapsed = 0.0;
+                    this._heldItemCursorSpread = targetSpread;
+                } else {
+                    const smoothRate = Math.min(1.0, dt * 16.0);
+                    this._heldItemCursorSpread += (targetSpread - this._heldItemCursorSpread) * smoothRate;
+                }
+                res.cursorSplitActive = true;
+                res.cursorSplitSpread = this._heldItemCursorSpread;
+                res.cursorSplitCloseProgress = 0.0;
+            } else if (this._heldItemCursorActive) {
+                // Rising edge of release/throw: launch snappy snap-together animation
+                this._heldItemCursorActive = false;
+                this._heldItemCursorClosing = true;
+                this._heldItemCursorCloseElapsed = 0.0;
+                this._heldItemCursorCloseStart = this._heldItemCursorSpread || 0.0;
+                res.cursorSplitActive = true;
+                res.cursorSplitSpread = this._heldItemCursorCloseStart;
+                res.cursorSplitCloseProgress = 0.0;
+            } else if (this._heldItemCursorClosing) {
+                this._heldItemCursorCloseElapsed = (this._heldItemCursorCloseElapsed || 0.0) + dt;
+                const u = Math.max(0.0, Math.min(1.0, this._heldItemCursorCloseElapsed / CLOSE_ANIM_SEC));
+                const ease = 1.0 - Math.pow(1.0 - u, 3);
+                this._heldItemCursorSpread = (this._heldItemCursorCloseStart || 0.0) * (1.0 - ease);
+                if (u >= 1.0 - 1e-4) {
+                    this._heldItemCursorClosing = false;
+                    this._heldItemCursorSpread = 0.0;
+                    res.cursorSplitActive = false;
+                    res.cursorSplitSpread = 0.0;
+                    res.cursorSplitCloseProgress = 1.0;
+                } else {
+                    res.cursorSplitActive = true;
+                    res.cursorSplitSpread = this._heldItemCursorSpread;
+                    res.cursorSplitCloseProgress = ease;
+                }
+            }
             res.mouseCursorBaseColorHex = baseWhaleColor;
             res.mouseCursorDarkened = Boolean(inp.mouseDown);
-            res.mouseCursorTint = res.mouseCursorDarkened ? this._darkenHexColor(baseWhaleColor, clickDarkenFac) : baseWhaleColor;
+            const effectiveCursorBase = holdingGrabbableItem ? 0xfacc15 : baseWhaleColor;
+            res.mouseCursorTint = res.mouseCursorDarkened ? this._darkenHexColor(effectiveCursorBase, clickDarkenFac) : effectiveCursorBase;
             res.mouseCursorHideSystem = Boolean(customCursorEn && !isCustomMouseBlocked);
             if (customCursorEn && !isCustomMouseBlocked && usingKbmOrMouse && hasMouseCoords && effectiveMouseAlpha > 0.005) {
                 res.mouseCursorVisible = true;
@@ -2320,6 +2418,7 @@
             }
             const isDarkened = (this._ctrlCursorDarkenTimer || 0) > 0;
             res.cursorDarkened = isDarkened;
+            // Match exact reference image light-grey console cursor tint (darkened on press)
             res.cursorTint = isDarkened ? 0x525252 : 0xd4d4d4;
 
             // 1. Hollow-ring melee controller cursor (hidden while holding dodgeball, harpoon whale, or squid)
@@ -2609,7 +2708,58 @@
                         spOut.alpha = 0.90 * st.arrowAlpha;
                     }
                 }
-                if (st.cursorVisible && texPack.cursor) {
+                if (st.cursorVisible && st.cursorSplitActive && texPack.cursorQuadFill && texPack.cursorQuadOutline) {
+                    const spread = st.cursorSplitSpread || 0.0;
+                    const closeP = st.cursorSplitCloseProgress || 0.0;
+                    // On throw snap-close, pull quadrants slightly inward as they fuse into the solid ring
+                    const pullIn = closeP * 1.65;
+                    const diagOff = (spread - pullIn) * 0.70710678;
+                    for (let q = 0; q < 4; q++) {
+                        const rot = q * (Math.PI * 0.5);
+                        const sx = (q === 0 || q === 3) ? 1 : -1;
+                        const sy = (q === 0 || q === 1) ? 1 : -1;
+                        const qx = st.cursorX + sx * diagOff;
+                        const qy = st.cursorY + sy * diagOff;
+                        const spQF = PixiUtils.acquirePooledSprite(pool, texPack.cursorQuadFill);
+                        if (spQF) {
+                            spQF.position.set(qx, qy);
+                            spQF.rotation = rot;
+                            spQF.scale.set(invAA, invAA);
+                            spQF.tint = st.cursorTint;
+                            spQF.alpha = st.cursorAlpha;
+                        }
+                        const spQO = PixiUtils.acquirePooledSprite(pool, texPack.cursorQuadOutline);
+                        if (spQO) {
+                            spQO.position.set(qx, qy);
+                            spQO.rotation = rot;
+                            spQO.scale.set(invAA, invAA);
+                            spQO.tint = 0x000000;
+                            spQO.alpha = 0.90 * st.cursorAlpha;
+                        }
+                    }
+                    // Smooth cross-dissolve into solid normal ring during final 35% of snap-close
+                    if (closeP > 0.65 && texPack.cursor) {
+                        const mergeA = ((closeP - 0.65) / 0.35) * st.cursorAlpha;
+                        const spCurM = PixiUtils.acquirePooledSprite(pool, texPack.cursor);
+                        if (spCurM) {
+                            spCurM.position.set(st.cursorX, st.cursorY);
+                            spCurM.rotation = 0;
+                            spCurM.scale.set(invAA, invAA);
+                            spCurM.tint = st.cursorTint;
+                            spCurM.alpha = mergeA;
+                        }
+                        if (texPack.cursorOutline) {
+                            const spCurOM = PixiUtils.acquirePooledSprite(pool, texPack.cursorOutline);
+                            if (spCurOM) {
+                                spCurOM.position.set(st.cursorX, st.cursorY);
+                                spCurOM.rotation = 0;
+                                spCurOM.scale.set(invAA, invAA);
+                                spCurOM.tint = 0x000000;
+                                spCurOM.alpha = 0.90 * mergeA;
+                            }
+                        }
+                    }
+                } else if (st.cursorVisible && texPack.cursor) {
                     const spCur = PixiUtils.acquirePooledSprite(pool, texPack.cursor);
                     if (spCur) {
                         spCur.position.set(st.cursorX, st.cursorY);
@@ -2647,8 +2797,16 @@
                         spPtrOut.position.set(st.mouseCursorX, st.mouseCursorY);
                         spPtrOut.rotation = 0;
                         spPtrOut.scale.set(invAA, invAA);
-                        spPtrOut.tint = 0x000000;
+                        spPtrOut.tint = st.mouseCursorHeldItem ? 0x78350f : 0x000000;
                         spPtrOut.alpha = 0.95 * st.mouseCursorAlpha;
+                    }
+                    // Item-held console cursor look: crisp cradle ring around pointer tip
+                    if (st.mouseCursorHeldItem && typeof graphics.drawCircle === 'function') {
+                        graphics.lineStyle(2.2, 0xfacc15, 0.92 * st.mouseCursorAlpha);
+                        graphics.drawCircle(st.mouseCursorX + 2, st.mouseCursorY + 2, 11.5);
+                        graphics.lineStyle(1.0, 0x0f172a, 0.85 * st.mouseCursorAlpha);
+                        graphics.drawCircle(st.mouseCursorX + 2, st.mouseCursorY + 2, 13.0);
+                        graphics.lineStyle(0);
                     }
                 }
                 return;
@@ -2675,7 +2833,38 @@
                 graphics.endFill();
                 graphics.lineStyle(0);
             }
-            if (st.cursorVisible) {
+            if (st.cursorVisible && st.cursorSplitActive) {
+                const spread = st.cursorSplitSpread || 0.0;
+                const closeP = st.cursorSplitCloseProgress || 0.0;
+                const gapHalf = Math.max(0.0, 1.65 * (1.0 - closeP));
+                const rIn = 7.6, rOut = 12.4;
+                const outStart = gapHalf < rOut ? Math.asin(gapHalf / rOut) : 0;
+                const outEnd = Math.PI * 0.5 - outStart;
+                const inStart = gapHalf < rIn ? Math.asin(gapHalf / rIn) : 0;
+                const inEnd = Math.PI * 0.5 - inStart;
+                const diagOff = spread * 0.70710678;
+                for (let q = 0; q < 4; q++) {
+                    const baseRot = q * (Math.PI * 0.5);
+                    const sx = (q === 0 || q === 3) ? 1 : -1;
+                    const sy = (q === 0 || q === 1) ? 1 : -1;
+                    const cx = st.cursorX + sx * diagOff;
+                    const cy = st.cursorY + sy * diagOff;
+                    const poly = [];
+                    for (let s = 0; s <= 8; s++) {
+                        const a = baseRot + outStart + (outEnd - outStart) * (s / 8);
+                        poly.push(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
+                    }
+                    for (let s = 8; s >= 0; s--) {
+                        const a = baseRot + inStart + (inEnd - inStart) * (s / 8);
+                        poly.push(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
+                    }
+                    graphics.lineStyle(1.25, 0x000000, 0.90 * st.cursorAlpha);
+                    graphics.beginFill(st.cursorTint, st.cursorAlpha);
+                    graphics.drawPolygon(poly);
+                    graphics.endFill();
+                }
+                graphics.lineStyle(0);
+            } else if (st.cursorVisible) {
                 graphics.lineStyle(4.2, st.cursorTint, st.cursorAlpha);
                 graphics.drawCircle(st.cursorX, st.cursorY, 10.0);
                 graphics.lineStyle(1.2, 0x000000, 0.90 * st.cursorAlpha);
@@ -2694,10 +2883,17 @@
                     mx + 6.9,  my + 11.6,
                     mx + 12.0, my + 11.6
                 ];
-                graphics.lineStyle(1.8, 0x000000, 0.95 * st.mouseCursorAlpha);
+                graphics.lineStyle(1.8, st.mouseCursorHeldItem ? 0x78350f : 0x000000, 0.95 * st.mouseCursorAlpha);
                 graphics.beginFill(st.mouseCursorTint, 0.92 * st.mouseCursorAlpha);
                 graphics.drawPolygon(ptrPoly);
                 graphics.endFill();
+                if (st.mouseCursorHeldItem) {
+                    graphics.lineStyle(2.2, 0xfacc15, 0.92 * st.mouseCursorAlpha);
+                    graphics.drawCircle(mx + 2, my + 2, 11.5);
+                    graphics.lineStyle(1.0, 0x0f172a, 0.85 * st.mouseCursorAlpha);
+                    graphics.drawCircle(mx + 2, my + 2, 13.0);
+                    graphics.lineStyle(0);
+                }
                 graphics.lineStyle(0);
             }
         }

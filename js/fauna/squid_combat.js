@@ -774,7 +774,8 @@
                     whale.vx = Math.cos(recoilAngle) * ((typeof advMothershipRecoil !== 'undefined') ? advMothershipRecoil : 220);
                     whale.vy = Math.sin(recoilAngle) * ((typeof advMothershipRecoil !== 'undefined') ? advMothershipRecoil : 220);
                     if (whale.isDashing) whale.isDashing = false;
-                    whale.disorientTimer = 0.35;
+                    if (typeof whale.addDazeHit === 'function') whale.addDazeHit(20);
+                    else if (whale.addDaze) whale.addDaze(20 * 0.80);
                     continue;
                 }
 

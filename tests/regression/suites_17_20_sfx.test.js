@@ -1314,10 +1314,10 @@ function registerSuites(ctx) {
       normBall.vy = 0;
       normBall.isSpeedBall = false;
       normBall.update(0.016);
-      const normalTuskDaze3s = (Math.abs(pDazed.disorientTimer - 3.0) < 0.001);
+      const normalTuskDaze3s = (Math.abs(pDazed.dazeValue - 48) < 0.001);
 
-      // SpeedBall (1900 px/s >= 1400) hits tusk -> 5.0 seconds daze
-      pDazed.disorientTimer = 0;
+      // SpeedBall (1900 px/s >= 1400) hits tusk -> heavy daze (85 * 0.80 = 68)
+      pDazed.clearDaze();
       pDazed.angle = Math.PI;
       pDazed.buildInitialSpine();
       const tuskLine2 = pDazed.getTuskLine();
@@ -1327,29 +1327,32 @@ function registerSuites(ctx) {
       spdBall.vx = 1900;
       spdBall.vy = 0;
       spdBall.update(0.016);
-      const speedballTuskDaze5s = (Math.abs(pDazed.disorientTimer - 5.0) < 0.001);
+      const speedballTuskDaze5s = (Math.abs(pDazed.dazeValue - 68) < 0.001 && pDazed.isDazedFaceActive === true);
 
-      // 2. Global 1-Second Fade-Out Starting When Daze Stops & Audio Drive
-      pDazed.disorientTimer = 0.05;
-      pDazed.dazeEffectFadeTimer = 0;
-      pDazed.update(0.03); // still dazed (0.02s left)
+      // 2. Continuum hold + decay (10 pts/s) & Audio Drive
+      pDazed.clearDaze();
+      pDazed.addDaze(100); // hold = 5.5s, strength = 1.0
+      pDazed.update(0.03); // still held at 100
       const fullWhileDazed = (pDazed.getDazeEffectStrength() === 1.0 && sfx.dazeFactor === 1.0);
 
-      pDazed.update(0.03); // disorientTimer reaches 0 -> daze stops, 1s fade starts at 1.0
-      const fadeStartsAtOne = (pDazed.disorientTimer === 0 && Math.abs(pDazed.getDazeEffectStrength() - 1.0) < 0.001);
+      pDazed.dazeHoldTimer = 0;
+      pDazed.update(0.03); // just started decaying
+      const fadeStartsAtOne = (pDazed.dazeValue < 100 && pDazed.getDazeEffectStrength() > 0.99);
 
-      pDazed.update(0.50); // 0.5s into fade -> ~0.50
-      const fadeHalfway = (Math.abs(pDazed.getDazeEffectStrength() - 0.50) < 0.02 && Math.abs(sfx.dazeFactor - 0.50) < 0.02);
+      pDazed.dazeValue = 50; pDazed.dazeHoldTimer = 0;
+      pDazed.update(0.016);
+      const fadeHalfway = (Math.abs(pDazed.getDazeEffectStrength() - 0.50) < 0.01 && Math.abs(sfx.dazeFactor - 0.50) < 0.01);
 
-      pDazed.update(0.55); // > 1.0s elapsed -> 0.0
+      pDazed.dazeValue = 0; pDazed.dazeHoldTimer = 0;
+      pDazed.update(0.016);
       const fadeCompleteZero = (pDazed.getDazeEffectStrength() === 0.0 && sfx.dazeFactor === 0.0);
 
       // 3. Death immediately clears daze and silences daze SFX
-      pDazed.disorientTimer = 3.0;
+      pDazed.addDaze(80);
       pDazed.update(0.016);
-      const activeBeforeDeath = (sfx.dazeFactor === 1.0);
+      const activeBeforeDeath = (Math.abs(sfx.dazeFactor - 0.80) < 0.01);
       pDazed.die();
-      const clearedOnDeath = (pDazed.disorientTimer === 0 && pDazed.getDazeEffectStrength() === 0 && sfx.dazeFactor === 0);
+      const clearedOnDeath = (pDazed.dazeValue === 0 && pDazed.getDazeEffectStrength() === 0 && sfx.dazeFactor === 0);
       const noStarWhooshSfx = (sfx.dazeStarWhooshNoise === undefined && sfx.dazeStarChime === undefined);
 
       // Restore globals

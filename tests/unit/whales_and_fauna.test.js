@@ -284,7 +284,7 @@ function registerTests(ctx) {
 
             // 7D. Expression State Resolution
             // 1. Dazed (Uninjured dazed whale does NOT cry)
-            botA.disorientTimer = 1.5;
+            botA.addDaze(60);
             botA.isHealing = 0;
             botA.bleedTimer = 0;
             testAssert(botA.isInjured() === false, 'Uninjured dazed whale returns isInjured() === false');
@@ -295,20 +295,20 @@ function registerTests(ctx) {
             testAssert(detailsSrcWf.includes("expr = 'RMB_DASH'"), 'WebGL whale details support RMB_DASH expression');
 
             // 1. Dazed uninjured whale does not cry
-            testAssert(botA.disorientTimer > 0 && !botA.isHealing && !botA.wasInjured, 'Uninjured dazed whale does NOT mark injured/tear flags');
+            testAssert(botA.isDazedFaceActive && botA.dazeValue >= 50 && !botA.isHealing && !botA.wasInjured, 'Uninjured dazed whale does NOT mark injured/tear flags');
 
             // 2. Cry (lasts until fully healed)
-            botA.disorientTimer = 0;
+            botA.clearDaze();
             botA.isHealing = 1;
             testAssert(botA.isHealing === 1 && detailsSrcWf.includes('0x38bdf8') && detailsSrcWf.includes('quadraticCurveTo'), 'CRY expression renders cyan watery tear ribbon along cranial contour in WebGL');
 
             // 3. Dazed AND Hurt
-            botA.disorientTimer = 1.5;
+            botA.addDaze(60);
             botA.isHealing = 1;
-            testAssert(botA.disorientTimer > 0 && botA.isHealing === 1, 'DAZED + HURT expression retains both daze and tear flags');
+            testAssert(botA.isDazedFaceActive && botA.isHealing === 1, 'DAZED + HURT expression retains both daze and tear flags');
 
             // 4. Attack Dash (dashing towards whale)
-            botA.disorientTimer = 0;
+            botA.clearDaze();
             botA.isHealing = 0;
             botA.isDashing = true;
             botA.angle = 0; // facing right towards BotB at (2200, 2000)

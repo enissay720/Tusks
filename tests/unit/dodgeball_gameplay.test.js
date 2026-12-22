@@ -432,7 +432,7 @@ function registerTests(ctx) {
             testAssert(heldByDef.state === 'NEUTRAL', 'Knocked ball reverted to NEUTRAL state');
             testAssert(heldByDef.team === 0, 'Knocked ball team is neutral (0)');
             testAssert(heldByDef.vx > 0, 'Knocked ball has knockback momentum');
-            testAssert(defenderWhale.disorientTimer > 0, 'Hit whale is stunned/dazed by speedBall impact');
+            testAssert(defenderWhale.dazeValue > 0, 'Hit whale is stunned/dazed by speedBall impact');
             testAssert(incomingSpeedBall.isSpeedBall === false, 'speedBall loses status upon bouncing off tusk');
             testAssert(incomingSpeedBall.canCounterKillThrower === false, 'speedBall thrower immune to counter-catch death');
 
@@ -792,7 +792,7 @@ function registerTests(ctx) {
             dodgeballs.push(incomingSpeedBall);
 
             updateDodgeballs(0.016);
-            testAssert(defenderWhale.disorientTimer > 0, 'Whale is dazed by speedball hitting tusk');
+            testAssert(defenderWhale.dazeValue > 0, 'Whale is dazed by speedball hitting tusk');
             testAssert(defenderWhale.vx > 700, 'Whale receives proportional impulse on tusk hit (vx: ' + defenderWhale.vx.toFixed(1) + ' > 700)');
             testAssert(incomingSpeedBall.state === 'NEUTRAL', 'Ball turns neutral on tusk hit');
 
@@ -851,7 +851,7 @@ function registerTests(ctx) {
             dodgeballs.length = 0;
             entities.length = 0;
             const friendlyWhale = spawnDodgeballBot(1000, 500, 1);
-            friendlyWhale.disorientTimer = 1.0; // Dazed whale cannot catch, causes tusk deflection
+            friendlyWhale.addDaze(60); // Dazed whale (>=50) cannot catch, causes tusk deflection
             friendlyWhale.angle = 0;
             friendlyWhale.vx = 0;
             friendlyWhale.vy = 0;
@@ -1580,7 +1580,7 @@ function registerTests(ctx) {
             dodgeballs.length = 0;
             const heldByProt = new Dodgeball(protWhale.x, protWhale.y);
             heldByProt.attachTo(protWhale);
-            protWhale.disorientTimer = 0;
+            protWhale.clearDaze();
             const pTusk = protWhale.getTuskLine();
             const spdShot = new Dodgeball(pTusk.tipX + 4, pTusk.tipY);
             spdShot.state = 'FIRED';
@@ -1590,15 +1590,15 @@ function registerTests(ctx) {
             spdShot.vy = 0;
             dodgeballs.push(spdShot);
             updateDodgeballs(0.016);
-            testAssert(protWhale.disorientTimer === 0 && protWhale.heldDodgeball === heldByProt && spdShot.state === 'NEUTRAL',
-                'Protected whale is immune to SpeedBall tusk daze (5s) and retains held ball while SpeedBall deflects to NEUTRAL');
+            testAssert(protWhale.dazeValue === 0 && protWhale.heldDodgeball === heldByProt && spdShot.state === 'NEUTRAL',
+                'Protected whale is immune to SpeedBall tusk daze and retains held ball while SpeedBall deflects to NEUTRAL');
 
-            // 7c. Non-head-on tusk hit while unarmed & Protected: no 3s daze
+            // 7c. Non-head-on tusk hit while unarmed & Protected: no daze
             heldByProt.carrier = null;
             heldByProt.state = 'NEUTRAL';
             protWhale.heldDodgeball = null;
             dodgeballs.length = 0;
-            protWhale.disorientTimer = 0;
+            protWhale.clearDaze();
             const sideTuskX = (pTusk.rootX + pTusk.tipX) * 0.5;
             const sideTuskY = (pTusk.rootY + pTusk.tipY) * 0.5;
             const sideShot = new Dodgeball(sideTuskX, sideTuskY - 6);
@@ -1608,8 +1608,8 @@ function registerTests(ctx) {
             sideShot.vy = 950;
             dodgeballs.push(sideShot);
             updateDodgeballs(0.016);
-            testAssert(protWhale.disorientTimer === 0 && sideShot.state === 'NEUTRAL',
-                'Protected whale is immune to 3s tusk daze on non-head-on tusk hits and deflects ball to NEUTRAL');
+            testAssert(protWhale.dazeValue === 0 && sideShot.state === 'NEUTRAL',
+                'Protected whale is immune to tusk daze on non-head-on tusk hits and deflects ball to NEUTRAL');
 
             // 7d. Counter-stab rule respects thrower Protected immunity
             protWhale.isDead = false;

@@ -8,7 +8,7 @@ var _dbViewX = 0;
 var _dbViewY = 0;
 var _dbViewScale = 1.0;
 var _dbHasViewTransform = false;
-var _dbDepthVisualsScratch = { floorDepth: 0, depthRatio: 0, darken: 1, darkenTint: 0xffffff, blurAmount: 0, warpStrength: 0 };
+var _dbDepthVisualsScratch = { floorDepth: 0, depthRatio: 0, groundProgress: 0, darken: 1, darkenTint: 0xffffff, blurAmount: 0, warpStrength: 0 };
 
 function setDodgeballViewTransform(wcX, wcY, wcScale = 1.0) {
     _dbViewX = (typeof wcX === 'number' && Number.isFinite(wcX)) ? wcX : 0;
@@ -18,18 +18,20 @@ function setDodgeballViewTransform(wcX, wcY, wcScale = 1.0) {
 }
 
 function _readDodgeballFloorDepthVisuals(b) {
+    const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
     const fd = (b && typeof b.getFloorDepth === 'function')
         ? b.getFloorDepth()
-        : ((b && typeof b.floorDepth === 'number') ? b.floorDepth : 100);
+        : ((b && typeof b.floorDepth === 'number') ? b.floorDepth : groundDepth);
     if (typeof computeFloorDepthVisuals === 'function') {
         return computeFloorDepthVisuals(fd, _dbDepthVisualsScratch);
     }
-    const clamped = Math.max(0, Math.min(100, fd));
+    const clamped = Math.max(0, Math.min(groundDepth, fd));
     const t = clamped * 0.01;
     const darken = 1.0 - 0.18 * t;
     const c = Math.max(0, Math.min(255, Math.round(255 * darken)));
     _dbDepthVisualsScratch.floorDepth = clamped;
     _dbDepthVisualsScratch.depthRatio = t;
+    _dbDepthVisualsScratch.groundProgress = clamped / groundDepth;
     _dbDepthVisualsScratch.darken = darken;
     _dbDepthVisualsScratch.darkenTint = (c << 16) | (c << 8) | c;
     _dbDepthVisualsScratch.blurAmount = t * 0.42;
@@ -148,7 +150,7 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
             const shadOffY = 3.5 + 44.0 * elev;
             const radX = r * (1.02 + 0.38 * elev);
             const radY = r * (0.62 + 0.32 * elev);
-            const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.depthRatio)));
+            const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress)));
 
             if (b.isSpeedBall || b.speedBall) {
                 const spd = Math.hypot(b.vx || 0, b.vy || 0);
@@ -210,7 +212,7 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
         const shadOffY = 3.5 + 44.0 * elev;
         const radX = r * (1.02 + 0.38 * elev);
         const radY = r * (0.62 + 0.32 * elev);
-        const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.depthRatio)));
+        const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress)));
 
         // SpeedBall / Held World-Space Curved Shadow Afterimages (PixiJS WebGL)
         if (b.isSpeedBall || b.speedBall) {

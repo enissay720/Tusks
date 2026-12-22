@@ -33,7 +33,7 @@ class Dodgeball {
         this.siltTimer = 0.0;
         this.wasHighElev = false;
         this.hasTouchedGround = true;
-        this.floorDepth = 100; // Unified depth-illusion coordinate (0 = held/peak-speed, 100 = stationary/stray on seabed)
+        this.floorDepth = 40; // Unified depth-illusion coordinate (0 = held/peak-speed, 40 = stationary/stray on seabed)
         this._carryLiftProgress = 1.0;
         this._carryStartElev = 0.0;
         this._groundTouchBlend = 1.0;
@@ -273,24 +273,25 @@ class Dodgeball {
     }
 
     /**
-     * Compute normalized floorDepth in [0, 100] aligned with elevation/motion state:
+     * Compute normalized floorDepth in [0, 40] aligned with elevation/motion state:
      * - CARRIED (held) balls sit at 0 (active play plane).
-     * - FIRED airborne balls map peak getElevation() (1.0) -> 0 and slow/falling -> 100.
-     * - NEUTRAL/stray grounded balls map stationary -> 100 and fast rolling -> 0 via getShadowElevation().
+     * - FIRED airborne balls map peak getElevation() (1.0) -> 0 and slow/falling -> 40.
+     * - NEUTRAL/stray grounded balls map stationary -> 40 and fast rolling -> 0 via getShadowElevation().
      */
     getFloorDepth() {
-        let depth = 100;
+        const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+        let depth = groundDepth;
         if (this.state === 'CARRIED' && this.carrier) {
             depth = 0;
         } else if (this.state === 'FIRED' && !this.hasTouchedGround) {
             const elev = Math.max(0, Math.min(1.0, this.getElevation()));
-            depth = (1.0 - elev) * 100;
+            depth = (1.0 - elev) * groundDepth;
         } else {
             const shElev = Math.max(0, this.getShadowElevation());
             const norm = Math.max(0, Math.min(1.0, shElev / 0.72));
-            depth = (1.0 - norm) * 100;
+            depth = (1.0 - norm) * groundDepth;
         }
-        this.floorDepth = depth <= 0 ? 0 : (depth >= 100 ? 100 : depth);
+        this.floorDepth = depth <= 0 ? 0 : (depth >= groundDepth ? groundDepth : depth);
         return this.floorDepth;
     }
 
@@ -1230,8 +1231,9 @@ class Dodgeball {
                             applyDodgeballImpulse(ent, incomingVx, incomingVy, incomingSpeed, this.x, this.y, 0, true);
                         }
                         if (!isVictimProtected) {
-                            // SpeedBall tusk hit inflicts 5.0 seconds of daze
-                            ent.disorientTimer = Math.max(ent.disorientTimer || 0, 5.0);
+                            // SpeedBall tusk hit inflicts heavy daze (85 raw, -20% global hit scaling = 68)
+                            if (typeof ent.addDazeHit === 'function') ent.addDazeHit(85);
+                            else if (typeof ent.addDaze === 'function') ent.addDaze(85 * 0.80);
 
                             // If holding a ball, smack it out of grasp and instantly revert to neutral
                             if (ent.heldDodgeball) {
@@ -1333,7 +1335,8 @@ class Dodgeball {
                                     sfx.playProtectionDeflectAt(this.x, this.y);
                                 }
                             } else {
-                                ent.disorientTimer = Math.max(ent.disorientTimer || 0, 3.0);
+                                if (typeof ent.addDazeHit === 'function') ent.addDazeHit(60);
+                            else if (typeof ent.addDaze === 'function') ent.addDaze(60 * 0.80);
                             }
                             const tuskAng = ent.angle;
                             const normX = -Math.sin(tuskAng);
@@ -1404,7 +1407,8 @@ class Dodgeball {
                                 }
                                 return;
                             }
-                            ent.disorientTimer = Math.max(ent.disorientTimer || 0, 3.0);
+                            if (typeof ent.addDazeHit === 'function') ent.addDazeHit(60);
+                            else if (typeof ent.addDaze === 'function') ent.addDaze(60 * 0.80);
                             const tuskAng = ent.angle;
                             const normX = -Math.sin(tuskAng);
                             const normY = Math.cos(tuskAng);

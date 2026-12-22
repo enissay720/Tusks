@@ -460,7 +460,8 @@
                         if (target.nodes.length > 6 && Math.random() < 0.40) {
                             severWhaleFromBlast(target, target.nodes.length - 1, blastAngle, forceMag * 0.6);
                         } else {
-                            target.disorientTimer = Math.max(target.disorientTimer || 0, 0.60);
+                            if (typeof target.addDazeHit === 'function') target.addDazeHit(30);
+                            else if (typeof target.addDaze === 'function') target.addDaze(30 * 0.80);
                         }
                     }
                 }

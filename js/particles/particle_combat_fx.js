@@ -172,8 +172,10 @@ function selectTuskCombatFXType(dirAX, dirAY, dirBX, dirBY, rotForceA, rotForceB
     const maxRefEnergy = safeThresh * 2.6;
     const rawRatio = (totalEnergy || safeThresh) / maxRefEnergy;
     const powerScale = Math.max(0.42, Math.min(1.0, rawRatio));
+    const fxIntensity = Math.max(0.0, Math.min(1.0, (powerScale - 0.42) / (1.0 - 0.42)));
+    const dazeGain = (10 + fxIntensity * 70) * 0.80;
 
-    return { fxType, variant, powerScale };
+    return { fxType, variant, powerScale, fxIntensity, dazeGain };
 }
 
 /**

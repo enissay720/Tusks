@@ -163,6 +163,30 @@
                             }
                         }
                     }
+                } else if (pt.isShrapnelFX) {
+                    const alpha = (pt.alpha !== undefined) ? pt.alpha : Math.max(0, Math.min(1.0, pt.life / Math.max(0.01, pt.maxLife)));
+                    if (alpha > 0.01) {
+                        const col = hexToNumber(pt.color, 0x475569);
+                        const edgeCol = 0x0f172a;
+                        const shape = _MATTER_SHAPES[4 + ((pt.variant || 0) % 2)];
+                        const r = pt.size || 4.0;
+                        const cosA = Math.cos(pt.angle || 0);
+                        const sinA = Math.sin(pt.angle || 0);
+                        const flatPoly = _acquirePolyScratch();
+                        for (let v = 0; v < shape.length; v++) {
+                            const vx = shape[v][0] * r * 1.35;
+                            const vy = shape[v][1] * r * 0.62;
+                            flatPoly.push(
+                                pt.x + vx * cosA - vy * sinA,
+                                pt.y + vx * sinA + vy * cosA
+                            );
+                        }
+                        this.particleGraphics.lineStyle(1.0, edgeCol, alpha * 0.95);
+                        this.particleGraphics.beginFill(col, alpha);
+                        this.particleGraphics.drawPolygon(flatPoly);
+                        this.particleGraphics.endFill();
+                        this.particleGraphics.lineStyle(0);
+                    }
                 } else if (pt.isMatterSplatter) {
                     // Physics-driven irregular organic/mechanical body matter splatter chunk
                     const alpha = (pt.alpha !== undefined) ? pt.alpha : Math.max(0, Math.min(1.0, pt.life / Math.max(0.01, pt.maxLife)));

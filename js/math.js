@@ -272,11 +272,13 @@ function sampleOceanCurrent(x, y, time = 0, out = null) {
     return target;
 }
 
-// Unified floorDepth depth-illusion constants & zero-allocation helpers (0 = active play plane, 100 = seabed)
-var FLOOR_DEPTH_MAX = 100;
+// Unified floorDepth depth-illusion constants & zero-allocation helpers (0 = active play plane, 40 = seabed / ground plane)
+var FLOOR_DEPTH_GROUND = 40;
+var FLOOR_DEPTH_MAX = 40;
 var _floorDepthVisualsScratch = {
     floorDepth: 0,
     depthRatio: 0,
+    groundProgress: 0,
     darken: 1.0,
     darkenTint: 0xffffff,
     blurAmount: 0.0,
@@ -289,7 +291,13 @@ function clampFloorDepth(value) {
 }
 
 function floorDepthToRatio(floorDepth) {
+    // Optical shader attenuation ratio (0.0 at active play plane, 0.40 at ground plane)
     return clampFloorDepth(floorDepth) * 0.01;
+}
+
+function floorDepthToGroundProgress(floorDepth) {
+    // Shadow/scale settling progress (0.0 at active play plane, 1.0 on ground at floorDepth = 40)
+    return clampFloorDepth(floorDepth) / FLOOR_DEPTH_GROUND;
 }
 
 function darkenHexColor(hex, factor) {
@@ -304,12 +312,14 @@ function computeFloorDepthVisuals(floorDepth, out) {
     const dst = out || _floorDepthVisualsScratch;
     const fd = clampFloorDepth(floorDepth);
     const t = fd * 0.01;
+    const groundProgress = fd / FLOOR_DEPTH_GROUND;
     const darken = 1.0 - 0.18 * t;
     const r = Math.min(255, Math.max(0, Math.round(255 * darken * (1.0 - 0.04 * t))));
     const g = Math.min(255, Math.max(0, Math.round(255 * darken * (1.0 - 0.01 * t))));
     const b = Math.min(255, Math.max(0, Math.round(255 * darken * Math.min(1.0, 1.0 + 0.03 * t))));
     dst.floorDepth = fd;
     dst.depthRatio = t;
+    dst.groundProgress = groundProgress;
     dst.darken = darken;
     dst.darkenTint = (r << 16) | (g << 8) | b;
     dst.blurAmount = t * 0.42;
@@ -318,9 +328,11 @@ function computeFloorDepthVisuals(floorDepth, out) {
 }
 
 if (typeof window !== 'undefined') {
+    window.FLOOR_DEPTH_GROUND = FLOOR_DEPTH_GROUND;
     window.FLOOR_DEPTH_MAX = FLOOR_DEPTH_MAX;
     window.clampFloorDepth = clampFloorDepth;
     window.floorDepthToRatio = floorDepthToRatio;
+    window.floorDepthToGroundProgress = floorDepthToGroundProgress;
     window.darkenHexColor = darkenHexColor;
     window.computeFloorDepthVisuals = computeFloorDepthVisuals;
     window.hexToRgb = hexToRgb;
@@ -334,9 +346,11 @@ if (typeof window !== 'undefined') {
     window.sampleOceanCurrent = sampleOceanCurrent;
 }
 if (typeof globalThis !== 'undefined') {
+    globalThis.FLOOR_DEPTH_GROUND = FLOOR_DEPTH_GROUND;
     globalThis.FLOOR_DEPTH_MAX = FLOOR_DEPTH_MAX;
     globalThis.clampFloorDepth = clampFloorDepth;
     globalThis.floorDepthToRatio = floorDepthToRatio;
+    globalThis.floorDepthToGroundProgress = floorDepthToGroundProgress;
     globalThis.darkenHexColor = darkenHexColor;
     globalThis.computeFloorDepthVisuals = computeFloorDepthVisuals;
     globalThis.hexToRgb = hexToRgb;

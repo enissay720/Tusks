@@ -15,6 +15,7 @@ function initGame() {
     inkParticles = [];
     mineralDeposits = [];
     navalMines = [];
+    if (typeof grabbableItems !== 'undefined' && grabbableItems) grabbableItems.length = 0;
     zombieRespawnQueue = [];
     if (typeof dodgeballs !== 'undefined' && dodgeballs) dodgeballs.length = 0;
     if (typeof xpOrbs !== 'undefined' && xpOrbs) xpOrbs.length = 0;
@@ -132,6 +133,7 @@ function initGame() {
 
         mineralDeposits = [];
         navalMines = [];
+        if (typeof grabbableItems !== 'undefined' && grabbableItems) grabbableItems.length = 0;
         if (typeof spawnAmbientNavalMines === 'function') spawnAmbientNavalMines(4);
         const minCount = Math.max(2, Math.min(20, harvestMineralCount));
         for (let i = 0; i < minCount; i++) {

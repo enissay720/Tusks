@@ -169,7 +169,7 @@
             u.uFacing = ent.angle || 0;
             u.uTime = (u.uTime + dt) % 1000.0;
             u.uFloorDepth = (ent && typeof ent.floorDepth === 'number')
-                ? Math.max(0.0, Math.min(1.0, ent.floorDepth * 0.01))
+                ? Math.max(0.0, Math.min(0.40, ent.floorDepth * 0.01))
                 : 0.0;
 
             if (ent.isMothership) {
@@ -208,9 +208,9 @@
             u.uFacing = (piece.nodes && piece.nodes[0] && piece.nodes[0].angle !== undefined) ? piece.nodes[0].angle : (piece.angle || 0);
             u.uTime = (u.uTime + dt) % 1000.0;
             if (piece && typeof piece.floorDepth === 'number') {
-                u.uFloorDepth = Math.max(0.0, Math.min(1.0, piece.floorDepth * 0.01));
+                u.uFloorDepth = Math.max(0.0, Math.min(0.40, piece.floorDepth * 0.01));
             } else if (piece && typeof piece.sinkElevation === 'number') {
-                u.uFloorDepth = Math.max(0.0, Math.min(1.0, 1.0 - piece.sinkElevation));
+                u.uFloorDepth = Math.max(0.0, Math.min(0.40, (1.0 - piece.sinkElevation) * 0.40));
             } else {
                 u.uFloorDepth = 0.0;
             }
@@ -289,7 +289,9 @@
         }
     `;
 
-    const _DEPTH_BUCKET_COUNT = 10;
+    const _DEPTH_MAX_VALUE = 40;
+    const _DEPTH_BUCKET_STEP = 5;
+    const _DEPTH_BUCKET_COUNT = 8; // 5, 10, 15, 20, 25, 30, 35, 40 (normalized 0.05 .. 0.40)
     const _sharedDepthBuckets = new Array(_DEPTH_BUCKET_COUNT).fill(null);
 
     class FloorDepthFilter {
@@ -300,7 +302,8 @@
             if (typeof PIXI === 'undefined' || typeof PIXI.Filter !== 'function') {
                 return;
             }
-            const t = Math.max(0.0, Math.min(1.0, (typeof initialFloorDepth === 'number' ? initialFloorDepth : 0) * 0.01));
+            const fd = Math.max(0, Math.min(_DEPTH_MAX_VALUE, (typeof initialFloorDepth === 'number' && Number.isFinite(initialFloorDepth)) ? initialFloorDepth : 0));
+            const t = fd * 0.01;
             try {
                 this.filter = new PIXI.Filter(null, FLOOR_DEPTH_FRAGMENT_SHADER, {
                     uResolution: this._resVec,
@@ -320,13 +323,13 @@
 
         /**
          * Update shader uniforms in-place with zero memory allocation.
-         * @param {number} floorDepth - 0 (active play plane) to 100 (settled on seabed)
+         * @param {number} floorDepth - 0 (active play plane) to 40 (settled on seabed / ground plane)
          */
         update(floorDepth, time = 0, warpStrength = 0.50, warpSpeed = 1.0, warpFrequency = 1.0, width = 1920, height = 1080) {
             if (!this.filter || !this.filter.uniforms) return;
             const u = this.filter.uniforms;
-            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? floorDepth : 0;
-            u.uFloorDepth = Math.max(0.0, Math.min(1.0, fd * 0.01));
+            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? Math.max(0, Math.min(_DEPTH_MAX_VALUE, floorDepth)) : 0;
+            u.uFloorDepth = fd * 0.01;
             u.uTime = (time || 0) % 1000.0;
             u.uWarpStrength = (typeof warpStrength === 'number' && Number.isFinite(warpStrength)) ? warpStrength : 0.50;
             u.uWarpSpeed = (typeof warpSpeed === 'number' && Number.isFinite(warpSpeed)) ? warpSpeed : 1.0;
@@ -345,21 +348,22 @@
         }
 
         /**
-         * Acquire a shared quantized bucket filter (10 levels, 1 compiled WebGL program)
+         * Acquire a shared quantized bucket filter (8 levels: 5..40, 1 compiled WebGL program)
          * so multiple entities rendered in the same frame keep independent uFloorDepth values.
          */
         static getSharedBucket(floorDepth, time = 0, warpStrength = 0.50, warpSpeed = 1.0, warpFrequency = 1.0, width = 1920, height = 1080) {
             if (typeof PIXI === 'undefined' || typeof PIXI.Filter !== 'function') return null;
-            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? Math.max(0, Math.min(100, floorDepth)) : 0;
+            const fd = (typeof floorDepth === 'number' && Number.isFinite(floorDepth)) ? Math.max(0, Math.min(_DEPTH_MAX_VALUE, floorDepth)) : 0;
             if (fd <= 0.5) return null;
-            const idx = Math.max(0, Math.min(_DEPTH_BUCKET_COUNT - 1, Math.ceil(fd / 10) - 1));
+            const idx = Math.max(0, Math.min(_DEPTH_BUCKET_COUNT - 1, Math.ceil(fd / _DEPTH_BUCKET_STEP) - 1));
             let bucket = _sharedDepthBuckets[idx];
+            const bucketDepth = (idx + 1) * _DEPTH_BUCKET_STEP;
             if (!bucket) {
-                bucket = new FloorDepthFilter((idx + 1) * 10);
+                bucket = new FloorDepthFilter(bucketDepth);
                 _sharedDepthBuckets[idx] = bucket;
             }
             if (!bucket.filter) return null;
-            bucket.update((idx + 1) * 10, time, warpStrength, warpSpeed, warpFrequency, width, height);
+            bucket.update(bucketDepth, time, warpStrength, warpSpeed, warpFrequency, width, height);
             return bucket;
         }
 

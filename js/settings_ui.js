@@ -498,6 +498,21 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <span>Activate Placement Mode</span>
 </button>
 </div>
+<div id="spawnItemsSection" class="bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-2.5">
+<div>
+<label class="font-black text-amber-950 block text-xs uppercase tracking-wider mb-0.5">Items</label>
+<p class="text-[10px] text-gray-600 font-normal">Grabbable throwable items spawned at ground level. Grab with LMB (mouse) or RT (controller) within 1.4 tusk lengths.</p>
+</div>
+<div class="space-y-1">
+<label class="text-gray-700 font-bold block text-[11px]">Item Choice</label>
+<select id="selSpawnItem" class="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-bold text-gray-800 cursor-pointer shadow-sm">
+<option value="mini_mine">Mini Mine (Throwable • 0.7s Fuse • 0.5x Blast)</option>
+</select>
+</div>
+<button id="btnSpawnItem" class="stone-btn-moss w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5">
+<span>Spawn Selected Item</span>
+</button>
+</div>
 </div>
 <!-- Tab 5: Combat & Precision Slicing (Clean Unified) -->
 <div id="tabContentCombat" class="space-y-3.5 hidden">

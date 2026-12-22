@@ -112,7 +112,8 @@ function reinstateLastEliminatedTeammate(catcher) {
     whaleToReinstate.targetAngle = facingAngle;
     whaleToReinstate.invulnTimer = 2.0;
     whaleToReinstate.dodgeballPossessInvulnTimer = 2.0;
-    whaleToReinstate.disorientTimer = 0;
+    if (typeof whaleToReinstate.clearDaze === 'function') whaleToReinstate.clearDaze();
+    else whaleToReinstate.disorientTimer = 0;
     whaleToReinstate.dashWindupTimer = 0;
     whaleToReinstate.isDashing = false;
     whaleToReinstate.isBoosting = false;

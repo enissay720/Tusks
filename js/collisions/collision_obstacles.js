@@ -132,7 +132,8 @@ function resolveMineralDepositCollisions(alive, count) {
                             ent.isDashing = false;
                             ent.postDashBubbleTimer = postDashBubbleDuration;
                         }
-                        ent.disorientTimer = 0.25;
+                        if (typeof ent.addDazeHit === 'function') ent.addDazeHit(15);
+                        else if (typeof ent.addDaze === 'function') ent.addDaze(15 * 0.80);
 
                         try {
                             if (typeof sfx !== 'undefined' && sfx) {
@@ -164,7 +165,8 @@ function resolveMineralDepositCollisions(alive, count) {
                                 spawnSiltBurst(ent.x, ent.y, Math.round(siltAmount * 0.8), null, Math.PI * 2, 0.9);
                             }
                         }
-                        ent.disorientTimer = 0.20;
+                        if (typeof ent.addDazeHit === 'function') ent.addDazeHit(15);
+                        else if (typeof ent.addDaze === 'function') ent.addDaze(15 * 0.80);
 
                         try {
                             if (typeof sfx !== 'undefined' && sfx) {

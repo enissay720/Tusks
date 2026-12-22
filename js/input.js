@@ -50,8 +50,12 @@
         primaryPressed: false,
         secondaryPressed: false,
         rtPressed: false,
+        rtJustPressed: false,
+        rsbPressed: false,
+        rsbJustPressed: false,
         lbPressed: false,
         lmbPressed: false,
+        lmbJustPressed: false,
         mouse4Pressed: false,
         chargePressed: false,
         chargeJustPressed: false,
@@ -86,6 +90,10 @@
     let _prevAPressed = false;
     let _prevChargePressed = false;
     let _prevCancelChargePressed = false;
+    let _prevRtPressed = false;
+    let _prevRsbPressed = false;
+    let _lmbTapLatched = false;
+    let _rtTapLatched = false;
     let _activeGamepadIndex = -1;
     let _eventsAttached = false;
     let _lastKbmActivityTime = 0;
@@ -272,7 +280,16 @@
         if (e && e.button === 3 && typeof e.preventDefault === 'function') {
             e.preventDefault();
         }
+        if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+            _lastMouseX = e.clientX;
+            _lastMouseY = e.clientY;
+            InputState.mouseX = e.clientX;
+            InputState.mouseY = e.clientY;
+        }
         _syncMouseButtonState(e, true);
+        if (e && e.button === 0) {
+            _lmbTapLatched = true;
+        }
         _lastKbmActivityTime = _getNowMs();
     }
 
@@ -291,8 +308,12 @@
         _mouseDown = false;
         InputState.mouseDown = false;
         InputState.lmbPressed = false;
+        InputState.lmbJustPressed = false;
         InputState.mouse4Pressed = false;
         InputState.rtPressed = false;
+        InputState.rtJustPressed = false;
+        InputState.rsbPressed = false;
+        InputState.rsbJustPressed = false;
         InputState.lbPressed = false;
         InputState.chargePressed = false;
         InputState.chargeJustPressed = false;
@@ -301,6 +322,10 @@
         InputState.cancelChargeJustPressed = false;
         _prevChargePressed = false;
         _prevCancelChargePressed = false;
+        _prevRtPressed = false;
+        _prevRsbPressed = false;
+        _lmbTapLatched = false;
+        _rtTapLatched = false;
     }
 
     function attachEvents() {
@@ -360,8 +385,12 @@
         InputState.primaryPressed = false;
         InputState.secondaryPressed = false;
         InputState.rtPressed = false;
+        InputState.rtJustPressed = false;
+        InputState.rsbPressed = false;
+        InputState.rsbJustPressed = false;
         InputState.lbPressed = false;
         InputState.lmbPressed = false;
+        InputState.lmbJustPressed = false;
         InputState.mouse4Pressed = false;
         InputState.chargePressed = false;
         InputState.chargeJustPressed = false;
@@ -372,6 +401,10 @@
         _prevAPressed = false;
         _prevChargePressed = false;
         _prevCancelChargePressed = false;
+        _prevRtPressed = false;
+        _prevRsbPressed = false;
+        _lmbTapLatched = false;
+        _rtTapLatched = false;
         _mouseAimActive = false;
         _lastMouseX = null;
         _lastMouseY = null;
@@ -600,9 +633,20 @@
             InputState.secondaryPressed = kbmSecondary;
         }
 
-        InputState.rtPressed = Boolean(pad && padRt);
+        const rtNow = Boolean(pad && padRt);
+        InputState.rtPressed = rtNow;
+        InputState.rtJustPressed = Boolean((rtNow && !_prevRtPressed) || _rtTapLatched);
+        _prevRtPressed = rtNow;
+        _rtTapLatched = false;
+        const rsbNow = Boolean(pad && _isButtonPressed(pad, 11)); // RSB / R3 -> Spawn Mini Mine near player
+        InputState.rsbPressed = rsbNow;
+        InputState.rsbJustPressed = Boolean(rsbNow && !_prevRsbPressed);
+        _prevRsbPressed = rsbNow;
         InputState.lbPressed = Boolean(pad && padLb);
-        InputState.lmbPressed = (_mouseButtonsMask & 0x01) !== 0;
+        const lmbNow = (_mouseButtonsMask & 0x01) !== 0;
+        InputState.lmbPressed = lmbNow;
+        InputState.lmbJustPressed = Boolean(_lmbTapLatched);
+        _lmbTapLatched = false;
         InputState.mouse4Pressed = (_mouseButtonsMask & 0x08) !== 0;
         InputState.chargePressed = (InputState.activeDevice === 'gamepad' && pad) ? InputState.rtPressed : InputState.lmbPressed;
         InputState.chargeJustPressed = Boolean(InputState.chargePressed && !_prevChargePressed);
@@ -624,7 +668,7 @@
 
     function isMouseAimActive() {
         if (!_mouseAimActive) return false;
-        const holdingDodgeball = Boolean(typeof player !== 'undefined' && player && player.isPlayer && !player.isDead && player.heldDodgeball);
+        const holdingDodgeball = Boolean(typeof player !== 'undefined' && player && player.isPlayer && !player.isDead && (player.heldDodgeball || player.heldItem));
         if (holdingDodgeball) {
             const dbTimeout = (typeof mouseAimIdleTimeoutDodgeball !== 'undefined') ? _cfgNum(mouseAimIdleTimeoutDodgeball, MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC, 0) : MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC;
             return _mouseIdleTimer < dbTimeout - 1e-9;

@@ -28,6 +28,8 @@ const _sliceSwoopPool = [];
 const _inkCloudPool = [];
 const _matterSplatterPool = [];
 const MATTER_SPLATTER_MAX_POOL = 240;
+const _shrapnelPool = [];
+const SHRAPNEL_MAX_POOL = 180;
 const INK_CLOUD_MAX_PARTICLES = 180;
 const _inkCurrentScratch = { vx: 0, vy: 0 };
 
@@ -663,5 +665,82 @@ class InkCloudParticle {
         }
         this.alpha = Math.max(0, Math.min(1.0, this.baseAlpha * fadeIn * fadeOut));
     }
+}
+
+// ============================================================================
+// SHRAPNEL FX POOL (Mini Mine & scaled blast metallic debris)
+// ============================================================================
+class ShrapnelFX {
+    constructor(x = 0, y = 0, vx = 0, vy = 0, size = 4.5, maxLife = 0.72, color = '#475569') {
+        this.isShrapnelFX = true;
+        this.init(x, y, vx, vy, size, maxLife, color);
+    }
+
+    init(x, y, vx, vy, size = 4.5, maxLife = 0.72, color = '#475569') {
+        this.x = x;
+        this.y = y;
+        this.vx = vx;
+        this.vy = vy;
+        this.size = size;
+        this.life = maxLife;
+        this.maxLife = maxLife;
+        this.angle = Math.random() * Math.PI * 2;
+        this.spin = (Math.random() - 0.5) * 20.0;
+        this.color = color;
+        this.variant = Math.floor(Math.random() * 4);
+        this.alpha = 1.0;
+        return this;
+    }
+
+    update(dt) {
+        const stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+        this.x += this.vx * stepDt;
+        this.y += this.vy * stepDt;
+        this.angle += this.spin * stepDt;
+        const drag = Math.exp(-3.4 * stepDt);
+        this.vx *= drag;
+        this.vy *= drag;
+        this.spin *= Math.exp(-2.2 * stepDt);
+        this.life -= stepDt;
+        const t = Math.max(0, Math.min(1.0, this.life / Math.max(0.001, this.maxLife)));
+        this.alpha = t * t * (3.0 - 2.0 * t);
+    }
+}
+
+function recycleShrapnelFX(p) {
+    if (p && _shrapnelPool.length < SHRAPNEL_MAX_POOL) _shrapnelPool.push(p);
+}
+
+function getPooledShrapnelFX(x, y, vx, vy, size = 4.5, maxLife = 0.72, color = '#475569') {
+    if (_shrapnelPool.length > 0) {
+        const p = _shrapnelPool.pop();
+        p.init(x, y, vx, vy, size, maxLife, color);
+        return p;
+    }
+    return new ShrapnelFX(x, y, vx, vy, size, maxLife, color);
+}
+
+function spawnShrapnelFX(x, y, count = 18, powerScale = 0.5) {
+    if (typeof particles === 'undefined' || !Array.isArray(particles)) return 0;
+    const pScale = Math.max(0.2, Math.min(2.0, powerScale || 0.5));
+    const n = Math.max(1, Math.min(64, Math.round(count || 18)));
+    const palette = ['#334155', '#475569', '#64748b', '#94a3b8', '#1e293b'];
+    for (let i = 0; i < n; i++) {
+        const ang = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+        const spd = (190 + Math.random() * 440) * (0.65 + 0.35 * pScale);
+        const size = (3.0 + Math.random() * 4.5) * (0.8 + 0.25 * pScale);
+        const life = 0.42 + Math.random() * 0.46;
+        const col = palette[i % palette.length];
+        particles.push(getPooledShrapnelFX(
+            x + Math.cos(ang) * (4 + Math.random() * 8),
+            y + Math.sin(ang) * (4 + Math.random() * 8),
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            size,
+            life,
+            col
+        ));
+    }
+    return n;
 }
 

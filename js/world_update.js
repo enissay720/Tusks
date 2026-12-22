@@ -30,6 +30,11 @@ function updateWorldParticlesAndEntities(dt) {
         updateDodgeballs(dt);
     }
 
+    // 1e. Grabbable Items (Mini Mines, etc.) Update
+    if (typeof updateGrabbableItems === 'function') {
+        updateGrabbableItems(dt);
+    }
+
     // 2. Sparks & Particles Compaction (with Pool Recycling)
     let pWrite = 0;
     for (let r = 0; r < particles.length; r++) {
@@ -47,6 +52,8 @@ function updateWorldParticlesAndEntities(dt) {
             recycleDodgeballHitStarFX(pt);
         } else if (pt.isMatterSplatter && typeof recycleBodyMatterSplatter === 'function') {
             recycleBodyMatterSplatter(pt);
+        } else if (pt.isShrapnelFX && typeof recycleShrapnelFX === 'function') {
+            recycleShrapnelFX(pt);
         } else if (typeof recycleSpark === 'function') {
             recycleSpark(pt);
         }

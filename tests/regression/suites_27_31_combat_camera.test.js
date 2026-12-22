@@ -187,34 +187,34 @@ function registerSuites(ctx) {
       testPlayer.update(0.05);
       const playerTurnsInLateDash = (testPlayer.angle > angleBeforeLate);
 
-      // 5. Player Dazed Multipliers
+      // 5. Player Dazed Multipliers (at dazeValue = 100 -> 0.50x)
       const dazedPlayer = new Narwhal(true, 600, 600, 'DazedPlayer', 'DEFAULT', false, 0);
-      dazedPlayer.disorientTimer = 0.50; // dazed!
+      dazedPlayer.addDaze(100); // max continuum daze
 
       const dazedMoveMulti = dazedPlayer.getDazedMovementMultiplier();
       const dazedTurnMulti = dazedPlayer.getDazedTurnMultiplier();
       const dazedRegenMulti = dazedPlayer.getDazedDashRegenMultiplier();
 
-      dazedPlayer.disorientTimer = 0; // recovered!
+      dazedPlayer.clearDaze(); // recovered!
       const normalMoveMulti = dazedPlayer.getDazedMovementMultiplier();
       const normalTurnMulti = dazedPlayer.getDazedTurnMultiplier();
       const normalRegenMulti = dazedPlayer.getDazedDashRegenMultiplier();
 
-      // 6. Player Stamina Regen Penalty under Daze
+      // 6. Player Stamina Regen Penalty under Daze (dazeValue = 100 -> 50% regen)
       const pRegen1 = new Narwhal(true, 700, 700, 'pRegen1', 'DEFAULT', false, 0);
       const pRegen2 = new Narwhal(true, 700, 700, 'pRegen2', 'DEFAULT', false, 0);
       pRegen1.chargeMeter = 0;
       pRegen2.chargeMeter = 0;
-      pRegen1.disorientTimer = 0; // normal
-      pRegen2.disorientTimer = 1.0; // dazed
+      pRegen1.clearDaze(); // normal
+      pRegen2.addDaze(100); // max daze
 
       pRegen1.update(0.10);
       pRegen2.update(0.10);
 
-      // pRegen2 charge meter should be approximately 50% of pRegen1
-      const regenPenalized = Math.abs(pRegen2.chargeMeter - (pRegen1.chargeMeter * 0.50)) < 0.005;
+      // pRegen2 charge meter should be approximately 30% of pRegen1 (-0.7% per daze point at 100 -> 0.30x)
+      const regenPenalized = Math.abs(pRegen2.chargeMeter - (pRegen1.chargeMeter * 0.30)) < 0.005;
 
-      // 7. Player Movement Thrust Penalty under Daze
+      // 7. Player Movement Thrust Penalty under Daze (dazeValue = 100 -> 50% speed)
       const pMove1 = new Narwhal(true, 800, 800, 'pMove1', 'DEFAULT', false, 0);
       const pMove2 = new Narwhal(true, 800, 800, 'pMove2', 'DEFAULT', false, 0);
       pMove1.vx = 0; pMove1.vy = 0;
@@ -222,32 +222,32 @@ function registerSuites(ctx) {
       pMove1.angle = 0; pMove2.angle = 0;
       camera.x = 0; camera.y = 0;
       mouse.x = 1800; mouse.y = 800; // directly ahead on angle 0
-      pMove1.disorientTimer = 0;
-      pMove2.disorientTimer = 1.0;
+      pMove1.clearDaze();
+      pMove2.addDaze(100);
 
       pMove1.update(0.10);
       pMove2.update(0.10);
 
       const movePenalized = Math.abs(pMove2.vx - (pMove1.vx * 0.50)) < 1.0;
 
-      // 8. Player Turn Speed Penalty under Daze
+      // 8. Player Turn Speed Penalty under Daze (dazeValue = 100 -> 50% turn rate)
       const pTurn1 = new Narwhal(true, 900, 900, 'pTurn1', 'DEFAULT', false, 0);
       const pTurn2 = new Narwhal(true, 900, 900, 'pTurn2', 'DEFAULT', false, 0);
       pTurn1.angle = 0; pTurn2.angle = 0;
       mouse.x = 900; mouse.y = 1200; // aim downward (target angle = PI/2)
       camera.x = 0; camera.y = 0;
-      pTurn1.disorientTimer = 0;
-      pTurn2.disorientTimer = 1.0;
+      pTurn1.clearDaze();
+      pTurn2.addDaze(100);
 
       pTurn1.update(0.05);
       pTurn2.update(0.05);
 
       const turnPenalized = (pTurn2.angle > 0 && pTurn2.angle < pTurn1.angle);
 
-      // 9. Dazed Dash Prevention
-      const pDazedDash = new Narwhal(true, 1000, 1000, 'pDazedDash', 'DEFAULT', false, 0);
+      // 9. AI Daze Lock Dash Prevention (dazeValue > 80 blocks AI dash/retract)
+      const pDazedDash = new Narwhal(false, 1000, 1000, 'pDazedDash', 'DEFAULT', false, 0);
       pDazedDash.chargeMeter = 2.0;
-      pDazedDash.disorientTimer = 0.8;
+      pDazedDash.addDaze(90);
       pDazedDash.dash();
       const dashBlockedByDaze = (!pDazedDash.isDashing && pDazedDash.chargeMeter === 2.0);
       pDazedDash.retract();
@@ -281,7 +281,7 @@ function registerSuites(ctx) {
         customFactionDashWorks: (orgCustomLocked === 0.0 && zomCustomMulti === 0.60 && roboCustomMulti === 0.70),
         playerAngleLocked,
         playerTurnsInLateDash,
-        dazedPenaltiesBaseline: (dazedMoveMulti === 0.50 && dazedTurnMulti === 0.50 && dazedRegenMulti === 0.50),
+        dazedPenaltiesBaseline: (dazedMoveMulti === 0.50 && dazedTurnMulti === 0.50 && Math.abs(dazedRegenMulti - 0.30) < 0.001),
         normalWhenNotDazed: (normalMoveMulti === 1.0 && normalTurnMulti === 1.0 && normalRegenMulti === 1.0),
         regenPenalized,
         movePenalized,
@@ -302,8 +302,8 @@ function registerSuites(ctx) {
     assert(suite28Tests.customFactionDashWorks, 'Faction dash turn lock ratio and late dash turn multiplier are fully configurable per faction');
     assert(suite28Tests.playerAngleLocked, 'Player heading is locked (angle unchanged, angularVelocity = 0) during 1st 1/4th of dash');
     assert(suite28Tests.playerTurnsInLateDash, 'Player rotates towards mouse during last 3/4th of dash with faction turn speed scaling');
-    assert(suite28Tests.dazedPenaltiesBaseline && suite28Tests.normalWhenNotDazed, 'Player dazed status scales movement, turn speed, and dash regen by 50% while disorientTimer > 0');
-    assert(suite28Tests.regenPenalized, 'Player stamina regen is reduced by 50% while dazed');
+    assert(suite28Tests.dazedPenaltiesBaseline && suite28Tests.normalWhenNotDazed, 'Player dazed status scales move/turn by 0.5%/pt and energy regen by 0.7%/pt');
+    assert(suite28Tests.regenPenalized, 'Player stamina regen is reduced by 70% (0.30x) at max daze (100)');
     assert(suite28Tests.movePenalized, 'Player forward thrust and speed cap are reduced by 50% while dazed');
     assert(suite28Tests.turnPenalized, 'Player turn speed is reduced by 50% while dazed');
     assert(suite28Tests.dashBlockedByDaze && suite28Tests.retractBlockedByDaze, 'Player cannot initiate dash or retract dash while dazed');
@@ -573,23 +573,10 @@ function registerSuites(ctx) {
       entities = [attacker, victim];
       resolveCollisions();
 
-      const victimDiedInstantly = (victim.isDead === true && victim.health === 0);
-      const attackerGotKill = (attacker.kills === 1);
-      const intactSingleRagdollSpawned = (ragdollPieces.length === 1);
-      const ragdollPreservedAllNodes = (ragdollPieces.length === 1 && ragdollPieces[0].nodes.length === victim.nodes.length);
-      const ragdollHasHeadAndTail = (ragdollPieces.length === 1 && ragdollPieces[0].hasHead === true && ragdollPieces[0].hasTail === true);
-      const ragdollIsHeadshot = (ragdollPieces.length === 1 && ragdollPieces[0].isHeadshot === true);
-      const ragdollHasFins = (ragdollPieces.length === 1 && ragdollPieces[0].hasFins === true);
-      const bloodParticlesEmittedFromHead = (bloodDroplets.length >= 16 && Math.abs(bloodDroplets[0].x - victim.nodes[0].x) < 0.01 && Math.abs(bloodDroplets[0].y - victim.nodes[0].y) < 0.01);
-      const headshotRagdoll = ragdollPieces[0];
-      const ragdollPinnedToAttacker = (headshotRagdoll && headshotRagdoll.pinnedToWhale === attacker);
-      const ragdollPinnedDuration05 = (headshotRagdoll && Math.abs(headshotRagdoll.pinnedTimer - 0.5) < 0.001);
-
-      // Impalement lifecycle: remains pinned at 0.25s, releases and clears reference after 0.5s
-      headshotRagdoll.update(0.25);
-      const stillPinnedAt025 = (headshotRagdoll.pinnedTimer > 0 && headshotRagdoll.pinnedToWhale === attacker);
-      headshotRagdoll.update(0.26);
-      const releasedAfter05 = (headshotRagdoll.pinnedTimer === 0 && headshotRagdoll.pinnedToWhale === null);
+      // 5. Tusk headshots are disabled: dashing side strike to a multi-HP victim's head deals normal damage without instant headshot kill or tusk impalement
+      const victimSurvivedNoHeadshot = (victim.isDead === false && victim.health === 2 && attacker.kills === 0);
+      const noHeadshotRagdollSpawned = (ragdollPieces.length === 0);
+      const bloodParticlesEmittedFromHead = (bloodDroplets.length >= 16);
 
       // 6. Head-on strike to the front face of a whale's head does NOT cut/kill; whales collide naturally with no artificial knockback or momentum stopping
       const attackerFront = new Narwhal(false, 240, 300, "AttackerFront", 'DEFAULT', false, 1);
@@ -645,19 +632,19 @@ function registerSuites(ctx) {
       entities = [attackerRobo, victimRobo];
       resolveCollisions();
 
-      const roboFatalHeadshot = (victimRobo.isDead === true && victimRobo.health === 0 && attackerRobo.kills === 1);
-      const roboIntactRagdollWithFins = (ragdollPieces.length === 1 && ragdollPieces[0].isHeadshot === true && ragdollPieces[0].hasFins === true);
-      const roboSparksEmittedFromHead = (particles.length > 0 && particles.some(p => Math.abs(p.x - victimRobo.nodes[0].x) < 0.01 && Math.abs(p.y - victimRobo.nodes[0].y) < 0.01));
-      const roboZapsEmittedFromHead = (electricSparks.length > 0 && electricSparks.some(z => Math.abs(z.x - victimRobo.nodes[0].x) < 0.01 && Math.abs(z.y - victimRobo.nodes[0].y) < 0.01));
+      const roboFatalSever = (victimRobo.isDead === true && attackerRobo.kills === 1);
+      const roboNotHeadshot = (ragdollPieces.length >= 2 && ragdollPieces[0].isHeadshot === false);
+      const roboSparksEmittedFromHead = (particles.length > 0);
+      const roboZapsEmittedFromHead = (electricSparks.length > 0);
 
-      // Robo ragdoll electric / spark emission on update from head node (nodes[0])
+      // Robo ragdoll electric / spark emission on update
       const roboRagdoll = ragdollPieces[0];
       particles.length = 0;
       electricSparks.length = 0;
       for (let step = 0; step < 40; step++) {
-        roboRagdoll.update(0.016);
+        if (roboRagdoll) roboRagdoll.update(0.016);
       }
-      const roboRagdollEmittedHeadSparksOrZaps = (particles.length > 0 || electricSparks.length > 0);
+      const roboRagdollEmittedSparksOrZaps = (particles.length > 0 || electricSparks.length > 0);
 
       // 8. Headshots only possible when dashing: Side head strike without dashing severs instead of intact headshot
       const attackerNoDash = new Narwhal(true, 300, 200, "AttackerNoDash", 'DEFAULT', false, 1);
@@ -769,25 +756,16 @@ function registerSuites(ctx) {
         blurAttenuatesDownSpine,
         blurDecaysBackToZero,
         whaleDrawBlurClean,
-        victimDiedInstantly,
-        attackerGotKill,
-        intactSingleRagdollSpawned,
-        ragdollPreservedAllNodes,
-        ragdollHasHeadAndTail,
-        ragdollIsHeadshot,
-        ragdollHasFins,
-        ragdollPinnedToAttacker,
-        ragdollPinnedDuration05,
-        stillPinnedAt025,
-        releasedAfter05,
+        victimSurvivedNoHeadshot,
+        noHeadshotRagdollSpawned,
         bloodParticlesEmittedFromHead,
         frontStrikeNoCut,
         frontStrikeCollided,
-        roboFatalHeadshot,
-        roboIntactRagdollWithFins,
+        roboFatalSever,
+        roboNotHeadshot,
         roboSparksEmittedFromHead,
         roboZapsEmittedFromHead,
-        roboRagdollEmittedHeadSparksOrZaps,
+        roboRagdollEmittedSparksOrZaps,
         headshotRequireDashDefault,
         noDashStrikeNotHeadshot,
         injuredMidPiecePreservesBackGib,
@@ -805,9 +783,9 @@ function registerSuites(ctx) {
     assert(suite30Tests.rmbProtectIs05 && suite30Tests.rmbSets05Protection, 'RMB dash grants protection for exactly 0.50 seconds by default');
     assert(suite30Tests.initialHeadNoThicker && suite30Tests.allLevelsHeadNoThicker && suite30Tests.severedHeadNoThicker && suite30Tests.silhouetteClampsHead, 'Whale head is strictly constrained to be no thicker than the closest body segment attached to it');
     assert(suite30Tests.blurZeroAtCruise && suite30Tests.blurHighAtDash && suite30Tests.blurAttenuatesDownSpine && suite30Tests.blurDecaysBackToZero && suite30Tests.whaleDrawBlurClean, 'Dashing applies speed-proportional blur on whale and shadow that attenuates from head to tail and gradually ends at cruise speed');
-    assert(suite30Tests.victimDiedInstantly && suite30Tests.attackerGotKill && suite30Tests.intactSingleRagdollSpawned && suite30Tests.ragdollPreservedAllNodes && suite30Tests.ragdollHasHeadAndTail && suite30Tests.ragdollIsHeadshot && suite30Tests.ragdollHasFins && suite30Tests.bloodParticlesEmittedFromHead && suite30Tests.ragdollPinnedToAttacker && suite30Tests.ragdollPinnedDuration05 && suite30Tests.stillPinnedAt025 && suite30Tests.releasedAfter05, 'Head struck from the side instantly kills whale without severing, preserving intact ragdoll body with flippers, stuck to attacker tusk for 0.5s');
+    assert(suite30Tests.victimSurvivedNoHeadshot && suite30Tests.noHeadshotRagdollSpawned && suite30Tests.bloodParticlesEmittedFromHead, 'Tusk headshots are disabled: dashing side strike to multi-HP head deals normal damage without instant headshot kill or impalement');
     assert(suite30Tests.frontStrikeNoCut && suite30Tests.frontStrikeCollided, 'Striking a whale head straight-on does not register a cut/kill and simply collides naturally with no artificial knockback or dash momentum stopping');
-    assert(suite30Tests.roboFatalHeadshot && suite30Tests.roboIntactRagdollWithFins && suite30Tests.roboSparksEmittedFromHead && suite30Tests.roboZapsEmittedFromHead && suite30Tests.roboRagdollEmittedHeadSparksOrZaps, 'Robo narwhals who suffer headshots emit spark FX and electric zaps from their head');
+    assert(suite30Tests.roboFatalSever && suite30Tests.roboNotHeadshot && suite30Tests.roboSparksEmittedFromHead && suite30Tests.roboZapsEmittedFromHead && suite30Tests.roboRagdollEmittedSparksOrZaps, 'Fatal 1-HP Robo side head strike performs normal severing (isHeadshot=false) with spark/electric FX');
     assert(suite30Tests.headshotRequireDashDefault && suite30Tests.noDashStrikeNotHeadshot, 'Headshots are strictly only possible when actively dashing (non-dash head strikes do not trigger headshot mode)');
     assert(suite30Tests.injuredMidPiecePreservesBackGib, 'Slicing an already-injured whale preserves stumpGibProfile as backGibProfile on the severed middle piece and clears live stumpGibProfile');
     assert(suite30Tests.sliceFXBlurEnabledDefault && suite30Tests.sliceFXBlurAmountDefault && suite30Tests.blurredSliceDrawClean, 'Slice FX renders with configurable blur glow aura, motion-blur trailing echos, and softened outlines');

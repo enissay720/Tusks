@@ -19,5 +19,7 @@ runUnitFixesModules([
     require('./unit/simplex_noise_integration.test.js'),
     require('./unit/advanced_movement_system.test.js'),
     require('./unit/squid_creature.test.js'),
-    require('./unit/tusk_combat_fx_and_physics.test.js')
+    require('./unit/tusk_combat_fx_and_physics.test.js'),
+    require('./unit/daze_continuum.test.js'),
+    require('./unit/advanced_ai_rework.test.js')
 ]);

@@ -262,6 +262,18 @@
                 }
             }
         }
+        const liveDaze = Math.max(0, Math.min(100, Number(victim.dazeValue) || 0));
+        const deathDaze = Math.max(0, Math.min(100, Number(victim._deathDazeValue) || 0));
+        const dazeAtDeath = (victim.isDead && liveDaze <= 0 && deathDaze > 0) ? deathDaze : liveDaze;
+        const dazeCloseAtDeath = (victim.isDead && liveDaze <= 0 && typeof victim._deathDazeEyeClosure === 'number')
+            ? Math.max(0, Math.min(1, victim._deathDazeEyeClosure))
+            : ((typeof victim.dazeEyeClosure === 'number')
+                ? Math.max(0, Math.min(1, victim.dazeEyeClosure))
+                : (dazeAtDeath >= 80 ? 1.0 : (dazeAtDeath <= 30 ? 0.0 : (dazeAtDeath - 30.0) / 50.0)));
+        const wasDazedFaceAtDeath = Boolean(
+            (victim.isDead && liveDaze <= 0 ? victim._deathWasDazedFace : victim.isDazedFaceActive) ||
+            dazeAtDeath >= 50
+        );
         const cloned = {
             wasInjured: isVictimInjured,
             roboHeadStyle: src.roboHeadStyle !== undefined ? src.roboHeadStyle : 0,
@@ -284,6 +296,13 @@
             latestPlasteredColor: victim.latestPlasteredColor || null,
             jerseyNumber: victim.jerseyNumber !== undefined ? victim.jerseyNumber : (src.jerseyNumber !== undefined ? src.jerseyNumber : null),
             jerseyTeam: victim.jerseyTeam !== undefined ? victim.jerseyTeam : (src.jerseyTeam !== undefined ? src.jerseyTeam : (victim.team || 1)),
+            finAngleLeft: (typeof victim.finAngleLeft === 'number') ? victim.finAngleLeft : 1.57,
+            finAngleRight: (typeof victim.finAngleRight === 'number') ? victim.finAngleRight : 1.57,
+            finVelLeft: (typeof victim.finVelLeft === 'number') ? victim.finVelLeft : 0,
+            finVelRight: (typeof victim.finVelRight === 'number') ? victim.finVelRight : 0,
+            dazeValueAtDeath: hasHead ? dazeAtDeath : 0,
+            dazeEyeClosure: hasHead ? dazeCloseAtDeath : 0,
+            hasDazedEyes: hasHead ? Boolean(wasDazedFaceAtDeath || dazeCloseAtDeath > 0.01) : false,
             inkedSegments: clonedInkedSegments
         };
 

@@ -221,6 +221,10 @@
             this.overlayGraphics = null;
             this.projectileShadowContainer = null;
             this.projectileSpriteContainer = null;
+            this.grabbableShadowGraphics = null;
+            this.grabbableFloorGraphics = null;
+            this.grabbableGlowContainer = null;
+            this.grabbableGraphics = null;
             this.reticleSpriteContainer = null;
 
             // Modular Subsystem Managers
@@ -395,6 +399,8 @@
                 if (PixiUtils && typeof PixiUtils.createSpritePool === 'function') {
                     this.shadowGraphics._projShadowPool = PixiUtils.createSpritePool(this.projectileShadowContainer);
                 }
+                this.grabbableShadowGraphics = new PIXI.Graphics();
+                this.shadowLayer.addChild(this.grabbableShadowGraphics);
 
                 this.foliageGraphics = new PIXI.Graphics();
                 this.foliageLayer.addChild(this.foliageGraphics);
@@ -435,6 +441,15 @@
                 this.fxLayer.addChild(this.projectileSpriteContainer);
                 if (PixiUtils && typeof PixiUtils.createSpritePool === 'function') {
                     this.projectileGraphics._projSpritePool = PixiUtils.createSpritePool(this.projectileSpriteContainer);
+                }
+                this.grabbableGlowContainer = new PIXI.Container();
+                this.ragdollLayer.addChild(this.grabbableGlowContainer);
+                this.grabbableFloorGraphics = new PIXI.Graphics();
+                this.ragdollLayer.addChild(this.grabbableFloorGraphics);
+                this.grabbableGraphics = new PIXI.Graphics();
+                this.fxLayer.addChild(this.grabbableGraphics);
+                if (PixiUtils && typeof PixiUtils.createSpritePool === 'function') {
+                    this.grabbableGraphics._glowPool = PixiUtils.createSpritePool(this.grabbableGlowContainer);
                 }
 
                 this.overlayGraphics = new PIXI.Graphics();
@@ -626,6 +641,9 @@
                 }
                 if (shadPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(shadPool);
             }
+            if (this.grabbableShadowGraphics && typeof renderPixiGrabbableItemShadows === 'function') {
+                renderPixiGrabbableItemShadows(this.grabbableShadowGraphics, camera, width, height);
+            }
 
             // 4. Severed Ragdoll Pieces (with floor descent shadows & unified floorDepth shaders)
             const viewScale = (this.worldContainer && this.worldContainer.scale) ? this.worldContainer.scale.x : 1.0;
@@ -658,10 +676,20 @@
                 if (typeof setDodgeballViewTransform === 'function') {
                     setDodgeballViewTransform(viewX, viewY, viewScale);
                 }
+                if (typeof setGrabbableViewTransform === 'function') {
+                    setGrabbableViewTransform(viewX, viewY, viewScale);
+                }
                 if (typeof renderPixiDodgeballs === 'function') {
                     renderPixiDodgeballs(this.projectileGraphics, camera, width, height);
                 }
                 if (projPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(projPool);
+            }
+            if (this.grabbableGraphics && typeof renderPixiGrabbableItems === 'function') {
+                const glowPool = this.grabbableGraphics._glowPool;
+                if (this.grabbableGlowContainer) this.grabbableGlowContainer.visible = true;
+                if (glowPool && PixiUtils && PixiUtils.beginSpritePool) PixiUtils.beginSpritePool(glowPool);
+                renderPixiGrabbableItems(this.grabbableGraphics, camera, width, height, this.grabbableFloorGraphics);
+                if (glowPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(glowPool);
             }
 
             // 6. GPU-Batched Particles (Blood Droplets, Bubbles, Lightning Arcs & Slice FX)
@@ -724,6 +752,12 @@
                         this.foliageForegroundLayer.filterArea = null;
                     }
                 }
+                if (typeof this.overlayManager.updateFloorDepth === 'function') {
+                    const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+                    const screenArea = this.app ? this.app.screen : null;
+                    this.overlayManager.updateFloorDepth(this.floorLayer, groundDepth, screenArea, width, height);
+                    this.overlayManager.updateFloorDepth(this.propShadowLayer, groundDepth, screenArea, width, height);
+                }
 
                 // 8b. Modular Projectile Screen Reticle (Harpoon Whale & Dodgeball Aim Reticle)
                 if (this.overlayGraphics) {
@@ -777,6 +811,40 @@
                 }
                 this.projectileGraphics.destroy();
                 this.projectileGraphics = null;
+            }
+            if (this.grabbableShadowGraphics) {
+                if (this.shadowLayer && typeof this.shadowLayer.removeChild === 'function') {
+                    this.shadowLayer.removeChild(this.grabbableShadowGraphics);
+                }
+                this.grabbableShadowGraphics.destroy();
+                this.grabbableShadowGraphics = null;
+            }
+            if (this.grabbableFloorGraphics) {
+                this.grabbableFloorGraphics.filters = null;
+                this.grabbableFloorGraphics.filterArea = null;
+                if (this.ragdollLayer && typeof this.ragdollLayer.removeChild === 'function') {
+                    this.ragdollLayer.removeChild(this.grabbableFloorGraphics);
+                }
+                this.grabbableFloorGraphics.destroy();
+                this.grabbableFloorGraphics = null;
+            }
+            if (this.grabbableGraphics) {
+                if (this.grabbableGraphics._glowPool && PixiUtils && PixiUtils.destroySpritePool) {
+                    PixiUtils.destroySpritePool(this.grabbableGraphics._glowPool);
+                    this.grabbableGraphics._glowPool = null;
+                }
+                if (this.fxLayer && typeof this.fxLayer.removeChild === 'function') {
+                    this.fxLayer.removeChild(this.grabbableGraphics);
+                }
+                this.grabbableGraphics.destroy();
+                this.grabbableGraphics = null;
+            }
+            if (this.grabbableGlowContainer) {
+                if (this.ragdollLayer && typeof this.ragdollLayer.removeChild === 'function') {
+                    this.ragdollLayer.removeChild(this.grabbableGlowContainer);
+                }
+                this.grabbableGlowContainer.destroy();
+                this.grabbableGlowContainer = null;
             }
             if (this.overlayGraphics && this.overlayGraphics._reticleSpritePool && PixiUtils && PixiUtils.destroySpritePool) {
                 PixiUtils.destroySpritePool(this.overlayGraphics._reticleSpritePool);

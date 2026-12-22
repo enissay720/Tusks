@@ -170,7 +170,7 @@
          * @param {number} dt - Frame delta time in seconds.
          */
         updateBot: function(bot, dt) {
-            if (!bot || bot.isDead || bot.isNoAI || bot.disorientTimer > 0) return;
+            if (!bot || bot.isDead || bot.isNoAI || bot.isAiDazeLocked) return;
 
             // While pre-round countdown is active, freeze bots in starting positions
             if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0) {
