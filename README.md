@@ -40,5 +40,5 @@ npm run test:all
 ## Credits & License
 
 - Based on and inspired by *Narwhale.io*.
-- Developed with AI assistance.
+- Coding was done with Gemini 3.8 flash, Gemini 4 Hydrogen and Gemini Helium.
 - Licensed under the [MIT License](LICENSE).
