@@ -34,7 +34,7 @@ npx serve .
 
 ```bash
 npm test
-npm run test:all
+npm run test:browser
 ```
 
 ## Credits & License

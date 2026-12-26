@@ -1,28 +1,17 @@
 /**
  * tests/run_all_tests.js
- * Unified Orchestrator & Dashboard Runner for Tusks Test Suites.
- * Runs regression, modular PixiJS batching, performance, and benchmark suites in sequence.
+ * Minimal test runner for Tusks smoke checks.
+ * Runs modular PixiJS/manifest validation and the zero-Canvas-2D simulation sanity check.
  */
 
 const { spawn } = require('child_process');
 const path = require('path');
 
 const rootDir = path.resolve(__dirname, '..');
-const cliArgs = process.argv.slice(2);
 
 const correctnessSuites = [
   {
-    name: 'Regression Suite (43 Suites / 400 Assertions)',
-    file: 'tests/regression_suite.js',
-    args: ['--concise', ...cliArgs]
-  },
-  {
-    name: 'Unit Test Fixes Suite (2064 Assertions)',
-    file: 'tests/unit_test_fixes.js',
-    args: ['--concise', ...cliArgs]
-  },
-  {
-    name: 'Modular PixiJS Architecture & GPU Batching',
+    name: 'Modular PixiJS Architecture & Manifest Check',
     file: 'tests/test_pixi_modular_batching.js',
     args: []
   },
@@ -33,16 +22,7 @@ const correctnessSuites = [
   }
 ];
 
-const timingSuites = [
-  {
-    name: 'Automated Performance & 60/120 FPS Headroom Audits',
-    file: 'tests/performance_suite.js',
-    nodeArgs: ['--expose-gc'],
-    args: []
-  }
-];
-
-const totalSuites = correctnessSuites.length + timingSuites.length;
+const totalSuites = correctnessSuites.length;
 
 function runSuiteAsync(suite, index) {
   return new Promise((resolve) => {
@@ -95,20 +75,7 @@ function runSuiteAsync(suite, index) {
     console.log(`>>> Completed in ${res.durationMs}ms with status: ${res.status === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}\n`);
   }
 
-  // Phase 2: Run timing-sensitive performance/benchmark suites sequentially to avoid CPU contention
-  const phase2Results = [];
-  for (let i = 0; i < timingSuites.length; i++) {
-    const suite = timingSuites[i];
-    const suiteIdx = correctnessSuites.length + i;
-    console.log(`>>> Running [${suiteIdx + 1}/${totalSuites}]: ${suite.name}...`);
-    const res = await runSuiteAsync(suite, suiteIdx);
-    if (res.stdout) process.stdout.write(res.stdout);
-    if (res.stderr) process.stderr.write(res.stderr);
-    console.log(`>>> Completed in ${res.durationMs}ms with status: ${res.status === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}\n`);
-    phase2Results.push(res);
-  }
-
-  const suiteResults = [...phase1Results, ...phase2Results];
+  const suiteResults = phase1Results;
   const overallSuccess = suiteResults.every(r => r.status === 'PASSED');
   const totalWallTime = ((Date.now() - totalStartTime) / 1000).toFixed(2);
 

@@ -30,6 +30,10 @@
     const INERTIA_BONUS = 0.12;
     const PATROL_BASELINE = 0.20;
     const MIN_INK_FOR_SCREEN = 0.35;
+    // Whale sightline reduced by 20% (760 * 0.8 = 608)
+    const WHALE_SIGHTLINE_DIST = 760 * 0.8;
+    const WHALE_THREAT_NEAR = 160 * 0.8;
+    const WHALE_THREAT_SPAN = 520 * 0.8;
     // Max cloud travel distance ~ 604.8 / 2.85 ~= 212px at 1x scale; 1.1x ~ 235px + whale reach
     const MAX_INK_EFFECTIVE_RANGE = 235;
 
@@ -215,12 +219,12 @@
             ? arenaBound
             : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400);
 
-        const candEntities = _getEntityList(bx, by, 760, opts && opts.candidateEntities);
+        const candEntities = _getEntityList(bx, by, WHALE_SIGHTLINE_DIST, opts && opts.candidateEntities);
         const candObstacles = _getObstacleList(bx, by, 620, opts && opts.obstacles);
 
         // 1. Scan closest Whale threat
         let threat = null;
-        let threatDistSq = 760 * 760;
+        let threatDistSq = WHALE_SIGHTLINE_DIST * WHALE_SIGHTLINE_DIST;
         if (candEntities && candEntities.length > 0) {
             for (let i = 0; i < candEntities.length; i++) {
                 const other = candEntities[i];
@@ -228,9 +232,9 @@
                 if (other.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) continue;
                 if (squid.team !== 0 && squid.team === other.team) continue;
                 const dx = other.x - bx;
-                if (dx > 760 || dx < -760) continue;
+                if (dx > WHALE_SIGHTLINE_DIST || dx < -WHALE_SIGHTLINE_DIST) continue;
                 const dy = other.y - by;
-                if (dy > 760 || dy < -760) continue;
+                if (dy > WHALE_SIGHTLINE_DIST || dy < -WHALE_SIGHTLINE_DIST) continue;
                 const d2 = dx * dx + dy * dy;
                 if (d2 < threatDistSq) {
                     threatDistSq = d2;
@@ -248,7 +252,7 @@
         let inkRelevance = 0;
 
         if (threat) {
-            whaleThreat = Math.max(0, Math.min(1.0, 1.0 - (threatDist - 160) / 520));
+            whaleThreat = Math.max(0, Math.min(1.0, 1.0 - (threatDist - WHALE_THREAT_NEAR) / WHALE_THREAT_SPAN));
             const toSquidX = (bx - threat.x) / Math.max(1, threatDist);
             const toSquidY = (by - threat.y) / Math.max(1, threatDist);
             const wAngle = (typeof threat.angle === 'number') ? threat.angle : 0;
@@ -415,7 +419,8 @@
         const sHunt = bestPrey ? Math.max(0, Math.min(1.0, (preyProximity * (1.0 - whaleUrgency) + safeStrikeBonus) * hasIntactArm)) : 0;
         const sCollectXp = bestOrb ? Math.max(0, Math.min(1.0, Math.min(1.0, xpProximity + 0.12) * (1.0 - whaleUrgency) + safeXpBonus)) : 0;
         const sFlee = threat ? Math.max(0, Math.min(1.0, whaleThreat * leadDistanceFactor * hasBoostCharge * fleeRelevance)) : 0;
-        const sHide = threat ? Math.max(0, Math.min(1.0, whaleThreat * pursuitFactor * coverAvailability)) : 0;
+        const canHide = !((squid.hideCooldown || 0) > 0);
+        const sHide = (threat && canHide) ? Math.max(0, Math.min(1.0, whaleThreat * pursuitFactor * coverAvailability)) : 0;
         const sInk = (threat && !inkDone) ? Math.max(0, Math.min(1.0, whaleThreat * inInkRange * hasInk * inkRelevance)) : 0;
 
         squid.aiScorePatrol = sPatrol;
@@ -435,11 +440,15 @@
         let chosen = ACTIONS.PATROL;
         let bestScore = ePatrol;
 
-        if (eHunt > bestScore) { bestScore = eHunt; chosen = ACTIONS.HUNT_AMBUSH; }
-        if (eXp > bestScore) { bestScore = eXp; chosen = ACTIONS.COLLECT_XP; }
-        if (eFlee > bestScore) { bestScore = eFlee; chosen = ACTIONS.FLEE_BOOST; }
-        if (eHide > bestScore) { bestScore = eHide; chosen = ACTIONS.HIDE_OBSTACLE; }
-        if (eInk > bestScore) { bestScore = eInk; chosen = ACTIONS.INK_ESCAPE; }
+        if (squid.isHiding && squid.isHideSettled && squid.hideTarget && !squid.hideTarget.isDead) {
+            chosen = ACTIONS.HIDE_OBSTACLE;
+        } else {
+            if (eHunt > bestScore) { bestScore = eHunt; chosen = ACTIONS.HUNT_AMBUSH; }
+            if (eXp > bestScore) { bestScore = eXp; chosen = ACTIONS.COLLECT_XP; }
+            if (eFlee > bestScore) { bestScore = eFlee; chosen = ACTIONS.FLEE_BOOST; }
+            if (eHide > bestScore) { bestScore = eHide; chosen = ACTIONS.HIDE_OBSTACLE; }
+            if (eInk > bestScore) { bestScore = eInk; chosen = ACTIONS.INK_ESCAPE; }
+        }
 
         const changed = (chosen !== prevAction);
         squid.aiState = chosen;
@@ -715,6 +724,11 @@
 
         if (action === ACTIONS.HIDE_OBSTACLE) {
             squid.wantsInk = false;
+            if (squid.isHiding) {
+                squid.wantsBoost = false;
+                squid.aiBoostTimer = 0;
+                return;
+            }
             const obs = squid.aiCoverObstacle;
             const threat = squid.aiTarget;
             if (!obs || obs.isDead) {

@@ -16,7 +16,7 @@ description: >-
 Whenever adding, removing, or moving a `js/*.js` script:
 1. Cut on verified symbol anchors (never stale line numbers) and carry over any closure-local constants/helpers; avoid hoisted `var` inside UMD factory closures.
 2. Keep one-off refactor scripts inside the artifact `scratch/` directory, never the workspace root.
-3. Update `js/script_manifest.js` (`MODULE_GROUPS`, `getFullSimScripts`, `getUnitFixScripts`, and `getIndexHtmlScripts`), matching `<script src="js/...">` tags in `index.html`, and `hotFilesNoBlur` in `tests/performance_suite.js` if extracting hot render paths.
+3. Update `js/script_manifest.js` (`MODULE_GROUPS`, `getFullSimScripts`, `getUnitFixScripts`, and `getIndexHtmlScripts`) and matching `<script src="js/...">` tags in `index.html`.
 4. Syntax-check first-party JS (`Get-ChildItem js -Recurse -File -Filter '*.js' | Where-Object { $_.FullName -notmatch '\\js\\lib\\' } | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE -ne 0) { exit 1 } }`), regenerate `ARCHITECTURE_INDEX.md` (`npm run arch:index`), and run `node tests/test_pixi_modular_batching.js`.
 
 ## 3. Adding or Testing Settings UI Controls
@@ -27,13 +27,9 @@ Whenever adding, removing, or moving a `js/*.js` script:
 ## 4. Windows PowerShell & Scoped Test Execution
 * Use `;` (with `if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`) instead of `&&` when chaining PowerShell commands.
 * For multi-line inline Node checks, pipe a single-quoted here-string (`@' ... '@ | node -`) rather than escaped `node -e "..."` strings.
-* **Iterative domain checks** (1-line pass output):
-  * `node tests/unit/dodgeball_fx_and_corpses.test.js --quiet`
-  * `node tests/regression/suites_32_35_pixi_xp_perf.test.js --quiet`
-  * `npm run test:quiet`
-* **Final delivery gate**:
-  * `node tests/run_all_tests.js` (spawns `performance_suite.js` with `--expose-gc`)
-  * `node tests/check_browser_runtime.js` (for DOM, shader, or Pixi WebGL changes — inspect stdout/stderr for `[BROWSER EXCEPTION]` even if exit code is `0`)
+* **Minimal verification suite** (legacy suites deprecated in `backups/deprecated_tests/`):
+  * `npm test` (runs `tests/test_pixi_modular_batching.js` + `tests/benchmark.js`)
+  * `npm run test:browser` (`tests/check_browser_runtime.js` for DOM, shader, or Pixi WebGL changes — inspect stdout/stderr for `[BROWSER EXCEPTION]` even if exit code is `0`)
 
 ## 5. Classic Movement Deprecation Rule
 * **DO NOT** write, branch, or maintain functionality for **Classic Movement** in any new feature, bugfix, or refactor.

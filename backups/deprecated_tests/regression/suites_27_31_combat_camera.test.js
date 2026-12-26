@@ -495,7 +495,7 @@ function registerSuites(ctx) {
       const rmbProtectIs05 = (typeof rmbProtectionDuration !== 'undefined' && Math.abs(rmbProtectionDuration - 0.50) < 0.001);
       const testWhale = new Narwhal(true, 500, 500, "RmbTestWhale", 'DEFAULT', false, 1);
       testWhale.retract();
-      const rmbSets05Protection = (testWhale.protectionTimer === 0.50);
+      const rmbGrantsNoProtection = (testWhale.protectionTimer === 0);
 
       // 3. Head Thickness Constraint: Head is no thicker than closest body segment attached to it (nodes[0].radius <= nodes[1].radius)
       const whaleSpine = new Narwhal(true, 600, 600, "SpineTest", 'DEFAULT', false, 1);
@@ -746,7 +746,7 @@ function registerSuites(ctx) {
         shadedTuskDrawClean,
         shadedBodyDrawClean,
         rmbProtectIs05,
-        rmbSets05Protection,
+        rmbGrantsNoProtection,
         initialHeadNoThicker,
         allLevelsHeadNoThicker,
         severedHeadNoThicker,
@@ -780,7 +780,7 @@ function registerSuites(ctx) {
     assert(suite30Tests.sliceFXWidthScaleDefault && suite30Tests.sliceFXBaseOpacityDefault && suite30Tests.sliceFXDurationDefault, 'Slice FX is 35% skinnier (0.65x), 80% opaque, and lasts 20% longer (0.34s) by default');
     assert(suite30Tests.sliceFXThicknessMinDefault && suite30Tests.sliceFXThicknessMaxDefault && suite30Tests.sliceFXOpacityMinDefault && suite30Tests.sliceFXOpacityMaxDefault && suite30Tests.samplesValid, 'Slice FX thickness and opaqueness have configurable min/max differing by 20% with randomized per-slice variance');
     assert(suite30Tests.shadedTuskDrawClean && suite30Tests.shadedBodyDrawClean, 'Slice FX renders volumetric shading across tusks (metallic silver-white gradient) and body cuts (light/shadow chord gradient)');
-    assert(suite30Tests.rmbProtectIs05 && suite30Tests.rmbSets05Protection, 'RMB dash grants protection for exactly 0.50 seconds by default');
+    assert(suite30Tests.rmbProtectIs05 && suite30Tests.rmbGrantsNoProtection, 'RMB dash no longer grants invincibility/protectionTimer (rmbProtectionDuration default 0.50s retained for shields)');
     assert(suite30Tests.initialHeadNoThicker && suite30Tests.allLevelsHeadNoThicker && suite30Tests.severedHeadNoThicker && suite30Tests.silhouetteClampsHead, 'Whale head is strictly constrained to be no thicker than the closest body segment attached to it');
     assert(suite30Tests.blurZeroAtCruise && suite30Tests.blurHighAtDash && suite30Tests.blurAttenuatesDownSpine && suite30Tests.blurDecaysBackToZero && suite30Tests.whaleDrawBlurClean, 'Dashing applies speed-proportional blur on whale and shadow that attenuates from head to tail and gradually ends at cruise speed');
     assert(suite30Tests.victimSurvivedNoHeadshot && suite30Tests.noHeadshotRagdollSpawned && suite30Tests.bloodParticlesEmittedFromHead, 'Tusk headshots are disabled: dashing side strike to multi-HP head deals normal damage without instant headshot kill or impalement');

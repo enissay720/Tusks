@@ -150,7 +150,8 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
             const shadOffY = 3.5 + 44.0 * elev;
             const radX = r * (1.02 + 0.38 * elev);
             const radY = r * (0.62 + 0.32 * elev);
-            const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress)));
+            const dbWindupAlpha = (typeof b.windupAlpha === 'number' && Number.isFinite(b.windupAlpha)) ? Math.max(0, Math.min(1.0, b.windupAlpha)) : 1.0;
+            const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress))) * dbWindupAlpha;
 
             if (b.isSpeedBall || b.speedBall) {
                 const spd = Math.hypot(b.vx || 0, b.vy || 0);
@@ -212,7 +213,8 @@ function renderPixiDodgeballShadows(graphics, camera, width, height) {
         const shadOffY = 3.5 + 44.0 * elev;
         const radX = r * (1.02 + 0.38 * elev);
         const radY = r * (0.62 + 0.32 * elev);
-        const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress)));
+        const dbWindupAlpha = (typeof b.windupAlpha === 'number' && Number.isFinite(b.windupAlpha)) ? Math.max(0, Math.min(1.0, b.windupAlpha)) : 1.0;
+        const alpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress))) * dbWindupAlpha;
 
         // SpeedBall / Held World-Space Curved Shadow Afterimages (PixiJS WebGL)
         if (b.isSpeedBall || b.speedBall) {
@@ -313,6 +315,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
             const rx = b.x - 4.0 * elev;
             const ry = b.y - 8.0 * elev;
             const scaleFactor = r * invBaseR;
+            const dbWindupAlpha = (typeof b.windupAlpha === 'number' && Number.isFinite(b.windupAlpha)) ? Math.max(0, Math.min(1.0, b.windupAlpha)) : 1.0;
 
             let fillHex = 0x9ca3af;
             let ballTex = texPack.neutral;
@@ -337,7 +340,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                             spG.position.set(rx - dirX * _DB_AFTERIMAGE_DISTS[g] * blurMulti, ry - dirY * _DB_AFTERIMAGE_DISTS[g] * blurMulti);
                             spG.scale.set(scaleFactor * gScale, scaleFactor * gScale);
                             spG.tint = fillHex;
-                            spG.alpha = _DB_AFTERIMAGE_ALPHAS[g];
+                            spG.alpha = _DB_AFTERIMAGE_ALPHAS[g] * dbWindupAlpha;
                         }
                     }
                 }
@@ -362,7 +365,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                         spG.position.set(hx + offX, hy + offY);
                         spG.scale.set(scaleFactor * gScale, scaleFactor * gScale);
                         spG.tint = fillHex;
-                        spG.alpha = 0.36 * life * life;
+                        spG.alpha = 0.36 * life * life * dbWindupAlpha;
                     }
                 }
             }
@@ -372,6 +375,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                 spBall.position.set(rx, ry);
                 spBall.rotation = b.rotation || 0;
                 spBall.scale.set(scaleFactor, scaleFactor);
+                spBall.alpha = dbWindupAlpha;
                 if (depthVis.depthRatio > 0.005) {
                     const depthBucket = (DepthFilterCls && typeof DepthFilterCls.getSharedBucket === 'function')
                         ? DepthFilterCls.getSharedBucket(depthVis.floorDepth, nowSec, warpStrengthCfg, warpSpeedCfg, warpFreqCfg, viewW, viewH)
@@ -404,7 +408,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
             if (spHl) {
                 spHl.position.set(rx - r * 0.30, ry - r * 0.30);
                 spHl.scale.set(scaleFactor, scaleFactor);
-                spHl.alpha = (0.28 + 0.12 * elev) * (1.0 - 0.65 * depthVis.depthRatio);
+                spHl.alpha = (0.28 + 0.12 * elev) * (1.0 - 0.65 * depthVis.depthRatio) * dbWindupAlpha;
                 if (depthVis.depthRatio > 0.005) {
                     spHl.tint = depthVis.darkenTint;
                 }
@@ -423,6 +427,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
         const r = b.radius * renderScale;
         const rx = b.x - 4.0 * elev;
         const ry = b.y - 8.0 * elev;
+        const dbWindupAlpha = (typeof b.windupAlpha === 'number' && Number.isFinite(b.windupAlpha)) ? Math.max(0, Math.min(1.0, b.windupAlpha)) : 1.0;
 
         let fillHex = 0x9ca3af;
         let seamHex = 0x4b5563;
@@ -450,7 +455,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                     const gy = ry - dirY * _DB_AFTERIMAGE_DISTS[g] * blurMulti;
                     const gScale = _DB_AFTERIMAGE_SCALES[g];
                     const gr = r * gScale;
-                    const ga = _DB_AFTERIMAGE_ALPHAS[g];
+                    const ga = _DB_AFTERIMAGE_ALPHAS[g] * dbWindupAlpha;
 
                     graphics.lineStyle(1.4 * renderScale * gScale, 0x111827, ga * 0.65);
                     graphics.beginFill(fillHex, ga);
@@ -475,7 +480,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
                 const life = 1.0 - age / _DB_HELD_TRAIL_MAX_LIFE;
                 const gScale = 0.56 + 0.42 * life;
                 const gr = r * gScale;
-                const ga = 0.36 * life * life;
+                const ga = 0.36 * life * life * dbWindupAlpha;
 
                 graphics.lineStyle(1.4 * renderScale * gScale, 0x111827, ga * 0.65);
                 graphics.beginFill(fillHex, ga);
@@ -485,19 +490,19 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
         }
 
         // 1. Base sphere
-        graphics.lineStyle(2.4 * renderScale, 0x111827, 1.0);
-        graphics.beginFill(fillHex, 1.0);
+        graphics.lineStyle(2.4 * renderScale, 0x111827, dbWindupAlpha);
+        graphics.beginFill(fillHex, dbWindupAlpha);
         graphics.drawCircle(rx, ry, r);
         graphics.endFill();
 
         // 2. Soft Highlight (attenuated proportionally as floorDepth increases)
         graphics.lineStyle(0);
-        graphics.beginFill(0xffffff, (0.28 + 0.12 * elev) * (1.0 - 0.65 * depthVis.depthRatio));
+        graphics.beginFill(0xffffff, (0.28 + 0.12 * elev) * (1.0 - 0.65 * depthVis.depthRatio) * dbWindupAlpha);
         graphics.drawCircle(rx - r * 0.30, ry - r * 0.30, r * 0.38);
         graphics.endFill();
 
         // 3. Rotated Curved Playground Dodgeball Seams (per user sketch media_1794082630053_81171b4e.png)
-        graphics.lineStyle(1.9 * renderScale, seamHex, 0.90);
+        graphics.lineStyle(1.9 * renderScale, seamHex, 0.90 * dbWindupAlpha);
         const cosRot = Math.cos(b.rotation);
         const sinRot = Math.sin(b.rotation);
 
@@ -531,4 +536,4 @@ var _dbDashX1 = new Float32Array(_DB_MAX_DASHES);
 var _dbDashY1 = new Float32Array(_DB_MAX_DASHES);
 var _dbDashX2 = new Float32Array(_DB_MAX_DASHES);
 var _dbDashY2 = new Float32Array(_DB_MAX_DASHES);
-var _dbRayHitScratch = { dist: 0, nx: 0, ny: 0, bounceScale: 0.85, hitType: 'NONE' };
+var _dbRayHitScratch = { dist: 0, nx: 0, ny: 0, bounceScale: 0.85, hitType: 'NONE', hitEntity: null };

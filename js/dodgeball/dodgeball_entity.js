@@ -62,6 +62,8 @@ class Dodgeball {
         this.lastFiredRockAngle = 0.0;
         this._dropper = null;
         this._dropperGraceTimer = 0.0;
+        this.windupAlpha = 1.0;
+        this._windupSlowLatched = false;
         this.isDead = false;
         this.active = true;
     }

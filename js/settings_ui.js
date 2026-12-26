@@ -501,12 +501,18 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <div id="spawnItemsSection" class="bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-2.5">
 <div>
 <label class="font-black text-amber-950 block text-xs uppercase tracking-wider mb-0.5">Items</label>
-<p class="text-[10px] text-gray-600 font-normal">Grabbable throwable items spawned at ground level. Grab with LMB (mouse) or RT (controller) within 1.4 tusk lengths.</p>
+<p class="text-[10px] text-gray-600 font-normal">Grabbable weapons and throwable items spawned at ground level. Grab with LMB (mouse) or RT (controller) within 1.4 tusk lengths.</p>
 </div>
 <div class="space-y-1">
 <label class="text-gray-700 font-bold block text-[11px]">Item Choice</label>
 <select id="selSpawnItem" class="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-bold text-gray-800 cursor-pointer shadow-sm">
-<option value="mini_mine">Mini Mine (Throwable • 0.7s Fuse • 0.5x Blast)</option>
+<option value="mini_mine">Mini Mine (Compact physics-prong mine (0.7s fuse, 0.7x blast))</option>
+<option value="sword">Sword (75% whale length, +10% turn bonus, lethal unarmored impale)</option>
+<option value="axe">Axe (66% whale length, top-heavy bash/slice, slight turn/mobility penalty)</option>
+<option value="mace">Mace / Flail (70% chain length, 7 links (in-house Matter.js physics), immense knockback &amp; shield bypass)</option>
+<option value="trident">Trident (Throwable grabbable projectile; high-force throw may penetrate armor)</option>
+<option value="javelin">Javelin (Throwable grabbable projectile; high-force throw may penetrate armor)</option>
+<option value="shield">Shield (60% whale length, stamina-backed block, ink deflection, bash disarm &amp; 120ms parry)</option>
 </select>
 </div>
 <button id="btnSpawnItem" class="stone-btn-moss w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5">

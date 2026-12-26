@@ -1,4 +1,375 @@
 // Narwhal Spine Sizing, Leveling, XP, Tusk & Blur Helpers
+Narwhal.SEGMENT_MAX_HP = 100;
+Narwhal.FLIPPER_MAX_HP = 100;
+Narwhal.XP_HEAL_AMOUNT = 25;
+Narwhal.REGROW_ANIM_SPEED = 2.2; // ~0.45s regrowth animation duration
+
+Narwhal.prototype.initPartHealth = function() {
+    if (!this.flippers) {
+        this.flippers = {
+            left: { hp: Narwhal.FLIPPER_MAX_HP, maxHp: Narwhal.FLIPPER_MAX_HP, severed: false, regrowAnim: 1.0, damageFlash: 0.0 },
+            right: { hp: Narwhal.FLIPPER_MAX_HP, maxHp: Narwhal.FLIPPER_MAX_HP, severed: false, regrowAnim: 1.0, damageFlash: 0.0 }
+        };
+    } else {
+        if (!this.flippers.left) {
+            this.flippers.left = { hp: Narwhal.FLIPPER_MAX_HP, maxHp: Narwhal.FLIPPER_MAX_HP, severed: false, regrowAnim: 1.0, damageFlash: 0.0 };
+        }
+        if (!this.flippers.right) {
+            this.flippers.right = { hp: Narwhal.FLIPPER_MAX_HP, maxHp: Narwhal.FLIPPER_MAX_HP, severed: false, regrowAnim: 1.0, damageFlash: 0.0 };
+        }
+    }
+    if (this.nodes) {
+        for (let i = 0; i < this.nodes.length; i++) {
+            const n = this.nodes[i];
+            if (!n) continue;
+            if (typeof n.maxHp !== 'number' || !Number.isFinite(n.maxHp) || n.maxHp <= 0) {
+                n.maxHp = Narwhal.SEGMENT_MAX_HP;
+            }
+            if (typeof n.hp !== 'number' || !Number.isFinite(n.hp)) {
+                n.hp = n.maxHp;
+            } else {
+                n.hp = Math.max(0, Math.min(n.maxHp, n.hp));
+            }
+            if (typeof n.regrowAnim !== 'number' || !Number.isFinite(n.regrowAnim)) {
+                n.regrowAnim = 1.0;
+            }
+            if (typeof n.damageFlash !== 'number' || !Number.isFinite(n.damageFlash)) {
+                n.damageFlash = 0.0;
+            }
+        }
+    }
+};
+
+Narwhal.prototype._normFlipperSide = function(side) {
+    return (side === 'left' || side === -1 || side === 'L') ? 'left' : 'right';
+};
+
+Narwhal.prototype.getFlipperState = function(side) {
+    const key = this._normFlipperSide(side);
+    if (!this.flippers || !this.flippers[key]) {
+        this.initPartHealth();
+    }
+    return this.flippers[key];
+};
+
+Narwhal.prototype.getSegmentMaxHp = function(index) {
+    if (!this.nodes || index < 0 || index >= this.nodes.length) return Narwhal.SEGMENT_MAX_HP;
+    const n = this.nodes[index];
+    return (n && typeof n.maxHp === 'number' && n.maxHp > 0) ? n.maxHp : Narwhal.SEGMENT_MAX_HP;
+};
+
+Narwhal.prototype.getSegmentHp = function(index) {
+    if (!this.nodes || index < 0 || index >= this.nodes.length) return 0;
+    const n = this.nodes[index];
+    if (!n) return 0;
+    if (typeof n.hp !== 'number' || !Number.isFinite(n.hp)) return this.getSegmentMaxHp(index);
+    return Math.max(0, Math.min(this.getSegmentMaxHp(index), n.hp));
+};
+
+Narwhal.prototype.getFlipperHp = function(side) {
+    const f = this.getFlipperState(side);
+    if (f.severed) return 0;
+    return Math.max(0, Math.min(f.maxHp || Narwhal.FLIPPER_MAX_HP, typeof f.hp === 'number' ? f.hp : Narwhal.FLIPPER_MAX_HP));
+};
+
+Narwhal.prototype.isFlipperSevered = function(side) {
+    const f = this.getFlipperState(side);
+    return Boolean(f.severed || f.hp <= 0);
+};
+
+Narwhal.prototype.hasUsableFlipper = function(side) {
+    if (side !== undefined && side !== null) {
+        return !this.isFlipperSevered(side);
+    }
+    return !this.isFlipperSevered('left') || !this.isFlipperSevered('right');
+};
+
+Narwhal.prototype.getClosestUsableFlipper = function(x, y) {
+    const canL = !this.isFlipperSevered('left');
+    const canR = !this.isFlipperSevered('right');
+    if (!canL && !canR) return null;
+    if (canL && !canR) return 'left';
+    if (canR && !canL) return 'right';
+    if (typeof getWhaleFlipperWorldPos === 'function') {
+        const lPos = getWhaleFlipperWorldPos(this, 'left');
+        const rPos = getWhaleFlipperWorldPos(this, 'right');
+        const dL = (x - lPos.x) * (x - lPos.x) + (y - lPos.y) * (y - lPos.y);
+        const dR = (x - rPos.x) * (x - rPos.x) + (y - rPos.y) * (y - rPos.y);
+        return (dL <= dR) ? 'left' : 'right';
+    }
+    return 'right';
+};
+
+Narwhal.prototype.severFlipper = function(side) {
+    const key = this._normFlipperSide(side);
+    const f = this.getFlipperState(key);
+    const wasSevered = Boolean(f.severed);
+    f.hp = 0;
+    f.severed = true;
+    f.regrowAnim = 0.0;
+    f.damageFlash = 1.0;
+    if (key === 'left') this.finVelLeft = 0;
+    else this.finVelRight = 0;
+
+    // Severed flipper immediately drops any held item attached to it
+    if (this.heldItem && this.heldItemFlipper === key) {
+        const dropped = this.heldItem;
+        this.heldItem = null;
+        this.heldItemFlipper = null;
+        this.heldItemCharge = 0.0;
+        this._heldItemInputSource = null;
+        if (typeof dropped.drop === 'function') {
+            dropped.drop((this.vx || 0) * 0.4, (this.vy || 0) * 0.4);
+        }
+    }
+    if (this.heldItemThrowFlipper === key) {
+        this.heldItemThrowAnimTimer = 0.0;
+        this.heldItemThrowAnimStrength = 0.0;
+        this.heldItemThrowFlipper = null;
+        this.heldItemThrowMode = null;
+    }
+    // If both flippers are now severed, drop any held dodgeball too (cannot hold/use grabbables)
+    if (this.heldDodgeball && this.isFlipperSevered('left') && this.isFlipperSevered('right')) {
+        const ball = this.heldDodgeball;
+        this.heldDodgeball = null;
+        this.isDodgeballCharging = false;
+        this.dodgeballBarFade = 0.0;
+        ball.carrier = null;
+        ball.state = 'NEUTRAL';
+        ball.team = 0;
+        ball.spinCharge = 0;
+        ball.vx = (this.vx || 0) * 0.5;
+        ball.vy = (this.vy || 0) * 0.5;
+        ball.hasTouchedGround = true;
+    }
+    if (!wasSevered && typeof this.triggerReflexBlink === 'function') {
+        this.triggerReflexBlink(0.28);
+    }
+    if (!wasSevered && typeof bloodDurationSetting !== 'undefined') {
+        this.bleedTimer = Math.max(this.bleedTimer || 0, bloodDurationSetting * 0.65);
+    }
+    return !wasSevered;
+};
+
+Narwhal.prototype.applyFlipperDamage = function(side, amount) {
+    if (this.isDead || !(amount > 0)) {
+        const key = this._normFlipperSide(side);
+        const f = this.getFlipperState(key);
+        return { side: key, hp: f.hp, prevHp: f.hp, depleted: f.hp <= 0, severed: Boolean(f.severed) };
+    }
+    const key = this._normFlipperSide(side);
+    const f = this.getFlipperState(key);
+    const maxHp = f.maxHp || Narwhal.FLIPPER_MAX_HP;
+    if (f.severed) {
+        return { side: key, hp: 0, prevHp: 0, depleted: true, severed: true };
+    }
+    const prevHp = (typeof f.hp === 'number' && Number.isFinite(f.hp)) ? f.hp : maxHp;
+    const nextHp = Math.max(0, Math.min(maxHp, prevHp - amount));
+    f.hp = nextHp;
+    f.damageFlash = 1.0;
+    if (typeof this.triggerReflexBlink === 'function') this.triggerReflexBlink(0.18);
+    if (nextHp <= 0) {
+        this.severFlipper(key);
+        return { side: key, hp: 0, prevHp, depleted: true, severed: true };
+    }
+    return { side: key, hp: nextHp, prevHp, depleted: false, severed: false };
+};
+
+Narwhal.prototype.applySegmentDamage = function(index, amount) {
+    if (this.isDead || !this.nodes || index < 0 || index >= this.nodes.length) {
+        return { index, hp: 0, prevHp: 0, depleted: false };
+    }
+    const n = this.nodes[index];
+    const maxHp = (typeof n.maxHp === 'number' && n.maxHp > 0) ? n.maxHp : Narwhal.SEGMENT_MAX_HP;
+    n.maxHp = maxHp;
+    const prevHp = (typeof n.hp === 'number' && Number.isFinite(n.hp)) ? n.hp : maxHp;
+    if (!(amount > 0)) {
+        n.hp = Math.max(0, Math.min(maxHp, prevHp));
+        return { index, hp: n.hp, prevHp, depleted: n.hp <= 0 };
+    }
+    const nextHp = Math.max(0, Math.min(maxHp, prevHp - amount));
+    n.hp = nextHp;
+    n.damageFlash = 1.0;
+    if (typeof this.triggerReflexBlink === 'function') this.triggerReflexBlink(0.18);
+    if (typeof bloodDurationSetting !== 'undefined') {
+        this.bleedTimer = Math.max(this.bleedTimer || 0, bloodDurationSetting * 0.4);
+    }
+    return { index, hp: nextHp, prevHp, depleted: nextHp <= 0 };
+};
+
+Narwhal.prototype.hasDamagedParts = function() {
+    if (this.flippers) {
+        const fl = this.flippers.left;
+        const fr = this.flippers.right;
+        if (fl && !fl.severed && fl.hp < (fl.maxHp || Narwhal.FLIPPER_MAX_HP)) return true;
+        if (fr && !fr.severed && fr.hp < (fr.maxHp || Narwhal.FLIPPER_MAX_HP)) return true;
+    }
+    if (this.nodes) {
+        for (let i = 0; i < this.nodes.length; i++) {
+            const n = this.nodes[i];
+            if (!n) continue;
+            const maxHp = (typeof n.maxHp === 'number' && n.maxHp > 0) ? n.maxHp : Narwhal.SEGMENT_MAX_HP;
+            const hp = (typeof n.hp === 'number' && Number.isFinite(n.hp)) ? n.hp : maxHp;
+            if (hp < maxHp) return true;
+        }
+    }
+    return false;
+};
+
+Narwhal.prototype.hasSeveredFlipper = function() {
+    if (!this.flippers) return false;
+    return Boolean((this.flippers.left && this.flippers.left.severed) || (this.flippers.right && this.flippers.right.severed));
+};
+
+Narwhal.prototype.hasLostParts = function() {
+    const targetLen = Math.floor(this.maxTargetSegments || 0);
+    const missingSegs = Boolean(this.nodes && this.nodes.length < targetLen);
+    return missingSegs || this.hasSeveredFlipper();
+};
+
+Narwhal.prototype.isRegrowEligible = function() {
+    return !this.hasDamagedParts() && this.hasLostParts();
+};
+
+Narwhal.prototype.healMostDamagedPart = function(amount = Narwhal.XP_HEAL_AMOUNT) {
+    if (!(amount > 0)) return null;
+    let bestKind = null;
+    let bestKey = null;
+    let lowestRatio = 1.0;
+
+    if (this.flippers) {
+        const sides = ['left', 'right'];
+        for (let s = 0; s < 2; s++) {
+            const key = sides[s];
+            const f = this.flippers[key];
+            if (!f || f.severed) continue;
+            const maxHp = f.maxHp || Narwhal.FLIPPER_MAX_HP;
+            const hp = (typeof f.hp === 'number' && Number.isFinite(f.hp)) ? f.hp : maxHp;
+            const ratio = hp / maxHp;
+            if (ratio < lowestRatio) {
+                lowestRatio = ratio;
+                bestKind = 'flipper';
+                bestKey = key;
+            }
+        }
+    }
+
+    if (this.nodes) {
+        for (let i = 0; i < this.nodes.length; i++) {
+            const n = this.nodes[i];
+            if (!n) continue;
+            const maxHp = (typeof n.maxHp === 'number' && n.maxHp > 0) ? n.maxHp : Narwhal.SEGMENT_MAX_HP;
+            const hp = (typeof n.hp === 'number' && Number.isFinite(n.hp)) ? n.hp : maxHp;
+            const ratio = hp / maxHp;
+            if (ratio < lowestRatio) {
+                lowestRatio = ratio;
+                bestKind = 'segment';
+                bestKey = i;
+            }
+        }
+    }
+
+    if (!bestKind) return null;
+
+    if (bestKind === 'flipper') {
+        const f = this.flippers[bestKey];
+        const maxHp = f.maxHp || Narwhal.FLIPPER_MAX_HP;
+        const prevHp = f.hp;
+        f.hp = Math.min(maxHp, prevHp + amount);
+        f.damageFlash = 0.0;
+        if (!this.hasDamagedParts() && !this.hasLostParts() && this.damagedCutIndex === null) {
+            this.isHealing = 0;
+            this.hasStumpRolled = false;
+        }
+        return { action: 'heal', partType: 'flipper', side: bestKey, healed: f.hp - prevHp, hp: f.hp };
+    }
+
+    const n = this.nodes[bestKey];
+    const maxHp = n.maxHp || Narwhal.SEGMENT_MAX_HP;
+    const prevHp = n.hp;
+    n.hp = Math.min(maxHp, prevHp + amount);
+    n.damageFlash = 0.0;
+    if (!this.hasDamagedParts() && !this.hasLostParts() && this.damagedCutIndex === null) {
+        this.isHealing = 0;
+        this.hasStumpRolled = false;
+    }
+    return { action: 'heal', partType: 'segment', index: bestKey, healed: n.hp - prevHp, hp: n.hp };
+};
+
+Narwhal.prototype.regrowSeveredFlipper = function(side) {
+    let key = side ? this._normFlipperSide(side) : null;
+    if (!key) {
+        if (this.isFlipperSevered('left')) key = 'left';
+        else if (this.isFlipperSevered('right')) key = 'right';
+        else return null;
+    }
+    const f = this.getFlipperState(key);
+    if (!f.severed) return null;
+    f.severed = false;
+    f.hp = f.maxHp || Narwhal.FLIPPER_MAX_HP;
+    f.regrowAnim = 0.0;
+    f.damageFlash = 0.0;
+    this._hasActivePartRegrow = true;
+    if (!this.hasDamagedParts() && !this.hasLostParts() && this.damagedCutIndex === null) {
+        this.isHealing = 0;
+        this.hasStumpRolled = false;
+    } else if (this.nodes && this.nodes.length < Math.floor(this.maxTargetSegments || 0)) {
+        this.isHealing = 1;
+    } else {
+        this.isHealing = 0;
+    }
+    return key;
+};
+
+Narwhal.prototype.updatePartHealthAnimations = function(dt) {
+    if (!(dt > 0)) return;
+    const step = dt * Narwhal.REGROW_ANIM_SPEED;
+    const flashDecay = dt * 4.5;
+    let anyActive = false;
+
+    if (this.flippers) {
+        const fl = this.flippers.left;
+        if (fl) {
+            if (!fl.severed && fl.regrowAnim < 1.0) {
+                fl.regrowAnim = Math.min(1.0, fl.regrowAnim + step);
+                if (fl.regrowAnim < 1.0) anyActive = true;
+            }
+            if (fl.damageFlash > 0) {
+                fl.damageFlash = Math.max(0.0, fl.damageFlash - flashDecay);
+                if (fl.damageFlash > 0) anyActive = true;
+            }
+        }
+        const fr = this.flippers.right;
+        if (fr) {
+            if (!fr.severed && fr.regrowAnim < 1.0) {
+                fr.regrowAnim = Math.min(1.0, fr.regrowAnim + step);
+                if (fr.regrowAnim < 1.0) anyActive = true;
+            }
+            if (fr.damageFlash > 0) {
+                fr.damageFlash = Math.max(0.0, fr.damageFlash - flashDecay);
+                if (fr.damageFlash > 0) anyActive = true;
+            }
+        }
+    }
+
+    if (this.nodes) {
+        for (let i = 0; i < this.nodes.length; i++) {
+            const n = this.nodes[i];
+            if (!n) continue;
+            if (typeof n.regrowAnim === 'number' && n.regrowAnim < 1.0) {
+                n.regrowAnim = Math.min(1.0, n.regrowAnim + step);
+                if (n.regrowAnim < 1.0) anyActive = true;
+            }
+            if (typeof n.damageFlash === 'number' && n.damageFlash > 0) {
+                n.damageFlash = Math.max(0.0, n.damageFlash - flashDecay);
+                if (n.damageFlash > 0) anyActive = true;
+            }
+        }
+    }
+
+    this._hasActivePartRegrow = anyActive;
+};
+
 Narwhal.prototype.getMaxCharges = function() {
     if (this.isMothership) return 0;
     if (this.isRobo) return 3;
@@ -17,7 +388,11 @@ Narwhal.prototype.buildInitialSpine = function() {
             x: this.x - Math.cos(this.angle) * (i * this.segmentDist),
             y: this.y - Math.sin(this.angle) * (i * this.segmentDist),
             radius: Math.max(6.0, radius),
-            angle: this.angle
+            angle: this.angle,
+            hp: Narwhal.SEGMENT_MAX_HP,
+            maxHp: Narwhal.SEGMENT_MAX_HP,
+            regrowAnim: 1.0,
+            damageFlash: 0.0
         });
     }
     // Head thickness constraint: head is no thicker than closest body segment attached to it
@@ -129,7 +504,7 @@ Narwhal.prototype.levelUp = function() {
         // When leveling up, whales instantly get all new segments
         const targetLen = Math.floor(this.maxTargetSegments);
         while (this.nodes.length < targetLen) {
-            this.regrowSingleSegment();
+            this.regrowSingleSegment(false);
         }
         this.recalculateNodeRadii();
         if (this.isPlayer && typeof levelDisplay !== 'undefined' && levelDisplay) {
@@ -185,6 +560,20 @@ Narwhal.prototype.consumeXpOrb = function() {
     if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return false;
     this.totalXpConsumed = (this.totalXpConsumed || 0) + 1;
 
+    // Priority 1: Restore HP to damaged remaining body segments and flippers first (healing bruises & cuts toward 100 HP)
+    if (this.hasDamagedParts()) {
+        const healResult = this.healMostDamagedPart(Narwhal.XP_HEAL_AMOUNT);
+        this.lastXpAction = healResult;
+        return true;
+    }
+
+    // Priority 2: Once all remaining segments & flippers are at 100 HP, regrow severed flippers and lost segments
+    if (this.hasSeveredFlipper()) {
+        const regrownSide = this.regrowSeveredFlipper();
+        this.lastXpAction = { action: 'regrow', partType: 'flipper', side: regrownSide };
+        return true;
+    }
+
     const targetLen = Math.floor(this.maxTargetSegments);
     const hasMissingSegments = (this.nodes.length < targetLen);
 
@@ -192,10 +581,11 @@ Narwhal.prototype.consumeXpOrb = function() {
         // When a whale with missing segments eats XP orbs, its level bar won't increase;
         // instead, it consumes XP to regrow its segments!
         this.regrowSingleSegment();
+        this.lastXpAction = { action: 'regrow', partType: 'segment', index: this.nodes.length - 1 };
         return true;
     }
 
-    // Full body: XP increases level progress!
+    // Full body & all parts healthy: XP increases level progress!
     if (this.level < 20) {
         this.xp = (this.xp || 0) + 1;
         const needed = this.getXpForNextLevel();
@@ -204,10 +594,11 @@ Narwhal.prototype.consumeXpOrb = function() {
             this.levelUp();
         }
     }
+    this.lastXpAction = { action: 'xp' };
     return true;
 }
 
-Narwhal.prototype.regrowSingleSegment = function() {
+Narwhal.prototype.regrowSingleSegment = function(animateRegrow = true) {
     if (!this.nodes || this.nodes.length === 0) return;
     const last = this.nodes[this.nodes.length - 1];
     const prev = this.nodes[this.nodes.length - 2] || last;
@@ -216,8 +607,15 @@ Narwhal.prototype.regrowSingleSegment = function() {
         x: last.x + Math.cos(dAngle) * this.segmentDist,
         y: last.y + Math.sin(dAngle) * this.segmentDist,
         radius: 5.5,
-        angle: last.angle
+        angle: last.angle,
+        hp: Narwhal.SEGMENT_MAX_HP,
+        maxHp: Narwhal.SEGMENT_MAX_HP,
+        regrowAnim: animateRegrow ? 0.0 : 1.0,
+        damageFlash: 0.0
     });
+    if (animateRegrow) {
+        this._hasActivePartRegrow = true;
+    }
     this.recalculateNodeRadii();
     if (this.damagedCutIndex !== null && this.damagedCutIndex < this.nodes.length) {
         this.damagedCutIndex++;
@@ -225,11 +623,13 @@ Narwhal.prototype.regrowSingleSegment = function() {
             this.damagedCutIndex = null;
         }
     }
-    if (this.nodes.length >= Math.floor(this.maxTargetSegments) && this.damagedCutIndex === null) {
+    if (this.nodes.length >= Math.floor(this.maxTargetSegments) && this.damagedCutIndex === null && !this.hasDamagedParts() && !this.hasSeveredFlipper()) {
         this.isHealing = 0;
         this.hasStumpRolled = false;
-    } else {
+    } else if (this.nodes.length < Math.floor(this.maxTargetSegments)) {
         this.isHealing = 1;
+    } else {
+        this.isHealing = 0;
     }
 }
 
@@ -476,6 +876,8 @@ Narwhal.prototype.isInjured = function() {
         (this.damagedCutIndex !== null && this.damagedCutIndex !== undefined && this.damagedCutIndex < (this.nodes ? this.nodes.length : 0)) ||
         (this.maxHealth > 1 && this.health < this.maxHealth) ||
         (this.maxTargetSegments && this.nodes && this.nodes.length < Math.floor(this.maxTargetSegments)) ||
+        (typeof this.hasDamagedParts === 'function' && this.hasDamagedParts()) ||
+        (typeof this.hasSeveredFlipper === 'function' && this.hasSeveredFlipper()) ||
         this.isHurt ||
         this.wasInjured ||
         this._isInjured
@@ -496,10 +898,12 @@ Narwhal.prototype.getDensity = function() {
     const segCount = (this.nodes && this.nodes.length > 0) ? this.nodes.length : (this.maxTargetSegments || 11);
     const segRatio = segCount / 11.0;
 
-    // 3. Combined Density: size + segment weight
+    // 3. Combined Density: size + segment weight + held weapon/equipment mass
     const segWeight = typeof densitySegmentWeight !== 'undefined' ? densitySegmentWeight : 0.65;
     const density = sizeMass * ((1.0 - segWeight) + segWeight * segRatio);
+    const heldMass = (typeof this.getHeldWeaponMass === 'function') ? this.getHeldWeaponMass() : 0;
+    const equipMassAdd = heldMass > 0 ? (heldMass * 0.08 * scale) : 0;
 
-    return Math.max(0.20, density * scale);
+    return Math.max(0.20, density * scale + equipMassAdd);
 }
 

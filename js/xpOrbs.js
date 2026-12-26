@@ -274,6 +274,25 @@ function spawnAmbientNaturalXpOrbs(count) {
 
 
 /**
+ * Routes collected XP orb(s) to a whale with strict Milestone 1 priority:
+ *  - Priority 1: Restore HP to damaged remaining segments and flippers first (toward 100 HP)
+ *  - Priority 2: Once all remaining parts are at 100 HP, regrow severed flippers & lost segments
+ *  - Priority 3: Otherwise advance normal level XP progress
+ */
+function routeXpOrbToWhale(whale, orb) {
+    if (!whale || whale.isDead) return false;
+    if (typeof whale.consumeXpOrb === 'function') {
+        var count = (orb && orb.value > 1) ? Math.floor(orb.value) : 1;
+        var consumedAny = false;
+        for (var c = 0; c < count; c++) {
+            if (whale.consumeXpOrb()) consumedAny = true;
+        }
+        return consumedAny;
+    }
+    return false;
+}
+
+/**
  * Main update routine for all active XP orbs:
  * - Natural ambient replenishment
  * - Movement and clumping/spreading physics
@@ -364,9 +383,7 @@ function updateXpOrbs(dt) {
                     if (d <= collectRadius) {
                         orb.life = 0;
                         anyConsumed = true;
-                        if (typeof whale.consumeXpOrb === 'function') {
-                            whale.consumeXpOrb();
-                        }
+                        routeXpOrbToWhale(whale, orb);
                         if (whale.isPlayer && typeof sfx !== 'undefined' && sfx && typeof sfx.playXpCollect === 'function') {
                             sfx.playXpCollect();
                         }
@@ -443,9 +460,7 @@ function updateXpOrbs(dt) {
                     if (d <= (head.radius || 14) + 8) {
                         orb.life = 0;
                         anyConsumed = true;
-                        if (typeof whale.consumeXpOrb === 'function') {
-                            whale.consumeXpOrb();
-                        }
+                        routeXpOrbToWhale(whale, orb);
                         if (whale.isPlayer && typeof sfx !== 'undefined' && sfx && typeof sfx.playXpCollect === 'function') {
                             sfx.playXpCollect();
                         }
@@ -802,6 +817,7 @@ if (typeof window !== 'undefined') {
     window.spawnRagdollBurstXpOrbs = spawnRagdollBurstXpOrbs;
     window.spawnFishBurstXpOrbs = spawnFishBurstXpOrbs;
     window.spawnAmbientNaturalXpOrbs = spawnAmbientNaturalXpOrbs;
+    window.routeXpOrbToWhale = routeXpOrbToWhale;
     window.updateXpOrbs = updateXpOrbs;
     window.renderPixiXpOrbs = renderPixiXpOrbs;
 }
@@ -818,6 +834,7 @@ if (typeof global !== 'undefined') {
     global.spawnRagdollBurstXpOrbs = spawnRagdollBurstXpOrbs;
     global.spawnFishBurstXpOrbs = spawnFishBurstXpOrbs;
     global.spawnAmbientNaturalXpOrbs = spawnAmbientNaturalXpOrbs;
+    global.routeXpOrbToWhale = routeXpOrbToWhale;
     global.updateXpOrbs = updateXpOrbs;
     global.renderPixiXpOrbs = renderPixiXpOrbs;
 }
@@ -830,6 +847,7 @@ if (typeof module !== 'undefined' && module.exports) {
         calculateFaunaXpOrbs: calculateFaunaXpOrbs,
         spawnRagdollBurstXpOrbs: spawnRagdollBurstXpOrbs,
         spawnFishBurstXpOrbs: spawnFishBurstXpOrbs,
+        routeXpOrbToWhale: routeXpOrbToWhale,
         updateXpOrbs: updateXpOrbs,
         renderPixiXpOrbs: renderPixiXpOrbs
     };

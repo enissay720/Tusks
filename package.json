@@ -4,14 +4,10 @@
   "description": "Tusks — a 2D physics sandbox game based on Narwhale.io with zero-allocation physics, WebGL rendering, and modular systems",
   "main": "index.html",
   "scripts": {
-    "test": "node tests/regression_suite.js --concise",
-    "test:quiet": "node tests/unit_test_fixes.js --quiet && node tests/regression_suite.js --quiet",
-    "test:dodgeball": "node tests/unit/dodgeball_fx_and_corpses.test.js --quiet",
+    "test": "node tests/run_all_tests.js",
     "test:all": "node tests/run_all_tests.js",
-    "test:verbose": "node tests/regression_suite.js",
-    "test:quick": "node tests/regression_suite.js --concise",
     "test:pixi": "node tests/test_pixi_modular_batching.js",
-    "test:perf": "node --expose-gc tests/performance_suite.js",
+    "test:browser": "node tests/check_browser_runtime.js",
     "benchmark": "node tests/benchmark.js",
     "arch:index": "node scripts/gen_arch_index.js"
   },

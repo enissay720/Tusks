@@ -143,7 +143,7 @@ function registerTests(ctx) {
             const revSpeed = Math.hypot(p.vx, p.vy);
             testAssert(p.vx < -150, 'Reverse dash cancels opposing forward glide and fires backward along Left Stick');
             testAssert(p.isRetracting === true && p.isRmbDashing === true && p.isDashing === false, 'Reverse dash enters isRetracting/isRmbDashing defensive state');
-            testAssert(p.protectionTimer > 0, 'Reverse dash activates defensive protectionTimer');
+            testAssert(p.protectionTimer === 0, 'Reverse dash no longer grants invincibility/protectionTimer');
             testAssert(Math.abs(p._dashAlignMulti - 1.0) < 1e-5, 'Reverse dash has no mobility penalty (1.0x multiplier)');
             // Holding dash button during active reverse dash must not burn a second charge
             p.dash();
@@ -439,7 +439,7 @@ function registerTests(ctx) {
     const defaultCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'default_config.json'), 'utf8'));
     testAssert(defaultCfg.variables.controlMode === 'advanced', 'default_config.json defaults controlMode to advanced (Classic deprecated)');
     testAssert(defaultCfg.variables.advSwimStrafeMulti === 0.72 && defaultCfg.variables.advSwimBacktrackMulti === 0.48, 'default_config.json includes swim alignment defaults');
-    testAssert(defaultCfg.variables.advDashStrafeMulti === 0.68 && defaultCfg.variables.advDashBacktrackMulti === 1.0, 'default_config.json includes dash alignment defaults');
+    testAssert(defaultCfg.variables.advDashStrafeMulti === 1.0 && defaultCfg.variables.advDashBacktrackMulti === 1.0, 'default_config.json includes universal 1.0x dash defaults');
 
     const rawIndexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
     testAssert(!rawIndexHtml.includes('id="bootupStepControls"') && !rawIndexHtml.includes('id="optControlSimple"'), 'index.html Bootup Wizard removes deprecated Classic/Advanced movement-mode picker');

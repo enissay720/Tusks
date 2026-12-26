@@ -681,6 +681,9 @@ function startApplication() {
     if (typeof mountSettingsTabsUI === 'function') {
         mountSettingsTabsUI();
     }
+    if (typeof syncSpawnItemOptions === 'function') {
+        syncSpawnItemOptions();
+    }
     const reg = (typeof window !== 'undefined') ? window.ConfigRegistry : null;
     if (reg && typeof reg.discoverDOMInputs === 'function') {
         reg.discoverDOMInputs();

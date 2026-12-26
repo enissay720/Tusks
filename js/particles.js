@@ -237,23 +237,11 @@ window.addEventListener('mousedown', (e) => {
         }
     }
 
-    if (e.button === 0 && !isGameOver && (!player || !player.isDead)) {
-        if (!player || player.rmbDashBufferTimer <= 0) {
-            isInputDashing = true;
-            isInputRetracting = false;
-        }
-    }
-    if (e.button === 2 && !isGameOver && (!player || !player.isDead)) {
-        if (!player || player.lmbDashBufferTimer <= 0) {
-            isInputRetracting = true;
-            isInputDashing = false;
-        }
-    }
+    // LMB and RMB no longer trigger dash / reverse-dash (dash is Space / RB).
 });
 
-window.addEventListener('mouseup', (e) => {
-    if (e.button === 0) isInputDashing = false;
-    if (e.button === 2) isInputRetracting = false;
+window.addEventListener('mouseup', () => {
+    // Mouse button releases do not alter keyboard Space/Shift dash flags.
 });
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 

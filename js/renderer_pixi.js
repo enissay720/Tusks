@@ -763,13 +763,17 @@
                 if (this.overlayGraphics) {
                     const retPool = this.overlayGraphics._reticleSpritePool;
                     if (retPool && PixiUtils && PixiUtils.beginSpritePool) PixiUtils.beginSpritePool(retPool);
+                    // Precompute controller indicator state so Dodgeball's dashed trajectory clips cleanly to the live console cursor
+                    const preCtrlState = (this.overlayManager && typeof this.overlayManager.computeControllerIndicatorState === 'function')
+                        ? this.overlayManager.computeControllerIndicatorState(camera, width, height, null, dt, pScreenX, pScreenY, wcScale)
+                        : null;
                     if (typeof projectileManager !== 'undefined' && projectileManager && typeof projectileManager.renderPixiReticle === 'function') {
                         projectileManager.renderPixiReticle(this.overlayGraphics, camera, width, height);
                     } else if (typeof renderPixiDodgeballReticle === 'function') {
                         renderPixiDodgeballReticle(this.overlayGraphics, camera, width, height);
                     }
                     if (this.overlayManager && typeof this.overlayManager.renderControllerIndicators === 'function') {
-                        this.overlayManager.renderControllerIndicators(this.overlayGraphics, camera, width, height, dt, pScreenX, pScreenY, wcScale);
+                        this.overlayManager.renderControllerIndicators(this.overlayGraphics, camera, width, height, dt, pScreenX, pScreenY, wcScale, preCtrlState);
                     }
                     if (retPool && PixiUtils && PixiUtils.endSpritePool) PixiUtils.endSpritePool(retPool);
                 }

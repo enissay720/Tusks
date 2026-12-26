@@ -25,6 +25,54 @@
         return defaultHex;
     };
 
+    const _EYE_SEG = 14;
+    const _EYE_COS = new Float32Array(_EYE_SEG);
+    const _EYE_SIN = new Float32Array(_EYE_SEG);
+    for (let i = 0; i < _EYE_SEG; i++) {
+        const a = (i / _EYE_SEG) * Math.PI * 2;
+        _EYE_COS[i] = Math.cos(a);
+        _EYE_SIN[i] = Math.sin(a);
+    }
+
+    const _camoPalScratch = {};
+    function _mixHexNum(a, b, t) {
+        const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+        const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+        return ((Math.round(ar + (br - ar) * t) & 255) << 16)
+            | ((Math.round(ag + (bg - ag) * t) & 255) << 8)
+            | (Math.round(ab + (bb - ab) * t) & 255);
+    }
+
+    function _getStealthPalette(pal, squid) {
+        if (!squid || !squid.isHiding) return pal;
+        const camoA = (typeof squid.camoAlpha === 'number') ? squid.camoAlpha : 1.0;
+        const blend = Math.max(0.25, Math.min(0.88, 1.0 - camoA));
+        const siltHex = 0x384442;
+        _camoPalScratch.head = _mixHexNum(hexToNumber(pal.head, 0xd6685e), siltHex, blend);
+        _camoPalScratch.mantle = _mixHexNum(hexToNumber(pal.mantle, 0xc44c44), siltHex, blend);
+        _camoPalScratch.mantleShade = _mixHexNum(hexToNumber(pal.mantleShade, 0x8c2824), siltHex, blend);
+        _camoPalScratch.fin = _mixHexNum(hexToNumber(pal.fin, 0xd95b52), siltHex, blend);
+        _camoPalScratch.arm = _mixHexNum(hexToNumber(pal.arm, 0xd6685e), siltHex, blend);
+        _camoPalScratch.tentacle = _mixHexNum(hexToNumber(pal.tentacle, 0xd6685e), siltHex, blend);
+        _camoPalScratch.club = _mixHexNum(hexToNumber(pal.club, 0x8c2824), siltHex, blend);
+        _camoPalScratch.spot = _mixHexNum(hexToNumber(pal.spot, 0x8c2824), siltHex, blend);
+        _camoPalScratch.eyeSclera = _mixHexNum(hexToNumber(pal.eyeSclera, 0xfef3c7), siltHex, blend * 0.8);
+        _camoPalScratch.pupil = _mixHexNum(hexToNumber(pal.pupil, 0x0f172a), siltHex, blend * 0.6);
+        return _camoPalScratch;
+    }
+
+    function _drawRotatedOval(g, cx, cy, rx, ry, cosT, sinT) {
+        for (let i = 0; i < _EYE_SEG; i++) {
+            const lx = _EYE_COS[i] * rx;
+            const ly = _EYE_SIN[i] * ry;
+            const px = cx + lx * cosT - ly * sinT;
+            const py = cy + lx * sinT + ly * cosT;
+            if (i === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+        }
+        g.closePath();
+    }
+
     const _leftPtsScratch = [];
     const _rightPtsScratch = [];
     for (let i = 0; i < 16; i++) {
@@ -412,29 +460,40 @@
             const eyeR = 4.6 * sc;
 
             let blinkRatio = 0;
-            let expr = 'NORMAL';
+            let expr = 'NEUTRAL';
             if (!isDeadEyes && eyeState) {
                 if (eyeState.isBlinking && eyeState.blinkDuration > 0) {
                     blinkRatio = Math.sin(Math.min(1.0, Math.max(0.0, eyeState.blinkElapsed / eyeState.blinkDuration)) * Math.PI);
                 }
-                const isHurt = (typeof eyeState.isInjured === 'function') ? eyeState.isInjured() : false;
-                if (eyeState.disorientTimer > 0) expr = 'DAZED';
-                else if (isHurt) expr = 'CRY';
-                else if (eyeState.isDashing) {
-                    expr = (typeof eyeState.isDashTowardsWhale === 'function' && eyeState.isDashTowardsWhale()) ? 'ATTACK_DASH' : 'NEUTRAL_DASH';
-                }
+                expr = eyeState.eyeExpr || (eyeState.disorientTimer > 0 ? 'DAZED' : 'NEUTRAL');
             }
             const isFullBlink = !isDeadEyes && blinkRatio >= 0.85;
             const offXTrack = (eyeState && eyeState.pupilOffsetX !== undefined) ? eyeState.pupilOffsetX : (cosA * 1.3);
             const offYTrack = (eyeState && eyeState.pupilOffsetY !== undefined) ? eyeState.pupilOffsetY : (sinA * 1.3);
 
+            const eSx = (eyeState && typeof eyeState.eyeScaleX === 'number') ? eyeState.eyeScaleX : 1.0;
+            const eSy = (eyeState && typeof eyeState.eyeScaleY === 'number') ? eyeState.eyeScaleY : 1.0;
+            const eSlant = (eyeState && typeof eyeState.eyeSlant === 'number') ? eyeState.eyeSlant : 0.0;
+            const ePup = (eyeState && typeof eyeState.eyePupilScale === 'number') ? eyeState.eyePupilScale : 1.0;
+            const eOffMul = (eyeState && typeof eyeState.eyePupilOffsetMul === 'number') ? eyeState.eyePupilOffsetMul : 1.0;
+            const eUl = (eyeState && typeof eyeState.eyeUpperLid === 'number') ? eyeState.eyeUpperLid : 0.0;
+            const eLl = (eyeState && typeof eyeState.eyeLowerLid === 'number') ? eyeState.eyeLowerLid : 0.0;
+            const eJit = (eyeState && typeof eyeState.eyeJitter === 'number') ? eyeState.eyeJitter : 0.0;
+            const nowSec = (eJit > 0.02) ? (((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) * 0.001) : 0;
+
             for (let s = -1; s <= 1; s += 2) {
                 const ex = (eyes && eyes[s === -1 ? 0 : 1]) ? (eyes[s === -1 ? 0 : 1].x - ox) : (hx + cosA * eyeFwd + latX * (s * eyeLat));
                 const ey = (eyes && eyes[s === -1 ? 0 : 1]) ? (eyes[s === -1 ? 0 : 1].y - oy) : (hy + sinA * eyeFwd + latY * (s * eyeLat));
 
+                const eyeTiltAng = headAngle + (s * eSlant * 0.45);
+                const cosE = Math.cos(eyeTiltAng);
+                const sinE = Math.sin(eyeTiltAng);
+                const socRx = eyeR * 1.18 * eSx;
+                const socRy = eyeR * 1.18 * eSy;
+
                 g.lineStyle(1.2, shadeCol, 0.9);
                 g.beginFill(headCol, 1.0);
-                g.drawCircle(ex, ey, eyeR * 1.18);
+                _drawRotatedOval(g, ex, ey, socRx, socRy, cosE, sinE);
                 g.endFill();
 
                 if (isFullBlink) {
@@ -445,9 +504,11 @@
                     continue;
                 }
 
+                const sclRx = eyeR * 0.92 * eSx;
+                const sclRy = eyeR * 0.92 * eSy;
                 g.lineStyle(0);
                 g.beginFill(scleraCol, 1.0);
-                g.drawCircle(ex, ey, eyeR * 0.92);
+                _drawRotatedOval(g, ex, ey, sclRx, sclRy, cosE, sinE);
                 g.endFill();
 
                 if (isDeadEyes) {
@@ -458,26 +519,65 @@
                     g.moveTo(ex + xr, ey - xr);
                     g.lineTo(ex - xr, ey + xr);
                 } else if (expr === 'DAZED') {
-                    const px = ex - cosA * (1.0 * sc) + latX * (s * 1.5 * sc);
-                    const py = ey - sinA * (1.0 * sc) + latY * (s * 1.5 * sc);
+                    const jitX = (eJit > 0.02) ? Math.sin(nowSec * 36.0 + s * 1.7) * eJit * 0.45 * sc : 0;
+                    const jitY = (eJit > 0.02) ? Math.cos(nowSec * 41.0 + s * 2.3) * eJit * 0.45 * sc : 0;
+                    const px = ex - cosA * (1.0 * sc) + latX * (s * 1.5 * sc) + jitX;
+                    const py = ey - sinA * (1.0 * sc) + latY * (s * 1.5 * sc) + jitY;
                     g.beginFill(pupilCol, 1.0);
-                    g.drawCircle(px, py, eyeR * (1.4 / 1.9) * 0.48);
+                    g.drawCircle(px, py, eyeR * 0.48 * ePup);
                     g.endFill();
                 } else {
-                    let pm = 1.0;
-                    let om = 1.0;
-                    let op = 0.0;
-                    if (expr === 'ATTACK_DASH' || expr === 'NEUTRAL_DASH') { pm = 1.8 / 1.9; om = 0.90; op = 0.35 * sc; }
-                    else if (expr === 'CRY') { pm = 1.6 / 1.9; om = 0.80; }
-                    const px = ex + offXTrack * om - latX * (s * op);
-                    const py = ey + offYTrack * om - latY * (s * op);
-                    const pupR = eyeR * 0.48 * pm;
+                    const jitX = (eJit > 0.02) ? Math.sin(nowSec * 48.0 + s * 1.9) * eJit * 0.55 * sc : 0;
+                    const jitY = (eJit > 0.02) ? Math.cos(nowSec * 53.0 + s * 2.1) * eJit * 0.55 * sc : 0;
+                    const px = ex + offXTrack * eOffMul + jitX;
+                    const py = ey + offYTrack * eOffMul + jitY;
+                    const pupR = Math.max(1.1 * sc, eyeR * 0.48 * ePup);
                     g.beginFill(pupilCol, 1.0);
                     g.drawCircle(px, py, pupR);
                     g.endFill();
                     g.beginFill(0xffffff, 0.9);
-                    g.drawCircle(px - eyeR * 0.18, py - eyeR * 0.18, eyeR * 0.18);
+                    g.drawCircle(px - eyeR * 0.16 * ePup, py - eyeR * 0.16 * ePup, Math.max(0.5 * sc, eyeR * 0.17 * ePup));
                     g.endFill();
+
+                    // Smooth animated upper & lower slanted eyelids (INKING glare, HURT wince, etc.)
+                    if (eUl > 0.04) {
+                        const outX = -sinE * s;
+                        const outY = cosE * s;
+                        const lidEdge = sclRy * (1.0 - eUl * 1.25);
+                        const x1 = ex - cosE * (sclRx * 1.06) + outX * lidEdge;
+                        const y1 = ey - sinE * (sclRx * 1.06) + outY * lidEdge;
+                        const x2 = ex + cosE * (sclRx * 1.06) + outX * lidEdge;
+                        const y2 = ey + sinE * (sclRx * 1.06) + outY * lidEdge;
+                        const tx1 = ex - cosE * (sclRx * 1.12) + outX * (sclRy * 1.22);
+                        const ty1 = ey - sinE * (sclRx * 1.12) + outY * (sclRy * 1.22);
+                        const tx2 = ex + cosE * (sclRx * 1.12) + outX * (sclRy * 1.22);
+                        const ty2 = ey + sinE * (sclRx * 1.12) + outY * (sclRy * 1.22);
+                        g.lineStyle(0);
+                        g.beginFill(headCol, 1.0);
+                        g.moveTo(x1, y1); g.lineTo(x2, y2); g.lineTo(tx2, ty2); g.lineTo(tx1, ty1); g.closePath();
+                        g.endFill();
+                        g.lineStyle(Math.max(1.0, 1.35 * sc), shadeCol, 0.95);
+                        g.moveTo(x1, y1); g.lineTo(x2, y2);
+                    }
+                    if (eLl > 0.04) {
+                        const inX = sinE * s;
+                        const inY = -cosE * s;
+                        const lidEdge = sclRy * (1.0 - eLl * 1.15);
+                        const x1 = ex - cosE * (sclRx * 1.04) + inX * lidEdge;
+                        const y1 = ey - sinE * (sclRx * 1.04) + inY * lidEdge;
+                        const x2 = ex + cosE * (sclRx * 1.04) + inX * lidEdge;
+                        const y2 = ey + sinE * (sclRx * 1.04) + inY * lidEdge;
+                        const bx1 = ex - cosE * (sclRx * 1.10) + inX * (sclRy * 1.20);
+                        const by1 = ey - sinE * (sclRx * 1.10) + inY * (sclRy * 1.20);
+                        const bx2 = ex + cosE * (sclRx * 1.10) + inX * (sclRy * 1.20);
+                        const by2 = ey + sinE * (sclRx * 1.10) + inY * (sclRy * 1.20);
+                        g.lineStyle(0);
+                        g.beginFill(headCol, 1.0);
+                        g.moveTo(x1, y1); g.lineTo(x2, y2); g.lineTo(bx2, by2); g.lineTo(bx1, by1); g.closePath();
+                        g.endFill();
+                        g.lineStyle(Math.max(0.9, 1.15 * sc), shadeCol, 0.85);
+                        g.moveTo(x1, y1); g.lineTo(x2, y2);
+                    }
                 }
             }
         }
@@ -644,7 +744,7 @@
         static drawSquidEntity(g, squid, total3DScale = 1.0, shadOffX = 4.5, shadOffY = 6.0, shadAlpha = 0.22, extraAlpha = 1.0) {
             if (!g || !squid) return;
             g.clear();
-            const pal = squid.palette || {};
+            const pal = _getStealthPalette(squid.palette || {}, squid);
             const sc = squid.scale || 1.0;
             const ox = squid.x;
             const oy = squid.y;
@@ -1209,7 +1309,7 @@
 
         _drawSquid(g, squid) {
             g.clear();
-            const pal = squid.palette || {};
+            const pal = _getStealthPalette(squid.palette || {}, squid);
             const sc = squid.scale || 1.0;
             const depth = squid.depth || 1.0;
             const shadOffX = 4.5 * depth;

@@ -364,7 +364,22 @@
                 const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2)
                     || (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1 && Boolean(ent.gibProfile || ent.backGibProfile));
                 const hasInk = Boolean(ent._hasActiveInk && ent.inkedSegments && ent.inkedSegments.length > 0);
-                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk);
+                let hasSegDmgOrRegrow = false;
+                if (ent.nodes) {
+                    const maxCheck = Math.min(count, ent.nodes.length);
+                    for (let si = 0; si < maxCheck; si++) {
+                        const sn = ent.nodes[si];
+                        if (!sn) continue;
+                        const sMax = (typeof sn.maxHp === 'number' && sn.maxHp > 0) ? sn.maxHp : 100;
+                        if ((typeof sn.hp === 'number' && sn.hp < sMax)
+                            || (typeof sn.regrowAnim === 'number' && sn.regrowAnim < 0.999)
+                            || (typeof sn.damageFlash === 'number' && sn.damageFlash > 0.01)) {
+                            hasSegDmgOrRegrow = true;
+                            break;
+                        }
+                    }
+                }
+                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk || hasSegDmgOrRegrow);
                 if (!needsBodyGfx) {
                     if (gfx._hasBodyFxContent) {
                         gfx.clear();
@@ -526,6 +541,11 @@
                         gfx.lineTo(n.x + tNode.tx * 1.1, n.y + tNode.ty * 1.1);
                         gfx.lineTo(n.x + sx * span, n.y + sy * span);
                     }
+                }
+
+                // Universal Per-Segment Bruises, Cuts & Regrowth Animation (0-100 HP)
+                if (hasSegDmgOrRegrow) {
+                    this._drawBodyDamageAndRegrowGfx(gfx, ent, workNodes, tangents, count);
                 }
 
                 // Harpoon wound laceration marks
@@ -890,8 +910,24 @@
                 const finLen = baseWidth * 0.90 * sizeMulti;
                 const finScale = finLen / 50;
                 const finLat = fNode.radius * 0.78;
-                const finAngleL = (ent.finAngleLeft !== undefined ? ent.finAngleLeft : 1.57);
-                const finAngleR = (ent.finAngleRight !== undefined ? ent.finAngleRight : 1.57);
+                const finAngleL = (ent.finAngleLeft !== undefined ? ent.finAngleLeft : 1.57)
+                    + (Number.isFinite(ent.flipperRecoilAngleLeft) ? ent.flipperRecoilAngleLeft : 0);
+                const finAngleR = (ent.finAngleRight !== undefined ? ent.finAngleRight : 1.57)
+                    + (Number.isFinite(ent.flipperRecoilAngleRight) ? ent.flipperRecoilAngleRight : 0);
+                const leftFinState = ent.flippers ? ent.flippers.left : null;
+                const rightFinState = ent.flippers ? ent.flippers.right : null;
+                const leftSevered = Boolean(leftFinState && (leftFinState.severed || leftFinState.hp <= 0));
+                const rightSevered = Boolean(rightFinState && (rightFinState.severed || rightFinState.hp <= 0));
+                const leftGrowProg = (!leftSevered && leftFinState && typeof leftFinState.regrowAnim === 'number' && leftFinState.regrowAnim < 0.999)
+                    ? Math.max(0.0, Math.min(1.0, leftFinState.regrowAnim)) : 1.0;
+                const rightGrowProg = (!rightSevered && rightFinState && typeof rightFinState.regrowAnim === 'number' && rightFinState.regrowAnim < 0.999)
+                    ? Math.max(0.0, Math.min(1.0, rightFinState.regrowAnim)) : 1.0;
+                const leftGrowEase = leftGrowProg < 1.0 ? (0.14 + 0.86 * (1.0 - Math.pow(1.0 - leftGrowProg, 3)) + 0.08 * Math.sin(leftGrowProg * Math.PI)) : 1.0;
+                const rightGrowEase = rightGrowProg < 1.0 ? (0.14 + 0.86 * (1.0 - Math.pow(1.0 - rightGrowProg, 3)) + 0.08 * Math.sin(rightGrowProg * Math.PI)) : 1.0;
+                const leftExt = (Number.isFinite(ent.finExtensionLeft) ? ent.finExtensionLeft : 1.0);
+                const rightExt = (Number.isFinite(ent.finExtensionRight) ? ent.finExtensionRight : 1.0);
+                const leftScale = finScale * leftGrowEase * leftExt;
+                const rightScale = finScale * rightGrowEase * rightExt;
 
                 let ventralFinTint, dorsalFinTint, rimTint = 0xffffff;
                 if (ent.isZombie) {
@@ -911,23 +947,31 @@
 
                 const lsx = fNode.x - nxB * finLat, lsy = fNode.y - nyB * finLat;
                 const lRot = bodyAng - (Math.PI - finAngleL);
-                ng.finLFill.position.set(lsx, lsy); ng.finLFill.rotation = lRot; ng.finLFill.scale.set(finScale, -finScale); ng.finLFill.tint = ventralFinTint;
-                ng.finLRim.position.set(lsx, lsy); ng.finLRim.rotation = lRot; ng.finLRim.scale.set(finScale, -finScale); ng.finLRim.tint = rimTint;
+                ng.finLFill.visible = !leftSevered;
+                ng.finLRim.visible = !leftSevered;
+                if (!leftSevered) {
+                    ng.finLFill.position.set(lsx, lsy); ng.finLFill.rotation = lRot; ng.finLFill.scale.set(leftScale, -leftScale); ng.finLFill.tint = ventralFinTint;
+                    ng.finLRim.position.set(lsx, lsy); ng.finLRim.rotation = lRot; ng.finLRim.scale.set(leftScale, -leftScale); ng.finLRim.tint = rimTint;
+                }
 
                 const rsx = fNode.x + nxB * finLat, rsy = fNode.y + nyB * finLat;
                 const rRot = bodyAng + (Math.PI - finAngleR);
-                ng.finRFill.position.set(rsx, rsy); ng.finRFill.rotation = rRot; ng.finRFill.scale.set(finScale, finScale); ng.finRFill.tint = dorsalFinTint;
-                ng.finRRim.position.set(rsx, rsy); ng.finRRim.rotation = rRot; ng.finRRim.scale.set(finScale, finScale); ng.finRRim.tint = rimTint;
+                ng.finRFill.visible = !rightSevered;
+                ng.finRRim.visible = !rightSevered;
+                if (!rightSevered) {
+                    ng.finRFill.position.set(rsx, rsy); ng.finRFill.rotation = rRot; ng.finRFill.scale.set(rightScale, rightScale); ng.finRFill.tint = dorsalFinTint;
+                    ng.finRRim.position.set(rsx, rsy); ng.finRRim.rotation = rRot; ng.finRRim.scale.set(rightScale, rightScale); ng.finRRim.tint = rimTint;
+                }
 
                 // Robo flipper panels & under-wing rocket boosters + animated boost/sputter flames
                 const isRobo = Boolean(ent.isRobo);
                 if (ng.finLPanel) {
-                    ng.finLPanel.visible = isRobo && Boolean(this.roboFinPanelTexture);
-                    if (ng.finLPanel.visible) { ng.finLPanel.position.set(lsx, lsy); ng.finLPanel.rotation = lRot; ng.finLPanel.scale.set(finScale, -finScale); }
+                    ng.finLPanel.visible = isRobo && !leftSevered && Boolean(this.roboFinPanelTexture);
+                    if (ng.finLPanel.visible) { ng.finLPanel.position.set(lsx, lsy); ng.finLPanel.rotation = lRot; ng.finLPanel.scale.set(leftScale, -leftScale); }
                 }
                 if (ng.finRPanel) {
-                    ng.finRPanel.visible = isRobo && Boolean(this.roboFinPanelTexture);
-                    if (ng.finRPanel.visible) { ng.finRPanel.position.set(rsx, rsy); ng.finRPanel.rotation = rRot; ng.finRPanel.scale.set(finScale, finScale); }
+                    ng.finRPanel.visible = isRobo && !rightSevered && Boolean(this.roboFinPanelTexture);
+                    if (ng.finRPanel.visible) { ng.finRPanel.position.set(rsx, rsy); ng.finRPanel.rotation = rRot; ng.finRPanel.scale.set(rightScale, rightScale); }
                 }
                 if (ng.boosterFlameGfx && ng.boosterFlameGfx._hasFlameContent) {
                     ng.boosterFlameGfx.clear();
@@ -950,6 +994,12 @@
 
                 for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
                     const side = sideIdx === 0 ? -1 : 1;
+                    if ((side < 0 && leftSevered) || (side > 0 && rightSevered)) {
+                        const hiddenPod = side < 0 ? ng.boosterL : ng.boosterR;
+                        if (hiddenPod) hiddenPod.visible = false;
+                        continue;
+                    }
+                    const sideGrowScale = side < 0 ? leftScale : rightScale;
                     const curAngle = side === 1 ? finAngleR : finAngleL;
                     const sNx = nxB * side, sNy = nyB * side;
                     const sockX = side < 0 ? lsx : rsx, sockY = side < 0 ? lsy : rsy;
@@ -967,7 +1017,7 @@
                         bSprite.visible = true;
                         bSprite.position.set(finMidX, finMidY);
                         bSprite.rotation = Math.atan2(ty, tx);
-                        bSprite.scale.set(0.5 * finScale);
+                        bSprite.scale.set(0.5 * sideGrowScale);
                     }
                     if ((isBoosting || isSputtering) && ng.boosterFlameGfx) {
                         let fLenMul = 1.0, fAlpMul = 1.0, drawF = true;
@@ -1004,12 +1054,54 @@
                 }
             }
 
+            _syncShieldParryFlash(ng, ent) {
+                const sp = ng.shieldParryFlashSprite;
+                if (!sp) return;
+                const shd = ent ? ent.heldShield : null;
+                const flashTimer = shd ? (shd.parryGlowTimer || 0) : 0;
+                const isFlashing = Boolean(
+                    !ent.isDead && shd && !shd.isDead && !shd.isBroken && flashTimer > 0.001
+                    && (Math.floor(Date.now() / 333.33) % 2 === 0)
+                );
+                if (!isFlashing) {
+                    sp.visible = false;
+                    return;
+                }
+                const tex = this.shieldAuraTexture || this.glowDiscTexture;
+                if (tex && sp.texture !== tex) sp.texture = tex;
+                const shieldDia = Math.max(48, (shd.worldLength || 72) * 1.65);
+                const texW = (tex && tex.width > 0) ? tex.width : 128;
+                sp.visible = true;
+                sp.position.set((shd.x || 0) - (ent.x || 0), (shd.y || 0) - (ent.y || 0));
+                sp.rotation = (shd.faceAngle !== undefined ? shd.faceAngle : (ent.angle || 0));
+                sp.scale.set((shieldDia * 0.72) / texW, (shieldDia * 1.18) / texW);
+                sp.tint = 0xfef08a; // Matches reverse-dash yellow flash tint
+                sp.alpha = 0.80;    // Matches reverse-dash yellow flash alpha
+            }
+
+            _syncTuskParryFlash(ng, ent) {
+                const fs = ng.tuskFlashSprite;
+                const flashTimer = ent.tuskParryFlashTimer || 0;
+                if (!fs || flashTimer <= 0.001 || !ng.tusk.visible || !ng.tusk.texture) return;
+                const flashDur = (ent.tuskParryFlashDuration > 0) ? ent.tuskParryFlashDuration : 0.24;
+                const norm = Math.max(0, Math.min(1, flashTimer / flashDur));
+                fs.visible = true;
+                fs.texture = ng.tusk.texture;
+                fs.anchor.set(ng.tusk.anchor.x, ng.tusk.anchor.y);
+                fs.position.set(ng.tusk.position.x, ng.tusk.position.y);
+                fs.rotation = ng.tusk.rotation;
+                fs.scale.set(ng.tusk.scale.x * (1.0 + 0.08 * norm), ng.tusk.scale.y * (1.0 + 0.24 * norm));
+                fs.tint = 0xe0f2fe;
+                fs.alpha = Math.min(1.0, 0.95 * norm * norm);
+            }
+
             _syncTuskAndDecals(ng, ent, head, cosA, sinA, tuskLen, baseWidth) {
                 const snoutDist = head.radius * 0.85;
                 const rx = head.x + cosA * snoutDist;
                 const ry = head.y + sinA * snoutDist;
 
                 if (ng.tuskDecalGfx) ng.tuskDecalGfx.visible = false;
+                if (ng.tuskFlashSprite) ng.tuskFlashSprite.visible = false;
                 if (ent.isMothership) {
                     ng.tusk.visible = false;
                     return;
@@ -1025,6 +1117,7 @@
                         ng.tusk.position.set(rx, ry);
                         ng.tusk.rotation = ent.angle;
                         ng.tusk.scale.set(0.5);
+                        this._syncTuskParryFlash(ng, ent);
                     }
                     return;
                 }
@@ -1038,6 +1131,7 @@
                         ng.tusk.position.set(rx, ry);
                         ng.tusk.rotation = ent.angle;
                         ng.tusk.scale.set(tuskLen / 192, baseWidth / 126.32);
+                        this._syncTuskParryFlash(ng, ent);
                     }
                     return;
                 }
@@ -1052,6 +1146,7 @@
                         ng.tusk.position.set(rx, ry);
                         ng.tusk.rotation = ent.angle;
                         ng.tusk.scale.set(tuskLen / 192, baseWidth / 126.32);
+                        this._syncTuskParryFlash(ng, ent);
                     }
                     return;
                 }
@@ -1064,6 +1159,7 @@
                 ng.tusk.position.set(rx, ry);
                 ng.tusk.rotation = ent.angle;
                 ng.tusk.scale.set(tuskLen / 96, (baseWidth * 0.19) / 12);
+                this._syncTuskParryFlash(ng, ent);
 
                 const decalLvl = ent.tuskDecalDisplayLevel || 0;
                 const stainColors = ent.tuskStainColors;
@@ -1247,6 +1343,7 @@
                 this._syncBodyDetails(ng, ent, workNodes, tangents, leftBorder, rightBorder, count, tintNum);
                 this._syncDodgeballJersey(ng, ent, workNodes, tangents, count, cosA, sinA);
                 this._syncFinsAndBoosters(ng, ent, workNodes, tangents, count, tintNum, shadeAlphas);
+                this._syncShieldParryFlash(ng, ent);
 
                 // Blowhole
                 if (!hasHead || ent.isMothership) {
@@ -1324,13 +1421,24 @@
                             ? Math.max(0.0, Math.min(1.0, ent.dazeEyeClosure))
                             : (dazeValForEye >= 80 ? 1.0 : (dazeValForEye <= 30 ? 0.0 : (dazeValForEye - 30.0) / 50.0))))
                     : 0.0;
+                const _flSt = ent.flippers ? ent.flippers.left : null;
+                const _frSt = ent.flippers ? ent.flippers.right : null;
+                const _flInk = ent.inkedFlippers ? ent.inkedFlippers.left : null;
+                const _frInk = ent.inkedFlippers ? ent.inkedFlippers.right : null;
+                const hasFlipperStateFx = Boolean(
+                    (_flSt && (_flSt.severed || _flSt.hp < (_flSt.maxHp || 100) || _flSt.regrowAnim < 0.999 || _flSt.damageFlash > 0.01)) ||
+                    (_frSt && (_frSt.severed || _frSt.hp < (_frSt.maxHp || 100) || _frSt.regrowAnim < 0.999 || _frSt.damageFlash > 0.01)) ||
+                    (_flInk && _flInk.active) ||
+                    (_frInk && _frInk.active)
+                );
                 const hasFxVector = Boolean(
                     ent.isMothership ||
                     headInkSlot ||
                     telEase > 0.01 ||
                     (dazeEyeClose > 0.01 && dazeEyeClose < 0.98) ||
                     (ent.isRobo && ent.visualVariant && ent.visualVariant.hasAngler && ent.visualVariant.anglerNodes && ent.visualVariant.anglerNodes.length > 1) ||
-                    (isRagdoll && ent.isZombie)
+                    (isRagdoll && ent.isZombie) ||
+                    hasFlipperStateFx
                 );
                 if (fx._hasFxContent || hasFxVector) {
                     fx.clear();
@@ -1340,12 +1448,18 @@
                 if (ng.hatSprite) ng.hatSprite.visible = false;
                 if (ng.stalkGlowSprite) ng.stalkGlowSprite.visible = false;
 
+                // Flipper bruises, cuts, severed stumps & regrowth FX (drawn above fin sprites)
+                if (hasFlipperStateFx) {
+                    this._drawFlipperDamageStumpsAndRegrowGfx(fx, ent, workNodes, tangents, count, tintNum);
+                    fx._hasFxContent = true;
+                }
+
                 if (!hasHead) {
                     ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
                     if (!ent.isRobo && !ent.isMothership && keepCosmetics && ent.visualVariant && (ent.visualVariant.capeType > 0 || ent.visualVariant.hasTailBand)) {
                         fx._hasFxContent = true;
                         this._drawCapeAndTailBandGfx(fx, ent, workNodes, tangents, count, Boolean(ent.isZombie), (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL'));
-                    } else {
+                    } else if (!fx._hasFxContent) {
                         fx.visible = false;
                     }
                     return;
@@ -1814,6 +1928,352 @@
                 }
             }
 
+            _drawBodyDamageAndRegrowGfx(gfx, ent, workNodes, tangents, count) {
+                if (!gfx || !ent || !ent.nodes) return;
+                const isRobo = Boolean(ent.isRobo || ent.isMothership);
+                const isZombie = Boolean(ent.isZombie);
+                const maxCheck = Math.min(count, ent.nodes.length);
+                const nowSec = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) * 0.001;
+
+                for (let i = 0; i < maxCheck; i++) {
+                    const sn = ent.nodes[i];
+                    const wn = workNodes[i];
+                    if (!sn || !wn) continue;
+                    const tNode = tangents[i] || tangents[0];
+                    if (!tNode) continue;
+                    const tx = tNode.tx, ty = tNode.ty;
+                    const nx = -ty, ny = tx;
+                    const r = wn.radius || 10;
+
+                    const maxHp = (typeof sn.maxHp === 'number' && sn.maxHp > 0) ? sn.maxHp : 100;
+                    const hp = (typeof sn.hp === 'number' && Number.isFinite(sn.hp)) ? Math.max(0, Math.min(maxHp, sn.hp)) : maxHp;
+                    const dmg = 1.0 - (hp / maxHp);
+
+                    if (dmg > 0.001) {
+                        const seed = ((i + 1) * 2.39996);
+                        const side = (i % 2 === 0) ? 1 : -1;
+                        if (isRobo) {
+                            // Scorch dents & oil smudges
+                            const bAlpha = Math.min(0.58, 0.14 + dmg * 0.44);
+                            gfx.lineStyle(0);
+                            gfx.beginFill(0x0f172a, bAlpha);
+                            gfx.drawCircle(wn.x + nx * (r * 0.24 * side), wn.y + ny * (r * 0.24 * side), r * (0.28 + dmg * 0.22));
+                            gfx.endFill();
+                            if (dmg >= 0.25) {
+                                // Metallic hull cracks
+                                const cLen = r * (0.38 + dmg * 0.34);
+                                gfx.lineStyle(1.4 + dmg * 1.1, 0x1e293b, Math.min(0.95, 0.45 + dmg * 0.5));
+                                gfx.moveTo(wn.x - nx * cLen * 0.5 + tx * r * 0.12, wn.y - ny * cLen * 0.5 + ty * r * 0.12);
+                                gfx.lineTo(wn.x + tx * (Math.sin(seed) * r * 0.14), wn.y + ty * (Math.sin(seed) * r * 0.14));
+                                gfx.lineTo(wn.x + nx * cLen * 0.55 - tx * r * 0.15, wn.y + ny * cLen * 0.55 - ty * r * 0.15);
+                            }
+                            if (dmg >= 0.60) {
+                                // Exposed sparking slit
+                                gfx.lineStyle(1.1, 0xf97316, 0.72 + 0.25 * Math.sin(nowSec * 14 + seed));
+                                gfx.moveTo(wn.x - nx * r * 0.28, wn.y - ny * r * 0.28);
+                                gfx.lineTo(wn.x + nx * r * 0.22 + tx * r * 0.10, wn.y + ny * r * 0.22 + ty * r * 0.10);
+                            }
+                        } else {
+                            // Progressive organic/zombie bruises (purple-indigo contusions deepening to dark crimson)
+                            const bruiseCol = dmg >= 0.55 ? 0x581c3a : (dmg >= 0.25 ? 0x4c1d95 : 0x3b0764);
+                            const bruiseAlpha = Math.min(0.54, 0.12 + dmg * 0.42);
+                            const ox = Math.cos(seed) * r * 0.16 + nx * (r * 0.22 * side);
+                            const oy = Math.sin(seed) * r * 0.16 + ny * (r * 0.22 * side);
+                            gfx.lineStyle(0);
+                            gfx.beginFill(bruiseCol, bruiseAlpha);
+                            gfx.drawCircle(wn.x + ox, wn.y + oy, r * (0.28 + dmg * 0.28));
+                            gfx.endFill();
+                            if (dmg >= 0.30) {
+                                gfx.beginFill(0x7f1d1d, Math.min(0.45, (dmg - 0.20) * 0.55));
+                                gfx.drawCircle(wn.x - ox * 0.55, wn.y - oy * 0.55, r * (0.20 + dmg * 0.20));
+                                gfx.endFill();
+                            }
+                            // Progressive cuts / lacerations
+                            if (dmg >= 0.22) {
+                                const slashLen = r * (0.36 + dmg * 0.44);
+                                const sx0 = wn.x - nx * (slashLen * 0.55) - tx * (r * 0.14 * side);
+                                const sy0 = wn.y - ny * (slashLen * 0.55) - ty * (r * 0.14 * side);
+                                const sx1 = wn.x + nx * (slashLen * 0.55) + tx * (r * 0.16 * side);
+                                const sy1 = wn.y + ny * (slashLen * 0.55) + ty * (r * 0.16 * side);
+                                gfx.lineStyle(1.4 + dmg * 1.9, isZombie ? 0x450a0a : 0x7f1d1d, Math.min(0.95, 0.42 + dmg * 0.55));
+                                gfx.moveTo(sx0, sy0);
+                                gfx.lineTo(sx1, sy1);
+                                gfx.lineStyle(0.9 + dmg * 0.6, 0xef4444, Math.min(0.90, 0.25 + dmg * 0.65));
+                                gfx.moveTo(sx0, sy0);
+                                gfx.lineTo(sx1, sy1);
+                            }
+                            if (dmg >= 0.60) {
+                                // Deep secondary cross-laceration at critical HP (<= 40 HP)
+                                const cLen = r * 0.58;
+                                gfx.lineStyle(2.2, 0x450a0a, 0.90);
+                                gfx.moveTo(wn.x - tx * cLen * 0.5 + nx * r * 0.28 * side, wn.y - ty * cLen * 0.5 + ny * r * 0.28 * side);
+                                gfx.lineTo(wn.x + tx * cLen * 0.5 - nx * r * 0.20 * side, wn.y + ty * cLen * 0.5 - ny * r * 0.20 * side);
+                                gfx.lineStyle(1.0, 0xdc2626, 0.85);
+                                gfx.moveTo(wn.x - tx * cLen * 0.42 + nx * r * 0.24 * side, wn.y - ty * cLen * 0.42 + ny * r * 0.24 * side);
+                                gfx.lineTo(wn.x + tx * cLen * 0.42 - nx * r * 0.16 * side, wn.y + ty * cLen * 0.42 - ny * r * 0.16 * side);
+                            }
+                        }
+                    }
+
+                    // Transient hit flash
+                    if (typeof sn.damageFlash === 'number' && sn.damageFlash > 0.02) {
+                        gfx.lineStyle(0);
+                        gfx.beginFill(isRobo ? 0xfbbf24 : 0xfca5a5, sn.damageFlash * 0.42);
+                        gfx.drawCircle(wn.x, wn.y, r * 0.92);
+                        gfx.endFill();
+                    }
+
+                    // Dedicated Segment Regrowth Animation (0 -> 1)
+                    if (typeof sn.regrowAnim === 'number' && sn.regrowAnim < 0.999) {
+                        const p = Math.max(0.0, Math.min(1.0, sn.regrowAnim));
+                        const inv = 1.0 - p;
+                        const pulse = Math.sin(p * Math.PI);
+                        const outerCol = isRobo ? 0x38bdf8 : (isZombie ? 0x4ade80 : 0x34d399);
+                        const innerCol = isRobo ? 0xe0f2fe : (isZombie ? 0xbbf7d0 : 0xa7f3d0);
+                        const ringR = r * (0.45 + 0.85 * p + 0.18 * pulse);
+                        gfx.lineStyle(0);
+                        gfx.beginFill(outerCol, 0.34 * pulse);
+                        gfx.drawCircle(wn.x, wn.y, r * (0.35 + 0.72 * p));
+                        gfx.endFill();
+                        gfx.lineStyle(2.2 * (0.5 + 0.5 * inv), outerCol, Math.min(0.95, 0.35 + 0.65 * inv));
+                        gfx.drawCircle(wn.x, wn.y, ringR);
+                        gfx.lineStyle(1.3, innerCol, Math.min(0.95, 0.80 * pulse));
+                        const arcSpan = r * (0.62 * (0.4 + 0.6 * p));
+                        gfx.moveTo(wn.x - nx * arcSpan, wn.y - ny * arcSpan);
+                        gfx.quadraticCurveTo(wn.x + tx * (r * 0.42 * pulse), wn.y + ty * (r * 0.42 * pulse), wn.x + nx * arcSpan, wn.y + ny * arcSpan);
+                    }
+                }
+            }
+
+            _drawFlipperDamageStumpsAndRegrowGfx(fx, ent, workNodes, tangents, count, tintNum) {
+                if (!fx || !ent || !ent.flippers || count < 1) return;
+                const segIdxSetting = (ent._isRagdollPiece && ent.finNodeIndex !== undefined)
+                    ? ent.finNodeIndex
+                    : ((typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2);
+                const nodeIdx = Math.min(count - 1, Math.max(0, segIdxSetting));
+                const fNode = workNodes[nodeIdx];
+                const prevNode = workNodes[Math.max(0, nodeIdx - 1)];
+                const nextNode = workNodes[Math.min(count - 1, nodeIdx + 1)];
+                const headNode = workNodes[0];
+                if (!fNode || !headNode) return;
+
+                const bodyDx = headNode.x - fNode.x, bodyDy = headNode.y - fNode.y;
+                const bodyDist = Math.hypot(bodyDx, bodyDy);
+                const bodyAng = bodyDist > 0.001 ? Math.atan2(bodyDy, bodyDx)
+                    : ((prevNode !== nextNode) ? Math.atan2(prevNode.y - nextNode.y, prevNode.x - nextNode.x) : (ent.angle || 0));
+                const fxB = Math.cos(bodyAng), fyB = Math.sin(bodyAng);
+                const nxB = -fyB, nyB = fxB;
+                const baseWidth = ent.baseWidth || 28;
+                const sizeMulti = (typeof finSizeMultiplier !== 'undefined') ? finSizeMultiplier : 1.0;
+                const finLen = baseWidth * 0.90 * sizeMulti;
+                const finLat = fNode.radius * 0.78;
+                const isRobo = Boolean(ent.isRobo || ent.isMothership);
+                const isZombie = Boolean(ent.isZombie);
+                const nowSec = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) * 0.001;
+
+                for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                    const isLeft = (sideIdx === 0);
+                    const state = isLeft ? ent.flippers.left : ent.flippers.right;
+                    if (!state) continue;
+                    const maxHp = state.maxHp || 100;
+                    const hp = (typeof state.hp === 'number' && Number.isFinite(state.hp)) ? Math.max(0, Math.min(maxHp, state.hp)) : maxHp;
+                    const isSevered = Boolean(state.severed || hp <= 0);
+                    const dmg = isSevered ? 1.0 : (1.0 - hp / maxHp);
+                    const growProg = (!isSevered && typeof state.regrowAnim === 'number' && state.regrowAnim < 0.999)
+                        ? Math.max(0.0, Math.min(1.0, state.regrowAnim)) : 1.0;
+                    const hasFlash = (typeof state.damageFlash === 'number' && state.damageFlash > 0.02);
+                    const inkSlot = (ent.inkedFlippers) ? (isLeft ? ent.inkedFlippers.left : ent.inkedFlippers.right) : null;
+                    const hasFlipInk = Boolean(inkSlot && inkSlot.active);
+
+                    if (!isSevered && dmg <= 0.001 && growProg >= 0.999 && !hasFlash && !hasFlipInk) continue;
+
+                    const sideSign = isLeft ? -1 : 1;
+                    const sockX = fNode.x + nxB * finLat * sideSign;
+                    const sockY = fNode.y + nyB * finLat * sideSign;
+                    const finAng = isLeft
+                        ? ((ent.finAngleLeft !== undefined ? ent.finAngleLeft : 1.57)
+                            + (Number.isFinite(ent.flipperRecoilAngleLeft) ? ent.flipperRecoilAngleLeft : 0))
+                        : ((ent.finAngleRight !== undefined ? ent.finAngleRight : 1.57)
+                            + (Number.isFinite(ent.flipperRecoilAngleRight) ? ent.flipperRecoilAngleRight : 0));
+                    const sNx = nxB * sideSign, sNy = nyB * sideSign;
+                    const axX = -fxB * Math.cos(finAng) + sNx * Math.sin(finAng);
+                    const axY = -fyB * Math.cos(finAng) + sNy * Math.sin(finAng);
+                    const perpX = -axY, perpY = axX;
+
+                    if (isSevered) {
+                        // Visible Flipper Stump (short sheared base + wound cap + exposed bone/wires)
+                        const stumpLen = Math.max(5.5, finLen * 0.22);
+                        const stumpW = Math.max(4.5, fNode.radius * 0.44);
+                        const endX = sockX + axX * stumpLen;
+                        const endY = sockY + axY * stumpLen;
+                        const skinCol = isRobo ? 0x64748b : (isZombie ? 0x166534 : tintNum);
+                        const rimCol = isRobo ? 0x1e293b : (isZombie ? 0x052e16 : 0x1e293b);
+
+                        // Stump flesh/armor stub
+                        fx.lineStyle(1.4, rimCol, 0.95);
+                        fx.beginFill(skinCol, 1.0);
+                        fx.moveTo(sockX + perpX * stumpW * 0.68, sockY + perpY * stumpW * 0.68);
+                        fx.lineTo(endX + perpX * stumpW * 0.48, endY + perpY * stumpW * 0.48);
+                        fx.lineTo(endX - perpX * stumpW * 0.48, endY - perpY * stumpW * 0.48);
+                        fx.lineTo(sockX - perpX * stumpW * 0.68, sockY - perpY * stumpW * 0.68);
+                        fx.closePath();
+                        fx.endFill();
+
+                        // Wound cap & exposed stub core
+                        fx.lineStyle(0);
+                        if (isRobo) {
+                            fx.beginFill(0x18181b, 1.0);
+                            fx.drawCircle(endX, endY, stumpW * 0.46);
+                            fx.endFill();
+                            fx.lineStyle(1.5, 0xef4444, 0.95);
+                            fx.moveTo(endX + perpX * stumpW * 0.2, endY + perpY * stumpW * 0.2);
+                            fx.lineTo(endX + axX * 4.5 + perpX * 2.2, endY + axY * 4.5 + perpY * 2.2);
+                            fx.lineStyle(1.4, 0x38bdf8, 0.95);
+                            fx.moveTo(endX - perpX * stumpW * 0.2, endY - perpY * stumpW * 0.2);
+                            fx.lineTo(endX + axX * 3.8 - perpX * 2.4, endY + axY * 3.8 - perpY * 2.4);
+                        } else {
+                            fx.beginFill(isZombie ? 0x450a0a : 0x7f1d1d, 1.0);
+                            fx.drawCircle(endX, endY, stumpW * 0.48);
+                            fx.endFill();
+                            fx.beginFill(0xb91c1c, 0.95);
+                            fx.drawCircle(endX, endY, stumpW * 0.30);
+                            fx.endFill();
+                            // Small exposed bone tip
+                            fx.beginFill(isZombie ? 0xd6d3d1 : 0xf1f5f9, 1.0);
+                            fx.drawCircle(endX + axX * 1.4, endY + axY * 1.4, Math.max(1.8, stumpW * 0.20));
+                            fx.endFill();
+                        }
+                        continue;
+                    }
+
+                    const growScale = growProg < 1.0 ? (0.14 + 0.86 * (1.0 - Math.pow(1.0 - growProg, 3)) + 0.08 * Math.sin(growProg * Math.PI)) : 1.0;
+                    const effLen = finLen * growScale;
+
+                    // Progressive bruises & cuts along the flipper blade
+                    if (dmg > 0.001) {
+                        const midX = sockX + axX * (effLen * 0.48);
+                        const midY = sockY + axY * (effLen * 0.48);
+                        const bRad = Math.max(3.0, effLen * (0.16 + dmg * 0.14));
+                        fx.lineStyle(0);
+                        if (isRobo) {
+                            fx.beginFill(0x0f172a, Math.min(0.60, 0.16 + dmg * 0.44));
+                            fx.drawCircle(midX, midY, bRad);
+                            fx.endFill();
+                            if (dmg >= 0.25) {
+                                fx.lineStyle(1.4 + dmg * 0.8, 0x1e293b, 0.92);
+                                fx.moveTo(sockX + axX * (effLen * 0.24) - perpX * bRad * 0.7, sockY + axY * (effLen * 0.24) - perpY * bRad * 0.7);
+                                fx.lineTo(sockX + axX * (effLen * 0.62) + perpX * bRad * 0.7, sockY + axY * (effLen * 0.62) + perpY * bRad * 0.7);
+                            }
+                        } else {
+                            const fBruise = dmg >= 0.55 ? 0x581c3a : (dmg >= 0.25 ? 0x4c1d95 : 0x3b0764);
+                            fx.beginFill(fBruise, Math.min(0.56, 0.14 + dmg * 0.42));
+                            fx.drawCircle(midX, midY, bRad);
+                            fx.endFill();
+                            if (dmg >= 0.22) {
+                                const c1x = sockX + axX * (effLen * 0.28) - perpX * (bRad * 0.8);
+                                const c1y = sockY + axY * (effLen * 0.28) - perpY * (bRad * 0.8);
+                                const c2x = sockX + axX * (effLen * 0.66) + perpX * (bRad * 0.75);
+                                const c2y = sockY + axY * (effLen * 0.66) + perpY * (bRad * 0.75);
+                                fx.lineStyle(1.3 + dmg * 1.6, 0x7f1d1d, Math.min(0.95, 0.45 + dmg * 0.5));
+                                fx.moveTo(c1x, c1y); fx.lineTo(c2x, c2y);
+                                fx.lineStyle(0.8 + dmg * 0.5, 0xef4444, Math.min(0.92, 0.28 + dmg * 0.64));
+                                fx.moveTo(c1x, c1y); fx.lineTo(c2x, c2y);
+                            }
+                            if (dmg >= 0.60) {
+                                const d1x = sockX + axX * (effLen * 0.56) - perpX * (bRad * 0.65);
+                                const d1y = sockY + axY * (effLen * 0.56) - perpY * (bRad * 0.65);
+                                const d2x = sockX + axX * (effLen * 0.82) + perpX * (bRad * 0.48);
+                                const d2y = sockY + axY * (effLen * 0.82) + perpY * (bRad * 0.48);
+                                fx.lineStyle(1.8, 0x450a0a, 0.92);
+                                fx.moveTo(d1x, d1y); fx.lineTo(d2x, d2y);
+                                fx.lineStyle(0.9, 0xdc2626, 0.88);
+                                fx.moveTo(d1x, d1y); fx.lineTo(d2x, d2y);
+                            }
+                        }
+                    }
+
+                    if (hasFlash) {
+                        const fmX = sockX + axX * (effLen * 0.45);
+                        const fmY = sockY + axY * (effLen * 0.45);
+                        fx.lineStyle(0);
+                        fx.beginFill(isRobo ? 0xfbbf24 : 0xfca5a5, state.damageFlash * 0.45);
+                        fx.drawCircle(fmX, fmY, Math.max(4.0, effLen * 0.30));
+                        fx.endFill();
+                    }
+
+                    // Per-flipper Squid Ink Splotch overlay (reuses _INK_SPLOTCH_VARIANTS & 1s dissolve)
+                    if (hasFlipInk) {
+                        const dissolveP = (inkSlot.holdTimer <= 0 && inkSlot.dissolveTimer > 0)
+                            ? Math.max(0, Math.min(1.0, inkSlot.dissolveTimer / 1.0))
+                            : 0.0;
+                        const fadeAlpha = 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP);
+                        if (fadeAlpha > 0.01) {
+                            const slideEase = dissolveP * dissolveP;
+                            const slideSign = inkSlot.slideDir || sideSign;
+                            const seed = inkSlot.seed || 0;
+                            const rotAng = inkSlot.angleOffset || 0;
+                            const cosR = Math.cos(rotAng), sinR = Math.sin(rotAng);
+                            const r = Math.max(5.5, effLen * 0.38);
+                            const baseScale = 0.88 + seed * 0.22;
+                            const mainShrink = 1.0 - 0.62 * Math.pow(dissolveP, 1.3);
+                            const satShrink = 1.0 - 0.86 * dissolveP;
+                            const anchorX = sockX + axX * (effLen * (0.48 + 0.42 * slideEase)) + perpX * ((seed - 0.5) * r * 0.28);
+                            const anchorY = sockY + axY * (effLen * (0.48 + 0.42 * slideEase)) + perpY * ((seed - 0.5) * r * 0.28);
+                            const spec = _INK_SPLOTCH_VARIANTS[(inkSlot.variant | 0) % _INK_SPLOTCH_VARIANTS.length];
+
+                            fx.lineStyle(0);
+                            fx.beginFill(0x2e1065, 0.42 * fadeAlpha);
+                            for (let li = 0; li < spec.length; li++) {
+                                const lb = spec[li];
+                                const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+                                const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+                                const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+                                const px = anchorX + axX * (la * r * baseScale) + perpX * (ll * r * baseScale);
+                                const py = anchorY + axY * (la * r * baseScale) + perpY * (ll * r * baseScale);
+                                fx.drawCircle(px, py, Math.max(0.8, lb[2] * r * baseScale * shrink * 1.12));
+                            }
+                            fx.endFill();
+
+                            fx.beginFill(0x060310, 0.92 * fadeAlpha);
+                            for (let li = 0; li < spec.length; li++) {
+                                const lb = spec[li];
+                                const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+                                const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+                                const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+                                const px = anchorX + axX * (la * r * baseScale) + perpX * (ll * r * baseScale);
+                                const py = anchorY + axY * (la * r * baseScale) + perpY * (ll * r * baseScale);
+                                fx.drawCircle(px, py, Math.max(0.6, lb[2] * r * baseScale * shrink));
+                            }
+                            fx.endFill();
+                        }
+                    }
+
+                    // Dedicated Flipper Regrowth Animation (growing halo + shimmer rings out of the stump)
+                    if (growProg < 0.999) {
+                        const inv = 1.0 - growProg;
+                        const pulse = Math.sin(growProg * Math.PI);
+                        const outerCol = isRobo ? 0x38bdf8 : (isZombie ? 0x4ade80 : 0x34d399);
+                        const innerCol = isRobo ? 0xe0f2fe : (isZombie ? 0xbbf7d0 : 0xa7f3d0);
+                        const tipX = sockX + axX * effLen;
+                        const tipY = sockY + axY * effLen;
+                        const midX = sockX + axX * (effLen * 0.55);
+                        const midY = sockY + axY * (effLen * 0.55);
+                        const haloR = Math.max(5.0, effLen * 0.36 + 5.0 * pulse);
+                        fx.lineStyle(0);
+                        fx.beginFill(outerCol, 0.32 * pulse);
+                        fx.drawCircle(midX, midY, haloR);
+                        fx.endFill();
+                        fx.lineStyle(2.0 * (0.45 + 0.55 * inv), outerCol, Math.min(0.95, 0.32 + 0.68 * inv));
+                        fx.drawCircle(tipX, tipY, Math.max(3.5, finLen * (0.16 + 0.24 * growProg)));
+                        const shimmer = 0.5 + 0.5 * Math.sin(nowSec * 18.0 + sideSign);
+                        fx.lineStyle(1.4, innerCol, Math.min(0.95, (0.45 + 0.5 * shimmer) * pulse));
+                        fx.moveTo(sockX + perpX * 4.5, sockY + perpY * 4.5);
+                        fx.lineTo(tipX, tipY);
+                        fx.lineTo(sockX - perpX * 4.5, sockY - perpY * 4.5);
+                    }
+                }
+            }
+
             _drawHeadInkOverlayGfx(fx, slot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth) {
                 if (!fx || !slot || !slot.active) return;
                 const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
@@ -1849,10 +2309,14 @@
         Cls.prototype._syncBodyDetails = _DetailsExt.prototype._syncBodyDetails;
         Cls.prototype._syncDodgeballJersey = _DetailsExt.prototype._syncDodgeballJersey;
         Cls.prototype._syncFinsAndBoosters = _DetailsExt.prototype._syncFinsAndBoosters;
+        Cls.prototype._syncTuskParryFlash = _DetailsExt.prototype._syncTuskParryFlash;
+        Cls.prototype._syncShieldParryFlash = _DetailsExt.prototype._syncShieldParryFlash;
         Cls.prototype._syncTuskAndDecals = _DetailsExt.prototype._syncTuskAndDecals;
         Cls.prototype._drawCapeAndTailBandGfx = _DetailsExt.prototype._drawCapeAndTailBandGfx;
         Cls.prototype._syncAllWhaleDetails = _DetailsExt.prototype._syncAllWhaleDetails;
         Cls.prototype._drawHeadInkOverlayGfx = _DetailsExt.prototype._drawHeadInkOverlayGfx;
+        Cls.prototype._drawBodyDamageAndRegrowGfx = _DetailsExt.prototype._drawBodyDamageAndRegrowGfx;
+        Cls.prototype._drawFlipperDamageStumpsAndRegrowGfx = _DetailsExt.prototype._drawFlipperDamageStumpsAndRegrowGfx;
     }
 
     if (typeof module === 'object' && module.exports) module.exports = attach;

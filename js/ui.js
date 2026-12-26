@@ -25,6 +25,7 @@ let dragOffsetY = 0;
 function isSettingsOpen() { return !settingsWindow.classList.contains('hidden'); }
 function openSettingsMenu() {
     updateSettingsModeGroups();
+    if (typeof syncSpawnItemOptions === 'function') syncSpawnItemOptions();
     settingsWindow.classList.remove('hidden');
     if (typeof player !== 'undefined' && player && hudInvulnBadge) {
         hudInvulnBadge.classList.remove('hidden');
@@ -517,19 +518,38 @@ document.getElementById('btnSpawnEntity').addEventListener('click', () => {
 });
 
 // Tab 4 Spawn — Grabbable Items subsection
-const selSpawnItemEl = document.getElementById('selSpawnItem');
-const btnSpawnItemEl = document.getElementById('btnSpawnItem');
-if (selSpawnItemEl && typeof getGrabbableItemTypes === 'function') {
+const _escapeSpawnOptHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+let _lastSpawnItemsSignature = '';
+function syncSpawnItemOptions() {
+    const selEl = document.getElementById('selSpawnItem');
+    if (!selEl || typeof getGrabbableItemTypes !== 'function') return;
     const registeredItems = getGrabbableItemTypes();
-    if (registeredItems && registeredItems.length > 0 && typeof selSpawnItemEl.innerHTML === 'string') {
-        selSpawnItemEl.innerHTML = registeredItems
-            .map(it => `<option value="${it.id}">${it.label}${it.description ? ' (' + it.description + ')' : ''}</option>`)
-            .join('');
+    if (!registeredItems || registeredItems.length === 0 || typeof selEl.innerHTML !== 'string') return;
+    const sig = registeredItems.map(it => `${it.id}|${it.label}|${it.description || ''}`).join(';;');
+    if (sig === _lastSpawnItemsSignature && selEl.options && selEl.options.length === registeredItems.length) return;
+    const prevValue = selEl.value;
+    let hasPrev = false;
+    selEl.innerHTML = registeredItems
+        .map(it => {
+            if (it.id === prevValue) hasPrev = true;
+            const desc = it.description ? ` (${it.description})` : '';
+            return `<option value="${_escapeSpawnOptHtml(it.id)}">${_escapeSpawnOptHtml(it.label + desc)}</option>`;
+        })
+        .join('');
+    _lastSpawnItemsSignature = sig;
+    if (hasPrev) {
+        selEl.value = prevValue;
+    } else if (registeredItems[0]) {
+        selEl.value = registeredItems[0].id;
     }
 }
+const selSpawnItemEl = document.getElementById('selSpawnItem');
+const btnSpawnItemEl = document.getElementById('btnSpawnItem');
+syncSpawnItemOptions();
 if (btnSpawnItemEl) {
     btnSpawnItemEl.addEventListener('click', () => {
-        placementEntityType = (selSpawnItemEl && selSpawnItemEl.value) ? selSpawnItemEl.value : 'mini_mine';
+        const activeSel = document.getElementById('selSpawnItem') || selSpawnItemEl;
+        placementEntityType = (activeSel && activeSel.value) ? activeSel.value : 'mini_mine';
         syncSpawnEntityLevelVisibility(placementEntityType);
         isPlacementMode = true;
         if (typeof closeSettingsMenu === 'function') closeSettingsMenu();

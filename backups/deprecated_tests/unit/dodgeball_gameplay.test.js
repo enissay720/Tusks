@@ -1550,8 +1550,10 @@ function registerTests(ctx) {
             protWhale.chargeMeter = 1.0;
             protWhale.angle = 0;
             protWhale.buildInitialSpine();
-            protWhale.retract(); // Reverse dash grants 0.50s Protected status
-            testAssert(protWhale.protectionTimer >= 0.49, 'Reverse dash activates Protected status (protectionTimer >= 0.49)');
+            protWhale.retract(); // Reverse dash no longer grants invincibility/protectionTimer
+            testAssert(protWhale.protectionTimer === 0, 'Reverse dash no longer grants Protected status (protectionTimer === 0)');
+            // Explicitly set protectionTimer (e.g. Robo shield / post-hit grace) to verify Protected immunity mechanics
+            protWhale.protectionTimer = 0.50;
 
             // 7a. Fired ball hitting Protected whale body: survives with zero knockback & turns neutral
             const preRetractVx = protWhale.vx;

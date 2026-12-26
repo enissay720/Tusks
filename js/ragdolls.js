@@ -7,6 +7,13 @@ class SeveredPart {
         this.isHeadshot = Boolean(isHeadshot);
         this.hasFins = Boolean(hasFins);
         this.finNodeIndex = (finNodeIndex !== undefined) ? finNodeIndex : (this.hasHead ? 2 : 1);
+        this.flippers = (this.hasFins && visualVariant && visualVariant.flippers) ? {
+            left: visualVariant.flippers.left ? { ...visualVariant.flippers.left, regrowAnim: 1.0, damageFlash: 0.0 } : null,
+            right: visualVariant.flippers.right ? { ...visualVariant.flippers.right, regrowAnim: 1.0, damageFlash: 0.0 } : null
+        } : null;
+        this.damagedCutIndex = (visualVariant && typeof visualVariant.damagedCutIndex === 'number' && visualVariant.damagedCutIndex >= 0 && visualVariant.damagedCutIndex < nodes.length)
+            ? visualVariant.damagedCutIndex
+            : null;
         this.finAngleLeft = (visualVariant && typeof visualVariant.finAngleLeft === 'number') ? visualVariant.finAngleLeft : 1.57;
         this.finAngleRight = (visualVariant && typeof visualVariant.finAngleRight === 'number') ? visualVariant.finAngleRight : 1.57;
         this.finVelLeft = (visualVariant && typeof visualVariant.finVelLeft === 'number') ? visualVariant.finVelLeft : 0;
@@ -125,14 +132,22 @@ class SeveredPart {
         this.angle = nodes[0] ? (nodes[0].angle || 0) : 0;
         const randVx = (Math.random() - 0.5) * 24;
         const randVy = (Math.random() - 0.5) * 24;
-        this.nodes = nodes.map(n => ({
-            x: n.x,
-            y: n.y,
-            vx: initialVel.x + randVx,
-            vy: initialVel.y + randVy,
-            radius: n.radius,
-            angle: n.angle !== undefined ? n.angle : this.angle
-        }));
+        this.nodes = nodes.map(n => {
+            const maxHp = (typeof n.maxHp === 'number' && n.maxHp > 0) ? n.maxHp : 100;
+            const hp = (typeof n.hp === 'number' && Number.isFinite(n.hp)) ? Math.max(0, Math.min(maxHp, n.hp)) : maxHp;
+            return {
+                x: n.x,
+                y: n.y,
+                vx: initialVel.x + randVx,
+                vy: initialVel.y + randVy,
+                radius: n.radius,
+                angle: n.angle !== undefined ? n.angle : this.angle,
+                hp,
+                maxHp,
+                regrowAnim: 1.0,
+                damageFlash: 0.0
+            };
+        });
         if (this.hasHead && this.nodes.length >= 2) {
             this.nodes[0].radius = Math.min(this.nodes[0].radius, this.nodes[1].radius);
         }

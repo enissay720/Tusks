@@ -64,7 +64,12 @@ function recycleSiltParticle(s) {
 }
 
 function recycleInkCloudParticle(p) {
-    if (p && _inkCloudPool.length < INK_CLOUD_MAX_PARTICLES) _inkCloudPool.push(p);
+    if (p) {
+        if (p._inkCheckedEnts) p._inkCheckedEnts.length = 0;
+        p._inkCheckedCount = 0;
+        p.inkedSegmentCount = 0;
+        if (_inkCloudPool.length < INK_CLOUD_MAX_PARTICLES) _inkCloudPool.push(p);
+    }
 }
 
 function getPooledInkCloudParticle(x, y, vx, vy, baseRadius = 9.0, maxLife = 1.7, kind = 'cloud', variant = 0) {
@@ -590,7 +595,41 @@ class InkCloudParticle {
         this.wobbleFreq = 3.0 + Math.random() * 2.2;
         this.curlSign = Math.random() < 0.5 ? -1 : 1;
         this.seed = Math.random() * 100.0;
+        this.inkedSegmentCount = 0;
+        if (!this._inkCheckedEnts) this._inkCheckedEnts = [];
+        if (!this._inkCheckedParts) this._inkCheckedParts = [];
+        this._inkCheckedEnts.length = 0;
+        this._inkCheckedParts.length = 0;
+        this._inkCheckedCount = 0;
         return this;
+    }
+
+    getInkChance() {
+        const maxL = (this.maxLife > 0.001) ? this.maxLife : 1.0;
+        const elapsedRatio = Math.max(0, Math.min(1.0, (maxL - Math.max(0, this.life)) / maxL));
+        if (elapsedRatio < 0.25) return 0.70;
+        if (elapsedRatio < 0.50) return 0.50;
+        if (elapsedRatio < 0.75) return 0.40;
+        return 0.30;
+    }
+
+    hasCheckedInkTarget(ent, partId) {
+        const n = this._inkCheckedCount || 0;
+        const ents = this._inkCheckedEnts;
+        const parts = this._inkCheckedParts;
+        for (let i = 0; i < n; i++) {
+            if (ents[i] === ent && parts[i] === partId) return true;
+        }
+        return false;
+    }
+
+    markInkTargetChecked(ent, partId) {
+        const idx = this._inkCheckedCount || 0;
+        if (!this._inkCheckedEnts) this._inkCheckedEnts = [];
+        if (!this._inkCheckedParts) this._inkCheckedParts = [];
+        this._inkCheckedEnts[idx] = ent;
+        this._inkCheckedParts[idx] = partId;
+        this._inkCheckedCount = idx + 1;
     }
 
     update(dt) {

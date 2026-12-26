@@ -11,6 +11,16 @@
     } else {
         const m = factory();
         root.GRABBABLE_ITEM_TYPES = m.GRABBABLE_ITEM_TYPES;
+        root.GRABBABLE_CATEGORIES = m.GRABBABLE_CATEGORIES;
+        root.isGrabbableCategory = m.isGrabbableCategory;
+        root.isWeaponCategory = m.isWeaponCategory;
+        root.isShieldCategory = m.isShieldCategory;
+        root.isArmorClumpCategory = m.isArmorClumpCategory;
+        root.isGrabbableGroundObject = m.isGrabbableGroundObject;
+        root.getEquipmentScaleForLevel = m.getEquipmentScaleForLevel;
+        root.getEquipmentCombatMassFavor = m.getEquipmentCombatMassFavor;
+        root.getFreeFlipperSide = m.getFreeFlipperSide;
+        root.getClosestFreeFlipperForItem = m.getClosestFreeFlipperForItem;
         root.registerGrabbableItemType = m.registerGrabbableItemType;
         root.getGrabbableItemTypes = m.getGrabbableItemTypes;
         root.GrabbableItem = m.GrabbableItem;
@@ -21,6 +31,8 @@
         root.getGrabRangeForWhale = m.getGrabRangeForWhale;
         root.getApproachRangeForWhale = m.getApproachRangeForWhale;
         root.setGrabbableViewTransform = m.setGrabbableViewTransform;
+        root.getGrabbableItemCursorCollisionConfig = m.getGrabbableItemCursorCollisionConfig;
+        root.castGrabbableItemAimRay = m.castGrabbableItemAimRay;
         root.selectGrabbableCandidate = m.selectGrabbableCandidate;
         root.tryPlayerGrabActiveItem = m.tryPlayerGrabActiveItem;
         root.updateGrabbableItems = m.updateGrabbableItems;
@@ -29,21 +41,129 @@
         root.activeGrabCandidate = null;
         root.MINI_MINE_FUSE_SEC = m.MINI_MINE_FUSE_SEC;
         root.MINI_MINE_POWER_SCALE = m.MINI_MINE_POWER_SCALE;
+        root.MINI_MINE_YELLOW_SPEED_THRESHOLD = m.MINI_MINE_YELLOW_SPEED_THRESHOLD;
         root.GRAB_RANGE_TUSK_MULTIPLIER = m.GRAB_RANGE_TUSK_MULTIPLIER;
         root.ITEM_MAX_CHARGE = m.ITEM_MAX_CHARGE;
         root.ITEM_CHARGE_SPEED_MULT = m.ITEM_CHARGE_SPEED_MULT;
+        root.DEFAULT_WHALE_BODY_LENGTH = m.DEFAULT_WHALE_BODY_LENGTH;
+        root.WEAPON_ARCHETYPES = m.WEAPON_ARCHETYPES;
+        root.getWhaleBodyLength = m.getWhaleBodyLength;
+        root.MatterFlailChain = m.MatterFlailChain;
+        root.WeaponItem = m.WeaponItem;
+        root.SwordWeapon = m.SwordWeapon;
+        root.AxeWeapon = m.AxeWeapon;
+        root.MaceFlailWeapon = m.MaceFlailWeapon;
+        root.TridentWeapon = m.TridentWeapon;
+        root.JavelinWeapon = m.JavelinWeapon;
+        root.spawnSword = m.spawnSword;
+        root.spawnAxe = m.spawnAxe;
+        root.spawnMace = m.spawnMace;
+        root.spawnFlail = m.spawnFlail;
+        root.spawnTrident = m.spawnTrident;
+        root.spawnJavelin = m.spawnJavelin;
+        root.getWeaponSegmentLine = m.getWeaponSegmentLine;
+        root.SHIELD_CONFIG = m.SHIELD_CONFIG;
+        root.ShieldItem = m.ShieldItem;
+        root.spawnShield = m.spawnShield;
+        root.getShieldSegmentLine = m.getShieldSegmentLine;
     }
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
     const GRAB_RANGE_TUSK_MULTIPLIER = 1.4;
     const APPROACH_RANGE_TUSK_MULTIPLIER = 2.6;
-    const MINI_MINE_FUSE_SEC = 0.7;
+
+    // Milestone 4: All weapons, shields, tridents/javelins, armor clumps, and throwables on the ground are grabbable.
+    const GRABBABLE_CATEGORIES = ['throwable', 'weapon', 'shield', 'trident', 'javelin', 'armor_clump'];
+
+    function isGrabbableCategory(category) {
+        return category === 'throwable' || category === 'weapon' || category === 'shield'
+            || category === 'trident' || category === 'javelin' || category === 'armor_clump';
+    }
+
+    function isWeaponCategory(category) {
+        return category === 'weapon' || category === 'trident' || category === 'javelin';
+    }
+
+    function isShieldCategory(category) {
+        return category === 'shield';
+    }
+
+    function isArmorClumpCategory(category) {
+        return category === 'armor_clump';
+    }
+
+    function isGrabbableGroundObject(item) {
+        if (!item || item.isDead || item.state !== 'idle_world') return false;
+        if (item.isWeapon || item.isShield || item.isTrident || item.isJavelin || item.isArmorClump) return true;
+        return isGrabbableCategory(item.category || 'throwable');
+    }
+
+    function getEquipmentScaleForLevel(whaleOrLevel) {
+        if (whaleOrLevel && typeof whaleOrLevel === 'object' && typeof whaleOrLevel.getEquipmentScaleForLevel === 'function') {
+            return whaleOrLevel.getEquipmentScaleForLevel();
+        }
+        const rawLvl = (whaleOrLevel && typeof whaleOrLevel === 'object') ? whaleOrLevel.level : whaleOrLevel;
+        const lvl = Math.max(1, Math.min(20, Number(rawLvl) || 1));
+        const perLv = (typeof advTuskPerLv === 'number' && Number.isFinite(advTuskPerLv)) ? advTuskPerLv : 0.015;
+        return 1.0 + (lvl - 1) * perLv;
+    }
+
+    function getEquipmentCombatMassFavor(whaleOrLevel) {
+        if (whaleOrLevel && typeof whaleOrLevel === 'object' && typeof whaleOrLevel.getEquipmentCombatMassFavor === 'function') {
+            return whaleOrLevel.getEquipmentCombatMassFavor();
+        }
+        const rawLvl = (whaleOrLevel && typeof whaleOrLevel === 'object') ? whaleOrLevel.level : whaleOrLevel;
+        const lvl = Math.max(1, Math.min(20, Number(rawLvl) || 1));
+        return 1.0 + (lvl - 1) * 0.04;
+    }
+
+    function getFreeFlipperSide(whale, preferredSide) {
+        if (!whale || whale.isDead || whale.heldDodgeball) return null;
+        if (typeof whale.getEmptyFlipperSide === 'function') {
+            return whale.getEmptyFlipperSide(preferredSide);
+        }
+        const canLeft = (typeof whale.isFlipperSevered === 'function') ? !whale.isFlipperSevered('left') : true;
+        const canRight = (typeof whale.isFlipperSevered === 'function') ? !whale.isFlipperSevered('right') : true;
+        const hasSlotRefs = ('leftFlipperItem' in whale) || ('rightFlipperItem' in whale);
+        const leftBusy = hasSlotRefs ? Boolean(whale.leftFlipperItem) : Boolean(whale.heldItem && whale.heldItemFlipper === 'left');
+        const rightBusy = hasSlotRefs ? Boolean(whale.rightFlipperItem) : Boolean(whale.heldItem && whale.heldItemFlipper === 'right');
+        const leftFree = canLeft && !leftBusy;
+        const rightFree = canRight && !rightBusy;
+        if (preferredSide === 'left' && leftFree) return 'left';
+        if (preferredSide === 'right' && rightFree) return 'right';
+        if (leftFree) return 'left';
+        if (rightFree) return 'right';
+        return null;
+    }
+
+    function getClosestFreeFlipperForItem(whale, item) {
+        if (!whale || whale.isDead || whale.heldDodgeball || !item) return null;
+        const canLeft = (typeof whale.isFlipperSevered === 'function') ? !whale.isFlipperSevered('left') : true;
+        const canRight = (typeof whale.isFlipperSevered === 'function') ? !whale.isFlipperSevered('right') : true;
+        const hasSlotRefs = ('leftFlipperItem' in whale) || ('rightFlipperItem' in whale);
+        const leftBusy = hasSlotRefs ? Boolean(whale.leftFlipperItem) : Boolean(whale.heldItem && whale.heldItemFlipper === 'left');
+        const rightBusy = hasSlotRefs ? Boolean(whale.rightFlipperItem) : Boolean(whale.heldItem && whale.heldItemFlipper === 'right');
+        const leftFree = canLeft && !leftBusy;
+        const rightFree = canRight && !rightBusy;
+        if (!leftFree && !rightFree) return null;
+        if (leftFree && !rightFree) return 'left';
+        if (rightFree && !leftFree) return 'right';
+        const leftPos = getWhaleFlipperWorldPos(whale, 'left', _leftFlipperScratch);
+        const rightPos = getWhaleFlipperWorldPos(whale, 'right', _rightFlipperScratch);
+        const dLeft = Math.hypot(item.x - leftPos.x, item.y - leftPos.y);
+        const dRight = Math.hypot(item.x - rightPos.x, item.y - rightPos.y);
+        return (dLeft <= dRight) ? 'left' : 'right';
+    }
+    const BASE_MINI_MINE_FUSE_SEC = 0.7;
+    const MINI_MINE_FUSE_SEC = BASE_MINI_MINE_FUSE_SEC * 0.80; // 20% faster detonation (0.56s)
     const MINI_MINE_POWER_SCALE = 0.7;
     const MINI_MINE_BASE_RADIUS = 16.0;
     const ITEM_STOP_SPEED = 28.0;
     const ITEM_MAX_CHARGE = 0.80;
     const ITEM_CHARGE_SPEED_MULT = 1.10;
+    const MINI_MINE_YELLOW_SPEED_THRESHOLD = Math.round(920 * ITEM_CHARGE_SPEED_MULT); // 1012 px/s (yellow speed tier entry)
+    const MINI_MINE_INK_BLIND_THRESHOLD = 0.15;
 
     // Exact whale squid-ink fade & droplet constants (mirrors js/entities/narwhal_physics.js & js/pixi/pixi_whale_details.js)
     const _ITEM_INK_HOLD_DURATION = 4.0;
@@ -84,6 +204,30 @@
     const _leftFlipperScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
     const _rightFlipperScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
     const _cursorWorldScratch = { x: 0, y: 0, valid: false };
+    const _itemCursorRayOptsScratch = {
+        obstacles: null,
+        mineralDeposits: null,
+        includeMineralDeposits: true,
+        entities: null,
+        balls: null,
+        includeBalls: false,
+        items: null,
+        includeItems: true,
+        heldBall: null,
+        heldItem: null,
+        isSpeedBall: false,
+        radius: MINI_MINE_BASE_RADIUS,
+        wallInsetPad: 6.0,
+        excludeMothership: false,
+        ignoreTeammates: false,
+        tuskHalfWidthMode: true,
+        obstacleFilter: null,
+        entityFilter: null,
+        ballFilter: null,
+        itemFilter: null,
+        hitOut: null
+    };
+    const _itemCursorRayHitScratch = { dist: 0, nx: 0, ny: 0, bounceScale: 0.55, hitType: 'NONE', hitEntity: null };
     const _chainAnchorScratch = { x: 0, y: 0 };
     const _depthVisScratch = { floorDepth: 40, depthRatio: 0.4, groundProgress: 1.0, darken: 0.928, darkenTint: 0xededed, blurAmount: 0.168, warpStrength: 0.26 };
     let _floorBoundsRect = null;
@@ -250,10 +394,17 @@
         const sideSign = (side === 'left' || side === -1) ? -1 : 1;
         const baseWidth = whale.baseWidth || 28;
         const sizeMulti = (typeof finSizeMultiplier !== 'undefined') ? finSizeMultiplier : 1.0;
-        const finLen = baseWidth * 0.90 * sizeMulti;
-        const curAngle = sideSign < 0
+        const ext = sideSign < 0
+            ? (Number.isFinite(whale.finExtensionLeft) ? whale.finExtensionLeft : 1.0)
+            : (Number.isFinite(whale.finExtensionRight) ? whale.finExtensionRight : 1.0);
+        const finLen = baseWidth * 0.90 * sizeMulti * ext;
+        const baseAngle = sideSign < 0
             ? (whale.finAngleLeft !== undefined ? whale.finAngleLeft : 1.57)
             : (whale.finAngleRight !== undefined ? whale.finAngleRight : 1.57);
+        const recoilAngle = sideSign < 0
+            ? (Number.isFinite(whale.flipperRecoilAngleLeft) ? whale.flipperRecoilAngleLeft : 0)
+            : (Number.isFinite(whale.flipperRecoilAngleRight) ? whale.flipperRecoilAngleRight : 0);
+        const curAngle = baseAngle + recoilAngle;
 
         let bodyAng = whale.angle || 0;
         let fNodeX = whale.x || 0;
@@ -345,12 +496,94 @@
     }
 
     /**
+     * Build zero-allocation collision filter options for a throwable grabbable item's aim cursor.
+     * Mirrors actual GrabbableItem/MiniMine collision rules and supports optional per-type overrides:
+     *   GRABBABLE_ITEM_TYPES[item.type].cursorCollisionConfig
+     */
+    function getGrabbableItemCursorCollisionConfig(item, shooter, optOut) {
+        const out = optOut || _itemCursorRayOptsScratch;
+        const typeDef = (item && item.type && GRABBABLE_ITEM_TYPES[item.type]) ? GRABBABLE_ITEM_TYPES[item.type] : null;
+        const customCfg = (typeDef && typeDef.cursorCollisionConfig && typeof typeDef.cursorCollisionConfig === 'object')
+            ? typeDef.cursorCollisionConfig
+            : null;
+        const rawCharge = (item && typeof item.spinCharge === 'number') ? item.spinCharge : 0;
+        const telem = (typeof computeDodgeballChargeTelemetry === 'function')
+            ? computeDodgeballChargeTelemetry(rawCharge)
+            : null;
+        const fastThreshold = (item && item.typeId === 'mini_mine')
+            ? MINI_MINE_YELLOW_SPEED_THRESHOLD
+            : ((typeof DODGEBALL_SPEEDBALL_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_THRESHOLD : 1400);
+        const isFastThrow = Boolean(
+            telem
+                ? ((item && item.typeId === 'mini_mine' && (telem.tier === 'YELLOW' || telem.tier === 'RED')) || telem.isSpeedBall || (telem.projectedSpeed || 0) >= fastThreshold)
+                : false
+        );
+
+        out.obstacles = null;
+        out.mineralDeposits = null;
+        out.includeMineralDeposits = (customCfg && customCfg.includeMineralDeposits !== undefined) ? Boolean(customCfg.includeMineralDeposits) : true;
+        out.entities = null;
+        out.balls = null;
+        out.includeBalls = (customCfg && customCfg.includeBalls !== undefined) ? Boolean(customCfg.includeBalls) : false;
+        out.items = _getItemsArray();
+        out.includeItems = (customCfg && customCfg.includeItems !== undefined) ? Boolean(customCfg.includeItems) : true;
+        out.heldBall = (shooter && shooter.heldDodgeball) ? shooter.heldDodgeball : null;
+        out.heldItem = item || null;
+        out.isSpeedBall = isFastThrow;
+        out.radius = (item && typeof item.radius === 'number' && item.radius >= 0) ? item.radius : MINI_MINE_BASE_RADIUS;
+        out.wallInsetPad = (customCfg && typeof customCfg.wallInsetPad === 'number') ? customCfg.wallInsetPad : 6.0;
+        out.excludeMothership = (customCfg && customCfg.excludeMothership !== undefined) ? Boolean(customCfg.excludeMothership) : false;
+        out.ignoreTeammates = (customCfg && customCfg.ignoreTeammates !== undefined) ? Boolean(customCfg.ignoreTeammates) : false;
+        out.tuskHalfWidthMode = (customCfg && customCfg.tuskHalfWidthMode !== undefined) ? Boolean(customCfg.tuskHalfWidthMode) : true;
+        out.obstacleFilter = (customCfg && typeof customCfg.obstacleFilter === 'function') ? customCfg.obstacleFilter : null;
+        out.entityFilter = (customCfg && typeof customCfg.entityFilter === 'function') ? customCfg.entityFilter : null;
+        out.ballFilter = (customCfg && typeof customCfg.ballFilter === 'function') ? customCfg.ballFilter : null;
+        out.itemFilter = (customCfg && typeof customCfg.itemFilter === 'function') ? customCfg.itemFilter : null;
+        out.hitOut = null;
+        return out;
+    }
+
+    /**
+     * Cast an aim cursor ray for a held throwable grabbable item using the shared castAimRay helper.
+     * Cleanly handles dropped, thrown, or destroyed items without retaining entity references.
+     */
+    function castGrabbableItemAimRay(startX, startY, dirX, dirY, maxDist, shooter, item, optHitOut) {
+        const hitOut = optHitOut || _itemCursorRayHitScratch;
+        hitOut.dist = maxDist;
+        hitOut.nx = 0;
+        hitOut.ny = 0;
+        hitOut.bounceScale = 0.55;
+        hitOut.hitType = 'NONE';
+        hitOut.hitEntity = null;
+
+        if (!item || item.isDead || item.isExploded || (shooter && item.carrier && item.carrier !== shooter)) {
+            return Math.max(0, maxDist || 0);
+        }
+
+        const fnCast = (typeof castAimRay === 'function')
+            ? castAimRay
+            : ((typeof globalThis !== 'undefined' && typeof globalThis.castAimRay === 'function') ? globalThis.castAimRay : null);
+        if (!fnCast) {
+            return Math.max(0, maxDist || 0);
+        }
+
+        const cfg = getGrabbableItemCursorCollisionConfig(item, shooter, _itemCursorRayOptsScratch);
+        cfg.hitOut = hitOut;
+        const dist = fnCast(startX, startY, dirX, dirY, maxDist, shooter, cfg);
+        cfg.heldItem = null;
+        cfg.heldBall = null;
+        cfg.hitOut = null;
+        return dist;
+    }
+
+    /**
      * Selects the active grabbable candidate within `1.4` tusk lengths of `whale`.
      * - Mouse (`kbm`): requires cursor within item vicinity; ties broken by closest to cursor.
      * - Controller (`gamepad`): favors eligible item closest to controller aim direction / cursor.
      */
     function selectGrabbableCandidate(whale, itemsList, inpOverride) {
-        if (!whale || whale.isDead || whale.heldItem || whale.heldDodgeball) return null;
+        if (!whale || whale.isDead || whale.heldDodgeball) return null;
+        if (getFreeFlipperSide(whale) === null) return null;
         const list = itemsList || _getItemsArray();
         if (!list || list.length === 0) return null;
 
@@ -368,7 +601,7 @@
 
         for (let i = 0; i < list.length; i++) {
             const item = list[i];
-            if (!item || item.isDead || item.state !== 'idle_world') continue;
+            if (!isGrabbableGroundObject(item)) continue;
 
             const dx = item.x - whale.x;
             const dy = item.y - whale.y;
@@ -541,7 +774,19 @@
             this.y = y;
             this.vx = 0;
             this.vy = 0;
-            this.radius = opts.radius || MINI_MINE_BASE_RADIUS;
+            this.baseRadius = opts.baseRadius || opts.radius || MINI_MINE_BASE_RADIUS;
+            this.radius = this.baseRadius;
+            this.isWeapon = Boolean(opts.isWeapon || isWeaponCategory(this.category));
+            this.isShield = Boolean(opts.isShield || isShieldCategory(this.category));
+            this.isTrident = Boolean(opts.isTrident || this.category === 'trident');
+            this.isJavelin = Boolean(opts.isJavelin || this.category === 'javelin');
+            this.isArmorClump = Boolean(opts.isArmorClump || isArmorClumpCategory(this.category));
+            this.scalesWithLevel = (opts.scalesWithLevel !== undefined) ? Boolean(opts.scalesWithLevel) : Boolean(this.isWeapon || this.isShield);
+            this.levelScale = 1.0;
+            this.wielderLevel = 1;
+            this.baseMass = (typeof opts.mass === 'number' && Number.isFinite(opts.mass)) ? opts.mass : 1.0;
+            this.combatMassFavor = 1.0;
+            this.effectiveMass = this.baseMass;
             this.state = 'idle_world';
             this.floorDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             this.elevation = 0.0;
@@ -555,6 +800,7 @@
             this.glowIntensity = 0.30;
             this.isApproached = false;
             this.isGrabCandidate = false;
+            this.promptFlipperSide = null;
             this.outlineAlpha = 0.0;
             this.promptAlpha = 0.0;
             this.siltTimer = 0.0;
@@ -794,21 +1040,66 @@
             return Math.sin(t * 1.13 + this.phaseOffset) * 0.55 + Math.sin(t * 2.41 + this.seed) * 0.45;
         }
 
-        grab(whale) {
-            if (!whale || whale.isDead || this.isDead || this.state !== 'idle_world') return false;
-            if (whale.heldItem || whale.heldDodgeball) return false;
+        syncScaleToWielder(whale) {
+            if (!whale) {
+                this.levelScale = 1.0;
+                this.wielderLevel = 1;
+                this.combatMassFavor = 1.0;
+                this.effectiveMass = this.baseMass || 1.0;
+                if (this.baseRadius) this.radius = this.baseRadius;
+                return 1.0;
+            }
+            const lvl = Math.max(1, Math.min(20, Number(whale.level) || 1));
+            this.wielderLevel = lvl;
+            const favor = getEquipmentCombatMassFavor(whale);
+            this.combatMassFavor = favor;
+            this.effectiveMass = (this.baseMass || 1.0) * favor;
+            if (this.scalesWithLevel || this.isWeapon || this.isShield) {
+                const sc = getEquipmentScaleForLevel(whale);
+                this.levelScale = sc;
+                this.radius = (this.baseRadius || this.radius || MINI_MINE_BASE_RADIUS) * sc;
+                return sc;
+            }
+            this.levelScale = 1.0;
+            return 1.0;
+        }
 
-            const leftPos = getWhaleFlipperWorldPos(whale, 'left', _leftFlipperScratch);
-            const rightPos = getWhaleFlipperWorldPos(whale, 'right', _rightFlipperScratch);
-            const dLeft = Math.hypot(this.x - leftPos.x, this.y - leftPos.y);
-            const dRight = Math.hypot(this.x - rightPos.x, this.y - rightPos.y);
-            const chosenFlipper = (dLeft <= dRight) ? 'left' : 'right';
+        grab(whale, forcedSide) {
+            if (!whale || whale.isDead || this.isDead || !isGrabbableGroundObject(this)) return false;
+            if (whale.heldDodgeball) return false;
+
+            const canLeft = (typeof whale.isFlipperSevered === 'function') ? !whale.isFlipperSevered('left') : true;
+            const canRight = (typeof whale.isFlipperSevered === 'function') ? !whale.isFlipperSevered('right') : true;
+            const hasSlotRefs = ('leftFlipperItem' in whale) || ('rightFlipperItem' in whale);
+            const leftFree = canLeft && !(hasSlotRefs ? whale.leftFlipperItem : (whale.heldItem && whale.heldItemFlipper === 'left'));
+            const rightFree = canRight && !(hasSlotRefs ? whale.rightFlipperItem : (whale.heldItem && whale.heldItemFlipper === 'right'));
+            if (!leftFree && !rightFree) return false;
+
+            let chosenFlipper;
+            if (forcedSide === 'left') {
+                if (!leftFree) return false;
+                chosenFlipper = 'left';
+            } else if (forcedSide === 'right') {
+                if (!rightFree) return false;
+                chosenFlipper = 'right';
+            } else if (leftFree && !rightFree) {
+                chosenFlipper = 'left';
+            } else if (rightFree && !leftFree) {
+                chosenFlipper = 'right';
+            } else {
+                const leftPos = getWhaleFlipperWorldPos(whale, 'left', _leftFlipperScratch);
+                const rightPos = getWhaleFlipperWorldPos(whale, 'right', _rightFlipperScratch);
+                const dLeft = Math.hypot(this.x - leftPos.x, this.y - leftPos.y);
+                const dRight = Math.hypot(this.x - rightPos.x, this.y - rightPos.y);
+                chosenFlipper = (dLeft <= dRight) ? 'left' : 'right';
+            }
 
             this.carrier = whale;
             this.attachedFlipper = chosenFlipper;
             this.state = 'held';
             this.isApproached = false;
             this.isGrabCandidate = false;
+            this.promptFlipperSide = null;
             this.grabSettleProgress = 0.0;
             this.elevation = 0.38;
             this.floorDepth = 0;
@@ -821,15 +1112,22 @@
             this.isCancelDecaying = false;
             this.chargeDepleted = false;
             this._suppressReleaseThrow = false;
+            this.syncScaleToWielder(whale);
 
-            whale.heldItem = this;
-            whale.heldItemFlipper = chosenFlipper;
+            if (typeof whale.setFlipperItem === 'function') {
+                whale.setFlipperItem(chosenFlipper, this);
+            } else {
+                if (chosenFlipper === 'left') whale.leftFlipperItem = this;
+                else whale.rightFlipperItem = this;
+                whale.heldItem = this;
+                whale.heldItemFlipper = chosenFlipper;
+            }
             whale.heldItemGrabAnim = 1.0;
             whale.heldItemCharge = 0.0;
             if (whale.isPlayer) {
                 whale.requireNewClickToThrow = true;
             }
-            if (typeof syncHeldItemCursorVariant === 'function') {
+            if (typeof syncHeldItemCursorVariant === 'function' && !this.isWeapon && !this.isShield) {
                 syncHeldItemCursorVariant(true);
             }
             return true;
@@ -972,8 +1270,14 @@
                 carrier.lastDodgeballCharge = 0.0;
                 carrier.lastThrownDodgeball = null;
                 carrier.lastThrownItem = this;
-                carrier.heldItem = null;
-                carrier.heldItemFlipper = null;
+                if (typeof carrier.setFlipperItem === 'function' && tossFlipper) {
+                    carrier.setFlipperItem(tossFlipper, null);
+                } else {
+                    if (tossFlipper === 'left' && carrier.leftFlipperItem === this) carrier.leftFlipperItem = null;
+                    if (tossFlipper === 'right' && carrier.rightFlipperItem === this) carrier.rightFlipperItem = null;
+                    carrier.heldItem = null;
+                    carrier.heldItemFlipper = null;
+                }
                 carrier.heldItemCharge = 0.0;
                 carrier.heldItemThrowAnim = 0.55;
                 carrier.heldItemThrowFlipper = tossFlipper;
@@ -1007,16 +1311,25 @@
             const telem = (typeof computeDodgeballChargeTelemetry === 'function')
                 ? computeDodgeballChargeTelemetry(charge)
                 : { projectedSpeed: 920 + charge * 1360 };
-            const launchSpeed = telem.projectedSpeed || 920;
+            const rawMass = (typeof this.baseMass === 'number' && Number.isFinite(this.baseMass) && this.baseMass > 0) ? this.baseMass : 1.0;
+            const massSpeedScale = Math.max(0.75, Math.min(1.15, 1.0 / Math.sqrt(rawMass)));
+            const launchSpeed = (telem.projectedSpeed || 920) * massSpeedScale;
 
+            const launchFlipper = this.attachedFlipper;
             this.thrower = carrier;
             this.selfGraceTimer = 0.24;
             this.lastThrowCharge = charge;
             carrier.lastDodgeballCharge = charge;
             carrier.lastThrownDodgeball = null;
             carrier.lastThrownItem = this;
-            carrier.heldItem = null;
-            carrier.heldItemFlipper = null;
+            if (typeof carrier.setFlipperItem === 'function' && launchFlipper) {
+                carrier.setFlipperItem(launchFlipper, null);
+            } else {
+                if (launchFlipper === 'left' && carrier.leftFlipperItem === this) carrier.leftFlipperItem = null;
+                if (launchFlipper === 'right' && carrier.rightFlipperItem === this) carrier.rightFlipperItem = null;
+                carrier.heldItem = null;
+                carrier.heldItemFlipper = null;
+            }
             carrier.heldItemCharge = 0.0;
             carrier.heldItemThrowAnim = 1.0;
             carrier.heldItemThrowFlipper = this.attachedFlipper;
@@ -1047,16 +1360,24 @@
         }
 
         drop(impX = 0, impY = 0) {
+            const droppedFlipper = this.attachedFlipper;
             if (this.carrier) {
                 const c = this.carrier;
-                if (c.heldItem === this) {
-                    c.heldItem = null;
-                    c.heldItemFlipper = null;
-                    c.heldItemCharge = 0.0;
+                if (droppedFlipper && typeof c.setFlipperItem === 'function') {
+                    if (c.getFlipperItem(droppedFlipper) === this) c.setFlipperItem(droppedFlipper, null);
+                } else {
+                    if (c.leftFlipperItem === this) c.leftFlipperItem = null;
+                    if (c.rightFlipperItem === this) c.rightFlipperItem = null;
+                    if (c.heldItem === this) {
+                        c.heldItem = null;
+                        c.heldItemFlipper = null;
+                        c.heldItemCharge = 0.0;
+                    }
                 }
             }
             this.carrier = null;
             this.attachedFlipper = null;
+            this.syncScaleToWielder(null);
             this.vx = impX;
             this.vy = impY;
             this.state = 'idle_world';
@@ -1166,15 +1487,30 @@
             const list = _getItemsArray();
             if (!list || list.length <= 1) return;
             const itemR = this.radius || MINI_MINE_BASE_RADIUS;
+            const selfIsMiniMine = (this.typeId === 'mini_mine');
             const selfFast = this.isFastMoving();
             const selfStat = this.isStationary();
+            const selfSpd = selfIsMiniMine ? Math.hypot(this.vx || 0, this.vy || 0) : 0;
             for (let j = 0; j < list.length; j++) {
                 const other = list[j];
                 if (!other || other === this || other.isDead || other.isCarried()) continue;
-                // Mirror Dodgeball speedball rule: fast-moving mines pass cleanly past stationary grabbable items
-                const otherFast = (typeof other.isFastMoving === 'function') ? other.isFastMoving() : false;
                 const otherStat = (typeof other.isStationary === 'function') ? other.isStationary() : false;
-                if ((selfFast && otherStat) || (otherFast && selfStat)) continue;
+                const otherIsMiniMine = (other.typeId === 'mini_mine');
+                if (selfIsMiniMine || otherIsMiniMine) {
+                    // Yellow-speed pass-over rule: moving MiniMine passes over stationary MiniMine
+                    // only at or above yellow speed; below yellow speed it collides and bounces.
+                    const selfYellow = selfIsMiniMine
+                        ? (!this.isCarried() && selfSpd >= MINI_MINE_YELLOW_SPEED_THRESHOLD)
+                        : selfFast;
+                    const otherYellow = otherIsMiniMine
+                        ? (!(typeof other.isCarried === 'function' && other.isCarried()) && Math.hypot(other.vx || 0, other.vy || 0) >= MINI_MINE_YELLOW_SPEED_THRESHOLD)
+                        : ((typeof other.isFastMoving === 'function') ? other.isFastMoving() : false);
+                    if ((selfYellow && otherStat) || (otherYellow && selfStat)) continue;
+                } else {
+                    // Mirror Dodgeball speedball rule: fast-moving items pass cleanly past stationary grabbable items
+                    const otherFast = (typeof other.isFastMoving === 'function') ? other.isFastMoving() : false;
+                    if ((selfFast && otherStat) || (otherFast && selfStat)) continue;
+                }
                 const minDist = itemR + (other.radius || MINI_MINE_BASE_RADIUS);
                 const dx = this.x - other.x;
                 if (dx > minDist || dx < -minDist) continue;
@@ -1493,10 +1829,11 @@
 
         _updateHeldAttachment(dt) {
             const c = this.carrier;
-            if (!c || c.isDead) {
+            if (!c || c.isDead || (typeof c.isFlipperSevered === 'function' && c.isFlipperSevered(this.attachedFlipper || 'right'))) {
                 this.drop(0, 0);
                 return;
             }
+            this.syncScaleToWielder(c);
             const flipPos = getWhaleFlipperWorldPos(c, this.attachedFlipper || 'right', _flipperPosScratch);
             this.grabSettleProgress = Math.min(1.0, this.grabSettleProgress + dt / 0.16);
             const ease = this.grabSettleProgress * this.grabSettleProgress * (3.0 - 2.0 * this.grabSettleProgress);
@@ -1563,7 +1900,7 @@
     /**
      * Mini Mine (`mini_mine`): throwable compact mine matching the concept art in the game's
      * machined steel vector art style. Zero-WASM Verlet short chain, 6 spring-physics prongs
-     * (4 perimeter horns + 2 foreshortened face horns), 0.7s armed fuse, 0.5x blast power,
+     * (4 perimeter horns + 2 foreshortened face horns), 0.56s armed fuse (20% faster), 0.7x blast power,
      * pooled shrapnelFx, and dud re-grab rule.
      */
     class MiniMine extends GrabbableItem {
@@ -1594,6 +1931,11 @@
             this.chain = _createShortVerletChain(5, this.chainSegLen);
             const anchor = this._getChainAnchor(_chainAnchorScratch);
             this.chain.resetChain(anchor.x, anchor.y, 0.72, 0.69, this.chainSegLen);
+        }
+
+        isFastMoving() {
+            if (this.isCarried()) return false;
+            return Math.hypot(this.vx || 0, this.vy || 0) >= MINI_MINE_YELLOW_SPEED_THRESHOLD;
         }
 
         _getChainAnchor(out) {
@@ -1661,93 +2003,239 @@
         }
 
         _resolveEntityCollisions(allowArmOnHit = false, allowSelfGrace = false, restitution = 0.42) {
-            if (typeof entities === 'undefined' || !Array.isArray(entities)) return false;
+            const hasEnts = (typeof entities !== 'undefined' && Array.isArray(entities) && entities.length > 0);
+            const hasSquids = (typeof envSquids !== 'undefined' && Array.isArray(envSquids) && envSquids.length > 0);
+            if (!hasEnts && !hasSquids) return false;
             const itemR = this.radius || MINI_MINE_BASE_RADIUS;
             const armPad = allowArmOnHit ? 6.0 : 0.0;
+            const mineMass = Math.max(0.2, this.effectiveMass || this.baseMass || 1.0);
+            const invMineMass = 1.0 / mineMass;
             let hitAny = false;
             let armedNow = false;
 
-            for (let i = 0; i < entities.length; i++) {
-                const ent = entities[i];
-                if (!ent || ent.isDead) continue;
-                if (allowSelfGrace && ent === this.thrower && this.selfGraceTimer > 0) continue;
+            const resolveSquidCircle = (sq, nodeRef, cx, cy, cRad, isArmSeg) => {
+                const pad = isArmSeg ? 0.0 : armPad;
+                const minDist = itemR + pad + cRad;
+                const dx = this.x - cx;
+                if (dx > minDist || dx < -minDist) return false;
+                const dy = this.y - cy;
+                if (dy > minDist || dy < -minDist) return false;
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= minDist * minDist) return false;
+                const d = Math.sqrt(d2);
 
-                const evx = ent.vx || 0;
-                const evy = ent.vy || 0;
+                const nx = (d > 0.001) ? (dx / d) : (Math.cos(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
+                const ny = (d > 0.001) ? (dy / d) : (Math.sin(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
 
-                const resolveCircle = (cx, cy, cRad, nodeRef) => {
-                    const minDist = itemR + armPad + cRad;
-                    const dx = this.x - cx;
-                    if (dx > minDist || dx < -minDist) return false;
-                    const dy = this.y - cy;
-                    if (dy > minDist || dy < -minDist) return false;
-                    const d = Math.hypot(dx, dy);
-                    if (d >= minDist) return false;
+                const sqScale = sq.scale || ((typeof Squid !== 'undefined' && typeof Squid.getScaleForLevel === 'function') ? Squid.getScaleForLevel(sq.level) : 1.0);
+                const sqMass = Math.max(0.2, sq.mass || (1.4 * sqScale));
+                const invSqMass = 1.0 / sqMass;
+                const invSum = invMineMass + invSqMass;
+                const mineShare = invMineMass / invSum;
+                const sqShare = invSqMass / invSum;
 
-                    const nx = (d > 0.001) ? (dx / d) : (Math.cos(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
-                    const ny = (d > 0.001) ? (dy / d) : (Math.sin(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
-                    // Physically push mine strictly outside solid body radius (no clipping!)
-                    const solidDist = itemR + cRad;
-                    if (d < solidDist) {
-                        const overlap = solidDist - d;
-                        this.x += nx * overlap;
-                        this.y += ny * overlap;
+                const solidDist = itemR + cRad;
+                if (d < solidDist) {
+                    const overlap = solidDist - d;
+                    this.x += nx * overlap * mineShare;
+                    this.y += ny * overlap * mineShare;
+                    if (nodeRef) {
+                        const nodeFrac = isArmSeg ? 0.75 : 0.65;
+                        const bodyFrac = 1.0 - nodeFrac;
+                        nodeRef.x -= nx * overlap * sqShare * nodeFrac;
+                        nodeRef.y -= ny * overlap * sqShare * nodeFrac;
+                        sq.x -= nx * overlap * sqShare * bodyFrac;
+                        sq.y -= ny * overlap * sqShare * bodyFrac;
+                    } else {
+                        sq.x -= nx * overlap * sqShare;
+                        sq.y -= ny * overlap * sqShare;
                     }
+                }
 
-                    const rvx = this.vx - evx;
-                    const rvy = this.vy - evy;
-                    const vn = rvx * nx + rvy * ny;
-                    const vt = rvx * (-ny) + rvy * nx;
-                    if (vn < 0) {
-                        const bounce = 1.0 + restitution;
-                        this.vx -= bounce * vn * nx;
-                        this.vy -= bounce * vn * ny;
-                        // Damp tangential slide & add physical glancing spin
-                        this.vx -= (-ny) * vt * 0.22;
-                        this.vy -= nx * vt * 0.22;
-                        this.angularVel += vt * 0.006;
+                const svx = (nodeRef && typeof nodeRef.vx === 'number') ? nodeRef.vx : (sq.vx || 0);
+                const svy = (nodeRef && typeof nodeRef.vy === 'number') ? nodeRef.vy : (sq.vy || 0);
+                const rvx = this.vx - svx;
+                const rvy = this.vy - svy;
+                const vn = rvx * nx + rvy * ny;
+                const vt = rvx * (-ny) + rvy * nx;
+                const sqRest = isArmSeg ? (restitution * 0.65) : restitution;
 
-                        // Light physical thud impulse onto struck entity
-                        if (allowArmOnHit && !armedNow) {
-                            const knock = Math.min(280, -vn * 0.24);
-                            ent.vx = (ent.vx || 0) - nx * knock;
-                            ent.vy = (ent.vy || 0) - ny * knock;
-                            if (nodeRef) {
-                                nodeRef.vx = (nodeRef.vx || 0) - nx * knock * 0.35;
-                                nodeRef.vy = (nodeRef.vy || 0) - ny * knock * 0.35;
-                            }
-                        }
-                    } else if (d < solidDist) {
-                        const push = Math.min(200, (solidDist - d) * 5.0);
-                        this.vx += nx * push;
-                        this.vy += ny * push;
+                if (vn < 0) {
+                    const imp = -(1.0 + sqRest) * vn / invSum;
+                    this.vx += imp * invMineMass * nx;
+                    this.vy += imp * invMineMass * ny;
+                    this.vx -= (-ny) * vt * 0.18;
+                    this.vy -= nx * vt * 0.18;
+                    this.angularVel += vt * 0.006;
+
+                    const sqImp = imp * invSqMass * (isArmSeg ? 0.45 : 1.0);
+                    sq.vx = (sq.vx || 0) - nx * sqImp * (isArmSeg ? 0.35 : 1.0);
+                    sq.vy = (sq.vy || 0) - ny * sqImp * (isArmSeg ? 0.35 : 1.0);
+                    if (nodeRef) {
+                        nodeRef.vx = (nodeRef.vx || 0) - nx * sqImp * 0.65;
+                        nodeRef.vy = (nodeRef.vy || 0) - ny * sqImp * 0.65;
                     }
+                } else if (d < solidDist) {
+                    const push = Math.min(180, (solidDist - d) * 4.5);
+                    this.vx += nx * push * mineShare;
+                    this.vy += ny * push * mineShare;
+                    sq.vx = (sq.vx || 0) - nx * push * sqShare;
+                    sq.vy = (sq.vy || 0) - ny * push * sqShare;
+                }
 
-                    hitAny = true;
-                    if (allowArmOnHit && !armedNow) {
-                        armedNow = true;
-                        // Recess the prong pointing INTO the struck entity (-nx, -ny)
-                        this.recessProngAndArm(Math.atan2(-ny, -nx));
-                        this.vx *= 0.55;
-                        this.vy *= 0.55;
+                sq.frightIntensity = Math.max(sq.frightIntensity || 0, 0.85);
+                hitAny = true;
+
+                // Arm/prong trigger when struck with sufficient impact speed
+                if (!isArmSeg && allowArmOnHit && !armedNow && (vn < -40 || Math.hypot(rvx, rvy) >= 85)) {
+                    armedNow = true;
+                    this.recessProngAndArm(Math.atan2(-ny, -nx));
+                    this.vx *= 0.55;
+                    this.vy *= 0.55;
+                }
+                return true;
+            };
+
+            const resolveOneSquid = (sq) => {
+                if (!sq || sq.isDead) return false;
+                if (allowSelfGrace && sq === this.thrower && this.selfGraceTimer > 0) return false;
+                const sqScale = sq.scale || 1.0;
+                const headR = sq.radius || (16 * sqScale);
+                const pad = itemR + armPad + headR + 12;
+                if (sq._bbMinX !== undefined) {
+                    if (this.x < sq._bbMinX - pad || this.x > sq._bbMaxX + pad || this.y < sq._bbMinY - pad || this.y > sq._bbMaxY + pad) {
+                        return false;
                     }
+                } else {
+                    const rough = 120 * sqScale + pad;
+                    if (Math.abs(this.x - sq.x) > rough || Math.abs(this.y - sq.y) > rough) return false;
+                }
+
+                if (resolveSquidCircle(sq, null, sq.x, sq.y, headR, false) && allowArmOnHit && armedNow) {
                     return true;
-                };
-
-                if (ent.nodes && ent.nodes.length > 0) {
-                    for (let n = 0; n < ent.nodes.length; n++) {
-                        const node = ent.nodes[n];
-                        if (!node) continue;
-                        const nodeR = node.radius || ((ent.baseWidth || 26) * 0.48);
-                        if (resolveCircle(node.x, node.y, nodeR, node) && allowArmOnHit && armedNow) {
+                }
+                const mNodes = sq.mantleNodes;
+                if (mNodes && mNodes.length > 0) {
+                    for (let m = 0; m < mNodes.length; m++) {
+                        const mn = mNodes[m];
+                        if (!mn) continue;
+                        if (resolveSquidCircle(sq, mn, mn.x, mn.y, mn.radius || (12 * sqScale), false) && allowArmOnHit && armedNow) {
                             return true;
                         }
                     }
-                } else {
-                    const entR = (ent.radius || (ent.baseWidth || 26) * 0.52);
-                    if (resolveCircle(ent.x, ent.y, entR, null) && allowArmOnHit && armedNow) {
-                        return true;
+                }
+                const arms = sq.arms;
+                if (arms && arms.length > 0) {
+                    for (let a = 0; a < arms.length; a++) {
+                        const segs = arms[a] && arms[a].segments;
+                        if (!segs) continue;
+                        for (let s = 0; s < segs.length; s++) {
+                            const seg = segs[s];
+                            if (!seg) continue;
+                            resolveSquidCircle(sq, seg, seg.x, seg.y, seg.radius || (4 * sqScale), true);
+                        }
                     }
+                }
+                return false;
+            };
+
+            if (hasEnts) {
+                for (let i = 0; i < entities.length; i++) {
+                    const ent = entities[i];
+                    if (!ent || ent.isDead) continue;
+                    if (allowSelfGrace && ent === this.thrower && this.selfGraceTimer > 0) continue;
+
+                    if (ent.isSquid) {
+                        if (resolveOneSquid(ent)) return true;
+                        continue;
+                    }
+
+                    const evx = ent.vx || 0;
+                    const evy = ent.vy || 0;
+
+                    const resolveCircle = (cx, cy, cRad, nodeRef) => {
+                        const minDist = itemR + armPad + cRad;
+                        const dx = this.x - cx;
+                        if (dx > minDist || dx < -minDist) return false;
+                        const dy = this.y - cy;
+                        if (dy > minDist || dy < -minDist) return false;
+                        const d = Math.hypot(dx, dy);
+                        if (d >= minDist) return false;
+
+                        const nx = (d > 0.001) ? (dx / d) : (Math.cos(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
+                        const ny = (d > 0.001) ? (dy / d) : (Math.sin(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
+                        // Physically push mine strictly outside solid body radius (no clipping!)
+                        const solidDist = itemR + cRad;
+                        if (d < solidDist) {
+                            const overlap = solidDist - d;
+                            this.x += nx * overlap;
+                            this.y += ny * overlap;
+                        }
+
+                        const rvx = this.vx - evx;
+                        const rvy = this.vy - evy;
+                        const vn = rvx * nx + rvy * ny;
+                        const vt = rvx * (-ny) + rvy * nx;
+                        if (vn < 0) {
+                            const bounce = 1.0 + restitution;
+                            this.vx -= bounce * vn * nx;
+                            this.vy -= bounce * vn * ny;
+                            // Damp tangential slide & add physical glancing spin
+                            this.vx -= (-ny) * vt * 0.22;
+                            this.vy -= nx * vt * 0.22;
+                            this.angularVel += vt * 0.006;
+
+                            // Light physical thud impulse onto struck entity
+                            if (allowArmOnHit && !armedNow) {
+                                const knock = Math.min(280, -vn * 0.24);
+                                ent.vx = (ent.vx || 0) - nx * knock;
+                                ent.vy = (ent.vy || 0) - ny * knock;
+                                if (nodeRef) {
+                                    nodeRef.vx = (nodeRef.vx || 0) - nx * knock * 0.35;
+                                    nodeRef.vy = (nodeRef.vy || 0) - ny * knock * 0.35;
+                                }
+                            }
+                        } else if (d < solidDist) {
+                            const push = Math.min(200, (solidDist - d) * 5.0);
+                            this.vx += nx * push;
+                            this.vy += ny * push;
+                        }
+
+                        hitAny = true;
+                        if (allowArmOnHit && !armedNow) {
+                            armedNow = true;
+                            // Recess the prong pointing INTO the struck entity (-nx, -ny)
+                            this.recessProngAndArm(Math.atan2(-ny, -nx));
+                            this.vx *= 0.55;
+                            this.vy *= 0.55;
+                        }
+                        return true;
+                    };
+
+                    if (ent.nodes && ent.nodes.length > 0) {
+                        for (let n = 0; n < ent.nodes.length; n++) {
+                            const node = ent.nodes[n];
+                            if (!node) continue;
+                            const nodeR = node.radius || ((ent.baseWidth || 26) * 0.48);
+                            if (resolveCircle(node.x, node.y, nodeR, node) && allowArmOnHit && armedNow) {
+                                return true;
+                            }
+                        }
+                    } else {
+                        const entR = (ent.radius || (ent.baseWidth || 26) * 0.52);
+                        if (resolveCircle(ent.x, ent.y, entR, null) && allowArmOnHit && armedNow) {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            if (hasSquids) {
+                for (let s = 0; s < envSquids.length; s++) {
+                    const sq = envSquids[s];
+                    if (!sq || sq.isDead) continue;
+                    if (hasEnts && entities.indexOf(sq) !== -1) continue;
+                    if (resolveOneSquid(sq)) return true;
                 }
             }
             return hitAny;
@@ -1885,20 +2373,38 @@
             } else if (typeof spawnShrapnelFX === 'function') {
                 spawnShrapnelFX(this.x, this.y, 18, this.powerScale);
             }
-            if (this.carrier && this.carrier.heldItem === this) {
-                this.carrier.heldItem = null;
-                this.carrier.heldItemFlipper = null;
+            if (this.carrier) {
+                const c = this.carrier;
+                if (typeof c.setFlipperItem === 'function' && this.attachedFlipper && c.getFlipperItem(this.attachedFlipper) === this) {
+                    c.setFlipperItem(this.attachedFlipper, null);
+                } else {
+                    if (c.leftFlipperItem === this) c.leftFlipperItem = null;
+                    if (c.rightFlipperItem === this) c.rightFlipperItem = null;
+                    if (c.heldItem === this) {
+                        c.heldItem = null;
+                        c.heldItemFlipper = null;
+                    }
+                }
             }
             this.carrier = null;
+            this.attachedFlipper = null;
         }
     }
 
     function registerGrabbableItemType(def) {
         if (!def || !def.id) return null;
+        const cat = def.category || 'throwable';
         GRABBABLE_ITEM_TYPES[def.id] = {
             id: def.id,
             label: def.label || def.id,
-            category: def.category || 'throwable',
+            category: cat,
+            isWeapon: Boolean(def.isWeapon || isWeaponCategory(cat)),
+            isShield: Boolean(def.isShield || isShieldCategory(cat)),
+            isTrident: Boolean(def.isTrident || cat === 'trident'),
+            isJavelin: Boolean(def.isJavelin || cat === 'javelin'),
+            isArmorClump: Boolean(def.isArmorClump || isArmorClumpCategory(cat)),
+            scalesWithLevel: (def.scalesWithLevel !== undefined) ? Boolean(def.scalesWithLevel) : Boolean(isWeaponCategory(cat) || isShieldCategory(cat)),
+            mass: (typeof def.mass === 'number' && Number.isFinite(def.mass)) ? def.mass : 1.0,
             description: def.description || '',
             create: def.create
         };
@@ -1936,11 +2442,3519 @@
         create: (x, y) => new MiniMine(x, y)
     });
 
-    function tryPlayerGrabActiveItem(whale, inpOverride) {
-        if (!whale || whale.isDead || whale.heldItem || whale.heldDodgeball) return false;
+    // ========================================================================
+    // Milestone 5 — Weapon Archetypes & In-House Matter.js Flail Chain Physics
+    // (No weapon impact FX in this milestone; strictly NO Rapier2D for flail!)
+    // ========================================================================
+
+    const DEFAULT_WHALE_BODY_LENGTH = 120.0;
+    const _weaponLineScratch = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 1, dirY: 0, length: 0, radius: 6 };
+    const _flailAnchorScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
+
+    function getWhaleBodyLength(whale) {
+        if (!whale) return DEFAULT_WHALE_BODY_LENGTH;
+        if (typeof whale.getBodyLength === 'function') {
+            const custom = whale.getBodyLength();
+            if (typeof custom === 'number' && Number.isFinite(custom) && custom > 10) return custom;
+        }
+        if (whale.nodes && whale.nodes.length >= 2) {
+            let sum = 0;
+            for (let i = 0; i < whale.nodes.length - 1; i++) {
+                const a = whale.nodes[i];
+                const b = whale.nodes[i + 1];
+                if (a && b) sum += Math.hypot(b.x - a.x, b.y - a.y);
+            }
+            if (sum > 10) return sum;
+        }
+        const segCount = Math.max(2, Number(whale.maxTargetSegments) || (typeof advBaseSegments !== 'undefined' ? advBaseSegments : 11));
+        const segDist = Math.max(4, Number(whale.segmentDist) || (typeof advSegmentSpacing !== 'undefined' ? advSegmentSpacing : 12));
+        return (segCount - 1) * segDist;
+    }
+
+    const WEAPON_ARCHETYPES = {
+        sword: {
+            id: 'sword',
+            label: 'Sword',
+            category: 'weapon',
+            lengthRatio: 0.75,
+            physicsMode: 'rigid_flipper',
+            mass: 1.0,
+            baseRadius: 7.5,
+            maxDurability: 100,
+            staminaCostPerSec: 4.0,
+            strikeStaminaCost: 6.0,
+            clashStaminaCost: 5.0,
+            throwStaminaCost: 0.0,
+            turnMultiplier: 1.10, // +10% turning bonus
+            mobilityMultiplier: 0.96, // light held blade drag
+            rotationalForceMult: 1.55,
+            knockbackMult: 0.45,
+            concussiveMult: 0.40,
+            clashForceMult: 0.85,
+            baseDamage: 30,
+            slashBaseDamage: 30,
+            slashMaxDamage: 70,
+            stabBaseDamage: 50,
+            stabDmgMin: 50,
+            stabDmgMax: 150,
+            clashDmgMin: 20,
+            clashDmgMax: 50,
+            slashDmgMin: 30,
+            slashDmgMax: 70,
+            slashNeighborMult: 0.5,
+            sliceClipMin: 1 / 6,
+            sliceClipMax: 1 / 2,
+            stabSpeedMin: 190,
+            stabSpeedMax: 680,
+            clashSpeedMin: 70,
+            clashSpeedMax: 520,
+            slashSpeedMin: 110,
+            slashSpeedMax: 680,
+            sliceMinSpeed: 110,
+            sliceMinStrength: 0.0,
+            sliceDurationMin: 0.08,
+            sliceDurationMax: 0.18,
+            impaleSpeedThreshold: 190,
+            minStrikeSpeed: 70,
+            armorDamageMult: 0.55,
+            shieldDamageMult: 0.50,
+            weaponBreakMult: 0.55,
+            armorBreakMult: 0.45,
+            shieldBreakMult: 0.45,
+            stabDamageMult: 1.0,
+            canImpale: true,
+            impaleKillsUnarmored: true,
+            canSlash: true,
+            canSliceExposed: true,
+            canBashHeadOn: false,
+            canBypassShieldOnFlank: false,
+            aoeRadius: 0,
+            multiSegmentHits: false,
+            flipperSpringK: 1060,
+            flipperDampingK: 48,
+            gripRatio: 0.14,
+            comRatio: 0.34,
+            holdOutwardAngle: 0.52,
+            swingInertia: 0.62,
+            inertia: 1.1,
+            swingTorque: 47.0,
+            maxAngularVel: 12.5,
+            angularDamping: 4.2,
+            clashRestitution: 0.18,
+            followThroughCarry: 0.35,
+            armTorqueK: 92,
+            armLinDamp: 6.4,
+            armWaterDrag: 1.3,
+            maxArmAngVel: 15.0,
+            whaleRecoilScale: 0.24,
+            wristSpringK: 128,
+            wristDampK: 9.2,
+            wristWaterDrag: 1.2,
+            wristMaxSlackRad: 1.05,
+            wristGripStiffness: 484,
+            wristGripDamping: 44.0,
+            wristPressureDecay: 14.0,
+            maxSwingAngVel: 17.5,
+            gripAccelScale: 0.0035,
+            headDragScale: 0.008,
+            inertiaLinPullScale: 0.014,
+            inertiaBodySpinScale: 0.032,
+            bodyPullFactor: 0.28
+        },
+        axe: {
+            id: 'axe',
+            label: 'Axe',
+            category: 'weapon',
+            lengthRatio: 0.66, // 10% longer haft for heavier leverage and reach
+            physicsMode: 'rigid_flipper',
+            mass: 1.98,
+            baseRadius: 11.5,
+            maxDurability: 120,
+            staminaCostPerSec: 8.1, // -10% from 9.0
+            strikeStaminaCost: 12.6, // -10% from 14.0
+            clashStaminaCost: 10.8, // -10% from 12.0
+            throwStaminaCost: 0.0,
+            turnMultiplier: 1.0, // no hardcoded turn penalty
+            mobilityMultiplier: 0.91, // noticeable heavy axe drag
+            rotationalForceMult: 1.25,
+            knockbackMult: 1.40,
+            concussiveMult: 1.30,
+            clashForceMult: 1.35,
+            baseDamage: 40,
+            slashBaseDamage: 40,
+            slashMaxDamage: 150,
+            stabBaseDamage: 0,
+            slashDmgMin: 40,
+            slashDmgMax: 150,
+            slashSpeedMin: 85,
+            slashSpeedMax: 650,
+            maxDirectSegments: 2,
+            splashFirstMult: 0.25,
+            splashSecondMult: 0.125,
+            sliceClipMin: 1 / 12,
+            sliceClipMax: 1 / 4,
+            sliceDurationMin: 0.04,
+            sliceDurationMax: 0.09,
+            impaleSpeedThreshold: 260,
+            minStrikeSpeed: 85,
+            armorDamageMult: 0.90,
+            shieldDamageMult: 0.85,
+            weaponBreakMult: 1.15,
+            armorBreakMult: 1.15,
+            shieldBreakMult: 1.10,
+            stabDamageMult: 0.0, // straight-on pokes deal zero damage — must swing sideways
+            canImpale: false,
+            impaleKillsUnarmored: false,
+            canSlash: true,
+            canSliceExposed: true,
+            canBashHeadOn: false,
+            canBypassShieldOnFlank: false,
+            aoeRadius: 16,
+            multiSegmentHits: false,
+            flipperSpringK: 820,
+            flipperDampingK: 44,
+            gripRatio: 0.14,
+            comRatio: 0.78, // distinctly top-heavy head far from the grip
+            holdOutwardAngle: 0.54,
+            swingInertia: 1.45,
+            inertia: 2.31,
+            swingTorque: 51.48, // +10% from 46.8
+            maxAngularVel: 10.12, // +10% from 9.2
+            angularDamping: 3.1,
+            clashRestitution: 0.14,
+            followThroughCarry: 0.50,
+            armTorqueK: 129.8, // +10% from 118
+            armLinDamp: 4.4,
+            armWaterDrag: 1.15,
+            maxArmAngVel: 15.0,
+            whaleRecoilScale: 0.68,
+            wristSpringK: 107.8, // +10% from 98
+            wristDampK: 4.2,
+            wristWaterDrag: 1.10,
+            wristMaxSlackRad: 1.05,
+            wristGripStiffness: 196,
+            wristGripDamping: 28.0,
+            wristPressureDecay: 12.0,
+            maxSwingAngVel: 18.0,
+            gripAccelScale: 0.0085,
+            headDragScale: 0.016,
+            inertiaLinPullScale: 0.022,
+            inertiaBodySpinScale: 0.052,
+            bodyPullFactor: 0.495 // -10% from 0.55
+        },
+        mace: {
+            id: 'mace',
+            label: 'Mace / Flail',
+            category: 'weapon',
+            lengthRatio: 0.70, // 7-link chain length is 70% of whale length (0.10 per link)
+            physicsMode: 'matter_js_flail',
+            mass: 2.85,
+            baseRadius: 13.5,
+            maxDurability: 150,
+            staminaCostPerSec: 20.0, // immense stamina cost
+            strikeStaminaCost: 28.0,
+            clashStaminaCost: 24.0,
+            throwStaminaCost: 0.0,
+            turnMultiplier: 0.84, // heavy and slow
+            mobilityMultiplier: 0.82,
+            rotationalForceMult: 0.75,
+            knockbackMult: 2.65,
+            concussiveMult: 2.50,
+            clashForceMult: 2.40,
+            baseDamage: 30,
+            slashBaseDamage: 0,
+            slashMaxDamage: 0,
+            stabBaseDamage: 0,
+            hitDmgMin: 30,
+            hitDmgMax: 200,
+            hitSpeedMin: 95,
+            hitSpeedMax: 680,
+            maxAffectedSegments: 3,
+            secondaryMult: 1 / 3,
+            impaleSpeedThreshold: 9999,
+            minStrikeSpeed: 95,
+            armorDamageMult: 1.65,
+            shieldDamageMult: 1.85,
+            weaponBreakMult: 2.25,
+            armorBreakMult: 2.15,
+            shieldBreakMult: 2.35,
+            stabDamageMult: 0.0,
+            canImpale: false,
+            impaleKillsUnarmored: false,
+            canSlash: false,
+            canSliceExposed: false,
+            canBashHeadOn: false,
+            canBypassShieldOnFlank: true,
+            shieldBypassArcDot: 0.42, // swings wrapping around frontal guard bypass shield
+            aoeRadius: 42,
+            multiSegmentHits: true,
+            flipperSpringK: 520,
+            flipperDampingK: 38,
+            gripRatio: 0.16,
+            holdOutwardAngle: 0.56,
+            swingInertia: 1.66,
+            inertia: 2.8,
+            swingTorque: 51.09, // +30% from 39.3
+            maxAngularVel: 7.6,
+            angularDamping: 2.6,
+            clashRestitution: 0.12,
+            followThroughCarry: 0.60,
+            armTorqueK: 145.6, // +30% from 112
+            armLinDamp: 3.45,
+            armWaterDrag: 0.86,
+            maxArmAngVel: 12.6,
+            headMass: 5.04,
+            flailBodySpinTransfer: 0.18,
+            inertiaLinPullScale: 0.032,
+            inertiaBodySpinScale: 0.075,
+            inertiaFlipperPullScale: 0.16,
+            whaleRecoilScale: 0.65,
+            wristSpringK: 42,
+            wristDampK: 5.4,
+            wristWaterDrag: 3.0,
+            wristMaxSlackRad: 0.95,
+            wristGripStiffness: 169,
+            wristGripDamping: 26.0,
+            wristPressureDecay: 12.0,
+            maxSwingAngVel: 9.0,
+            bodyPullFactor: 0.65
+        },
+        trident: {
+            id: 'trident',
+            label: 'Trident',
+            category: 'trident',
+            lengthRatio: 0.62,
+            physicsMode: 'ballistic_projectile',
+            mass: 1.15,
+            baseRadius: 9.0,
+            maxDurability: 90,
+            staminaCostPerSec: 0.0,
+            strikeStaminaCost: 8.0,
+            clashStaminaCost: 8.0,
+            throwStaminaCost: 18.0,
+            turnMultiplier: 0.95,
+            mobilityMultiplier: 0.94,
+            rotationalForceMult: 1.0,
+            knockbackMult: 1.05,
+            concussiveMult: 0.85,
+            clashForceMult: 0.90,
+            baseDamage: 52,
+            slashBaseDamage: 24,
+            slashMaxDamage: 52,
+            stabBaseDamage: 68,
+            impaleSpeedThreshold: 220,
+            minStrikeSpeed: 80,
+            armorDamageMult: 0.55,
+            shieldDamageMult: 0.55,
+            weaponBreakMult: 0.65,
+            armorBreakMult: 0.85,
+            shieldBreakMult: 0.60,
+            stabDamageMult: 1.0,
+            canImpale: false,
+            impaleKillsUnarmored: false,
+            canSlash: false,
+            canSliceExposed: false,
+            canBashHeadOn: false,
+            canBypassShieldOnFlank: false,
+            aoeRadius: 0,
+            multiSegmentHits: false,
+            armorPenetrationSpeedThreshold: 680,
+            armorPenetrationChargeThreshold: 0.45,
+            armorPenetrationDamageMult: 1.20,
+            gripRatio: 0.42,
+            holdOutwardAngle: 0.50,
+            swingInertia: 0.72,
+            inertia: 1.3,
+            swingTorque: 42.0,
+            maxAngularVel: 11.2,
+            angularDamping: 3.8,
+            clashRestitution: 0.20,
+            followThroughCarry: 0.38,
+            armTorqueK: 82,
+            armLinDamp: 9.0,
+            armWaterDrag: 2.0,
+            maxArmAngVel: 12.0,
+            whaleRecoilScale: 0.28,
+            wristSpringK: 92,
+            wristDampK: 10.2,
+            wristWaterDrag: 1.8,
+            wristMaxSlackRad: 1.22,
+            wristGripStiffness: 361,
+            wristGripDamping: 38.0,
+            wristPressureDecay: 14.0,
+            maxSwingAngVel: 13.5,
+            bodyPullFactor: 0.36
+        },
+        javelin: {
+            id: 'javelin',
+            label: 'Javelin',
+            category: 'javelin',
+            lengthRatio: 0.66,
+            physicsMode: 'ballistic_projectile',
+            mass: 0.95,
+            baseRadius: 6.5,
+            maxDurability: 80,
+            staminaCostPerSec: 0.0,
+            strikeStaminaCost: 6.0,
+            clashStaminaCost: 6.0,
+            throwStaminaCost: 15.0,
+            turnMultiplier: 0.98,
+            mobilityMultiplier: 0.96,
+            rotationalForceMult: 1.0,
+            knockbackMult: 0.90,
+            concussiveMult: 0.70,
+            clashForceMult: 0.75,
+            baseDamage: 46,
+            slashBaseDamage: 20,
+            slashMaxDamage: 44,
+            stabBaseDamage: 72,
+            impaleSpeedThreshold: 200,
+            minStrikeSpeed: 75,
+            armorDamageMult: 0.50,
+            shieldDamageMult: 0.50,
+            weaponBreakMult: 0.55,
+            armorBreakMult: 0.80,
+            shieldBreakMult: 0.50,
+            stabDamageMult: 1.0,
+            canImpale: false,
+            impaleKillsUnarmored: false,
+            canSlash: false,
+            canSliceExposed: false,
+            canBashHeadOn: false,
+            canBypassShieldOnFlank: false,
+            aoeRadius: 0,
+            multiSegmentHits: false,
+            armorPenetrationSpeedThreshold: 620,
+            armorPenetrationChargeThreshold: 0.40,
+            armorPenetrationDamageMult: 1.30,
+            gripRatio: 0.42,
+            holdOutwardAngle: 0.50,
+            swingInertia: 0.54,
+            inertia: 0.92,
+            swingTorque: 50.4,
+            maxAngularVel: 13.5,
+            angularDamping: 4.5,
+            clashRestitution: 0.20,
+            followThroughCarry: 0.30,
+            armTorqueK: 104,
+            armLinDamp: 10.2,
+            armWaterDrag: 1.6,
+            maxArmAngVel: 15.0,
+            whaleRecoilScale: 0.18,
+            wristSpringK: 124,
+            wristDampK: 12.2,
+            wristWaterDrag: 1.4,
+            wristMaxSlackRad: 1.22,
+            wristGripStiffness: 576,
+            wristGripDamping: 48.0,
+            wristPressureDecay: 15.0,
+            maxSwingAngVel: 17.5,
+            bodyPullFactor: 0.36
+        }
+    };
+
+    /**
+     * In-house Matter.js-compatible rigid-body + distance-constraint chain physics solver
+     * for Mace / Flail weapons. Strictly does NOT use js/rapier_rope.js or Rapier2D.
+     * Pre-allocates bodies, constraints, and node views for zero-allocation hot loops.
+     */
+    let _nextMatterBodyId = 1;
+    let _nextMatterConstraintId = 1;
+
+    class MatterFlailChain {
+        constructor(linkCount = 6, chainLength = 72, headRadius = 13.5, headMass = 4.2) {
+            this.engineType = 'in-house-matter-js';
+            this.usesRapier = false;
+            this.linkCount = Math.max(2, linkCount | 0);
+            this.totalLength = Math.max(12, Number(chainLength) || 72);
+            this.segmentLength = this.totalLength / this.linkCount;
+            this.headRadius = Math.max(6, Number(headRadius) || 13.5);
+            this.headMass = Math.max(1.0, Number(headMass) || 4.2);
+            this.ignoredEntity = null;
+            this.positionIterations = 10;
+            this.velocityIterations = 2;
+            this.gravity = { x: 0, y: 0 };
+
+            this.bodies = [];
+            this.constraints = [];
+            // View mirroring Matter body positions so existing _drawInterlockingChain renders directly
+            this.nodes = [];
+
+            const count = this.linkCount + 1;
+            for (let i = 0; i < count; i++) {
+                const isAnchor = (i === 0);
+                const isHead = (i === count - 1);
+                const mass = isAnchor ? Infinity : (isHead ? this.headMass : 0.35);
+                const body = {
+                    id: _nextMatterBodyId++,
+                    label: isAnchor ? 'flail_anchor' : (isHead ? 'flail_head' : 'flail_link'),
+                    position: { x: 0, y: 0 },
+                    positionPrev: { x: 0, y: 0 },
+                    velocity: { x: 0, y: 0 },
+                    force: { x: 0, y: 0 },
+                    angle: 0,
+                    angularVelocity: 0,
+                    mass,
+                    inverseMass: isAnchor ? 0 : (1.0 / mass),
+                    frictionAir: isHead ? 0.011 : 0.018,
+                    restitution: isHead ? 0.35 : 0.15,
+                    circleRadius: isHead ? this.headRadius : 3.2,
+                    isStatic: isAnchor,
+                    x: 0,
+                    y: 0
+                };
+                this.bodies.push(body);
+                this.nodes.push(body);
+            }
+
+            this.anchorBody = this.bodies[0];
+            this.headBody = this.bodies[count - 1];
+
+            for (let i = 0; i < count - 1; i++) {
+                const bA = this.bodies[i];
+                const bB = this.bodies[i + 1];
+                this.constraints.push({
+                    id: _nextMatterConstraintId++,
+                    label: 'flail_chain_constraint',
+                    bodyA: bA,
+                    bodyB: bB,
+                    pointA: { x: 0, y: 0 },
+                    pointB: { x: 0, y: 0 },
+                    length: this.segmentLength,
+                    stiffness: 0.96,
+                    damping: 0.08
+                });
+            }
+
+            this.world = {
+                bodies: this.bodies,
+                constraints: this.constraints,
+                gravity: this.gravity
+            };
+            this.engine = {
+                type: 'in-house-matter-js',
+                world: this.world,
+                positionIterations: this.positionIterations,
+                velocityIterations: this.velocityIterations,
+                update: (deltaMs) => this.update(deltaMs)
+            };
+        }
+
+        setIgnoredEntity(ent) {
+            this.ignoredEntity = ent || null;
+        }
+
+        setChainLength(chainLength) {
+            const clamped = Math.max(12, Number(chainLength) || this.totalLength);
+            this.totalLength = clamped;
+            this.segmentLength = clamped / this.linkCount;
+            for (let i = 0; i < this.constraints.length; i++) {
+                this.constraints[i].length = this.segmentLength;
+            }
+        }
+
+        resetChain(ax, ay, dirX = 1, dirY = 0, chainLength = this.totalLength) {
+            this.setChainLength(chainLength);
+            const len = Math.hypot(dirX, dirY) || 1;
+            const ux = dirX / len;
+            const uy = dirY / len;
+            const sLen = this.segmentLength;
+            for (let i = 0; i < this.bodies.length; i++) {
+                const b = this.bodies[i];
+                const px = ax + ux * sLen * i;
+                const py = ay + uy * sLen * i;
+                b.position.x = px;
+                b.position.y = py;
+                b.positionPrev.x = px;
+                b.positionPrev.y = py;
+                b.x = px;
+                b.y = py;
+                b.velocity.x = 0;
+                b.velocity.y = 0;
+                b.force.x = 0;
+                b.force.y = 0;
+                b.angle = Math.atan2(uy, ux);
+                b.angularVelocity = 0;
+            }
+        }
+
+        _solveConstraints() {
+            const constraints = this.constraints;
+            const cLen = constraints.length;
+            for (let iter = 0; iter < this.positionIterations; iter++) {
+                for (let i = 0; i < cLen; i++) {
+                    const c = constraints[i];
+                    const bA = c.bodyA;
+                    const bB = c.bodyB;
+                    const dx = bB.position.x - bA.position.x;
+                    const dy = bB.position.y - bA.position.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist < 1e-6) continue;
+                    const wSum = bA.inverseMass + bB.inverseMass;
+                    if (wSum <= 0) continue;
+                    const diff = (dist - c.length) / dist;
+                    const stiffness = c.stiffness;
+                    const corrX = dx * diff * stiffness;
+                    const corrY = dy * diff * stiffness;
+                    if (!bA.isStatic) {
+                        const shareA = bA.inverseMass / wSum;
+                        bA.position.x += corrX * shareA;
+                        bA.position.y += corrY * shareA;
+                    }
+                    if (!bB.isStatic) {
+                        const shareB = bB.inverseMass / wSum;
+                        bB.position.x -= corrX * shareB;
+                        bB.position.y -= corrY * shareB;
+                    }
+                }
+            }
+        }
+
+        _resolveWorldCollisions(optEntities, optObstacles) {
+            const arenaW = (typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : 2200;
+            const arenaH = (typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : 2200;
+            const bodies = this.bodies;
+            const bLen = bodies.length;
+            const ignored = this.ignoredEntity;
+
+            for (let i = 1; i < bLen; i++) {
+                const b = bodies[i];
+                const r = b.circleRadius;
+                if (b.position.x < r) b.position.x = r;
+                else if (b.position.x > arenaW - r) b.position.x = arenaW - r;
+                if (b.position.y < r) b.position.y = r;
+                else if (b.position.y > arenaH - r) b.position.y = arenaH - r;
+
+                if (optObstacles && optObstacles.length > 0) {
+                    for (let o = 0; o < optObstacles.length; o++) {
+                        const obs = optObstacles[o];
+                        if (!obs) continue;
+                        if (typeof obs.resolveCircleCollision === 'function') {
+                            const hit = obs.resolveCircleCollision(b.position.x, b.position.y, r);
+                            if (hit && hit.overlap > 0) {
+                                b.position.x += hit.nx * hit.overlap;
+                                b.position.y += hit.ny * hit.overlap;
+                            }
+                            continue;
+                        }
+                        const hitR = (obs.radius || 40) + r;
+                        const dx = b.position.x - obs.x;
+                        if (dx > hitR || dx < -hitR) continue;
+                        const dy = b.position.y - obs.y;
+                        if (dy > hitR || dy < -hitR) continue;
+                        const d = Math.hypot(dx, dy);
+                        if (d > 0.001 && d < hitR) {
+                            const push = (hitR - d) / d;
+                            b.position.x += dx * push;
+                            b.position.y += dy * push;
+                        }
+                    }
+                }
+
+                // Soft deflection against ALL spine segments of non-carrier entities for chain links; head strike damage happens in collision_combat.js
+                if (i < bLen - 1 && optEntities && optEntities.length > 0) {
+                    const bx = b.position.x;
+                    const by = b.position.y;
+                    for (let e = 0; e < optEntities.length; e++) {
+                        const ent = optEntities[e];
+                        if (!ent || ent === ignored || ent.isDead) continue;
+                        if (ent._bbMinX !== undefined) {
+                            if (bx + r < ent._bbMinX || bx - r > ent._bbMaxX || by + r < ent._bbMinY || by - r > ent._bbMaxY) continue;
+                        } else {
+                            const maxReach = (ent.baseWidth || 28) * 2.5 + 140 + r;
+                            if (Math.abs(bx - ent.x) > maxReach || Math.abs(by - ent.y) > maxReach) continue;
+                        }
+                        const nodes = ent.nodes;
+                        if (nodes && nodes.length > 0) {
+                            for (let n = 0; n < nodes.length; n++) {
+                                const nd = nodes[n];
+                                const hitR = (nd.radius || 14) + r;
+                                const dx = b.position.x - nd.x;
+                                if (dx > hitR || dx < -hitR) continue;
+                                const dy = b.position.y - nd.y;
+                                if (dy > hitR || dy < -hitR) continue;
+                                const d = Math.hypot(dx, dy);
+                                if (d > 0.001 && d < hitR) {
+                                    const push = (hitR - d) / d;
+                                    b.position.x += dx * push;
+                                    b.position.y += dy * push;
+                                }
+                            }
+                        } else {
+                            const hitR = (ent.baseWidth || 24) * 0.55 + r;
+                            const dx = b.position.x - ent.x;
+                            if (dx > hitR || dx < -hitR) continue;
+                            const dy = b.position.y - ent.y;
+                            if (dy > hitR || dy < -hitR) continue;
+                            const d = Math.hypot(dx, dy);
+                            if (d > 0.001 && d < hitR) {
+                                const push = (hitR - d) / d;
+                                b.position.x += dx * push;
+                                b.position.y += dy * push;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        update(deltaMs = 16.6667, extraAirDrag = 0) {
+            const safeDt = Math.max(0.001, Math.min(0.05, (Number(deltaMs) || 16.6667) * 0.001));
+            const dtSq = safeDt * safeDt;
+            const invDt = 1.0 / safeDt;
+            const bodies = this.bodies;
+            const bLen = bodies.length;
+            const airScale = safeDt / 0.0166667;
+            const addDrag = (typeof extraAirDrag === 'number' && extraAirDrag > 0) ? extraAirDrag : 0;
+
+            // Matter.Body.update Verlet step
+            for (let i = 1; i < bLen; i++) {
+                const b = bodies[i];
+                const effAir = addDrag > 0 ? Math.min(0.45, b.frictionAir + addDrag) : b.frictionAir;
+                const damp = Math.max(0.0, Math.min(1.0, Math.pow(1.0 - effAir, airScale)));
+                const vxPrev = (b.position.x - b.positionPrev.x) * damp;
+                const vyPrev = (b.position.y - b.positionPrev.y) * damp;
+                const ax = (b.force.x + this.gravity.x * b.mass) * b.inverseMass;
+                const ay = (b.force.y + this.gravity.y * b.mass) * b.inverseMass;
+                b.positionPrev.x = b.position.x;
+                b.positionPrev.y = b.position.y;
+                b.position.x += vxPrev + ax * dtSq;
+                b.position.y += vyPrev + ay * dtSq;
+                b.force.x = 0;
+                b.force.y = 0;
+            }
+
+            this._solveConstraints();
+
+            // Sync derived velocities, angles, and node mirror coordinates
+            for (let i = 0; i < bLen; i++) {
+                const b = bodies[i];
+                if (i > 0) {
+                    const prevB = bodies[i - 1];
+                    b.velocity.x = (b.position.x - b.positionPrev.x) * invDt;
+                    b.velocity.y = (b.position.y - b.positionPrev.y) * invDt;
+                    const sdx = b.position.x - prevB.position.x;
+                    const sdy = b.position.y - prevB.position.y;
+                    if (sdx * sdx + sdy * sdy > 0.0001) {
+                        b.angle = Math.atan2(sdy, sdx);
+                    }
+                }
+                b.x = b.position.x;
+                b.y = b.position.y;
+            }
+        }
+
+        step(dt, ax, ay, avx = 0, avy = 0, chainLength = this.totalLength, optEntities = null, optObstacles = null, whipForceX = 0, whipForceY = 0, passiveSpinDrag = 0) {
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.0166667;
+            if (Math.abs(chainLength - this.totalLength) > 0.25) {
+                this.setChainLength(chainLength);
+            }
+            const spinDrag = (typeof passiveSpinDrag === 'number' && passiveSpinDrag > 0) ? passiveSpinDrag : 0;
+
+            // Pin anchor body to flipper grip (never detaches visually)
+            const anchor = this.anchorBody;
+            anchor.positionPrev.x = anchor.position.x;
+            anchor.positionPrev.y = anchor.position.y;
+            anchor.position.x = ax;
+            anchor.position.y = ay;
+            anchor.velocity.x = avx;
+            anchor.velocity.y = avy;
+            anchor.x = ax;
+            anchor.y = ay;
+
+            // Apply subtle carrier whip/centrifugal drive force on the heavy mace head
+            const head = this.headBody;
+            if (whipForceX !== 0 || whipForceY !== 0) {
+                head.force.x += whipForceX;
+                head.force.y += whipForceY;
+            }
+
+            // Matter.js-style update + collision resolve + second projection pass for stiff chain
+            this.update(safeDt * 1000.0, spinDrag * 0.5);
+            this._resolveWorldCollisions(optEntities, optObstacles);
+            this._solveConstraints();
+
+            // Hard radial leash so high-speed spins stay taut without rubber-band stretching past chain length
+            const hBody = this.headBody;
+            const hdx = hBody.position.x - ax;
+            const hdy = hBody.position.y - ay;
+            const hDist = Math.hypot(hdx, hdy);
+            const maxLen = this.totalLength * 1.02;
+            if (hDist > maxLen && hDist > 1e-6) {
+                const scaleBack = maxLen / hDist;
+                hBody.position.x = ax + hdx * scaleBack;
+                hBody.position.y = ay + hdy * scaleBack;
+            }
+
+            const invDt = 1.0 / safeDt;
+            const relDamp = spinDrag > 0 ? Math.exp(-spinDrag * 60.0 * safeDt) : 1.0;
+            for (let i = 1; i < this.bodies.length; i++) {
+                const b = this.bodies[i];
+                const prevB = this.bodies[i - 1];
+                let bvx = (b.position.x - b.positionPrev.x) * invDt;
+                let bvy = (b.position.y - b.positionPrev.y) * invDt;
+                if (relDamp < 1.0) {
+                    // Bleed excess velocity induced by passive torso rotation relative to attenuated anchor feed (avx, avy)
+                    bvx = avx + (bvx - avx) * relDamp;
+                    bvy = avy + (bvy - avy) * relDamp;
+                    b.positionPrev.x = b.position.x - bvx * safeDt;
+                    b.positionPrev.y = b.position.y - bvy * safeDt;
+                }
+                b.velocity.x = bvx;
+                b.velocity.y = bvy;
+                const sdx = b.position.x - prevB.position.x;
+                const sdy = b.position.y - prevB.position.y;
+                if (sdx * sdx + sdy * sdy > 0.0001) {
+                    b.angle = Math.atan2(sdy, sdx);
+                }
+                b.x = b.position.x;
+                b.y = b.position.y;
+            }
+        }
+
+        getHeadSpeed() {
+            return Math.hypot(this.headBody.velocity.x, this.headBody.velocity.y);
+        }
+
+        destroy() {
+            this.ignoredEntity = null;
+        }
+    }
+
+    const _wristSlackOutScratch = {
+        overflowRatio: 0,
+        slackSaturated: false,
+        pressure: 0,
+        appliedDelta: 0,
+        overflowDelta: 0,
+        tauSign: 0
+    };
+
+    function getWeaponSegmentLine(item, outObj) {
+        const out = outObj || _weaponLineScratch;
+        if (!item) {
+            out.rootX = 0; out.rootY = 0; out.tipX = 0; out.tipY = 0;
+            out.dirX = 1; out.dirY = 0; out.length = 0; out.radius = 6;
+            return out;
+        }
+        if (item.isFlail && item.chain && item.chain.anchorBody && item.chain.headBody) {
+            const a = item.chain.anchorBody.position;
+            const h = item.chain.headBody.position;
+            const dx = h.x - a.x;
+            const dy = h.y - a.y;
+            const len = Math.hypot(dx, dy);
+            out.rootX = a.x;
+            out.rootY = a.y;
+            out.tipX = h.x;
+            out.tipY = h.y;
+            out.dirX = len > 0.001 ? dx / len : Math.cos(item.angle || 0);
+            out.dirY = len > 0.001 ? dy / len : Math.sin(item.angle || 0);
+            out.length = len;
+            out.radius = item.chain.headBody.circleRadius || item.radius || 13.5;
+            return out;
+        }
+        const len = Math.max(12, item.worldLength || item.baseWorldLength || 72);
+        const ang = item.angle || 0;
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+        const rx = item.rootX !== undefined ? item.rootX : item.x;
+        const ry = item.rootY !== undefined ? item.rootY : item.y;
+        out.rootX = rx;
+        out.rootY = ry;
+        out.tipX = rx + ux * len;
+        out.tipY = ry + uy * len;
+        out.dirX = ux;
+        out.dirY = uy;
+        out.length = len;
+        out.radius = item.radius || 8;
+        return out;
+    }
+
+    /**
+     * Base WeaponItem extending GrabbableItem with level-scaled proportions,
+     * durability, stamina costs, and combat archetype modifiers.
+     */
+    class WeaponItem extends GrabbableItem {
+        constructor(x = 0, y = 0, archetypeId = 'sword') {
+            const arch = WEAPON_ARCHETYPES[archetypeId] || WEAPON_ARCHETYPES.sword;
+            super(x, y, {
+                typeId: arch.id,
+                category: arch.category,
+                baseRadius: arch.baseRadius,
+                isWeapon: true,
+                isTrident: arch.id === 'trident',
+                isJavelin: arch.id === 'javelin',
+                scalesWithLevel: true,
+                mass: arch.mass
+            });
+            this.archetype = arch;
+            this.weaponType = arch.id;
+            this.label = arch.label;
+            this.physicsMode = arch.physicsMode;
+            this.lengthRatio = arch.lengthRatio;
+            this.baseWorldLength = DEFAULT_WHALE_BODY_LENGTH * this.lengthRatio;
+            this.worldLength = this.baseWorldLength;
+            this.rootX = x - this.worldLength * 0.5;
+            this.rootY = y;
+            this.tipX = x + this.worldLength * 0.5;
+            this.tipY = y;
+
+            this.maxDurability = arch.maxDurability;
+            this.durability = arch.maxDurability;
+            this.isBroken = false;
+
+            this.staminaCostPerSec = arch.staminaCostPerSec;
+            this.strikeStaminaCost = arch.strikeStaminaCost;
+            this.clashStaminaCost = arch.clashStaminaCost;
+            this.throwStaminaCost = arch.throwStaminaCost;
+
+            this.turnMultiplier = arch.turnMultiplier;
+            this.mobilityMultiplier = arch.mobilityMultiplier;
+            this.rotationalForceMult = arch.rotationalForceMult;
+            this.knockbackMult = arch.knockbackMult;
+            this.concussiveMult = arch.concussiveMult;
+            this.clashForceMult = arch.clashForceMult;
+
+            this.baseDamage = arch.baseDamage;
+            this.slashBaseDamage = arch.slashBaseDamage;
+            this.slashMaxDamage = arch.slashMaxDamage;
+            this.stabBaseDamage = arch.stabBaseDamage;
+            this.stabDmgMin = (typeof arch.stabDmgMin === 'number') ? arch.stabDmgMin : arch.stabBaseDamage;
+            this.stabDmgMax = (typeof arch.stabDmgMax === 'number') ? arch.stabDmgMax : arch.stabBaseDamage;
+            this.clashDmgMin = (typeof arch.clashDmgMin === 'number') ? arch.clashDmgMin : 20;
+            this.clashDmgMax = (typeof arch.clashDmgMax === 'number') ? arch.clashDmgMax : 50;
+            this.slashDmgMin = (typeof arch.slashDmgMin === 'number') ? arch.slashDmgMin : arch.slashBaseDamage;
+            this.slashDmgMax = (typeof arch.slashDmgMax === 'number') ? arch.slashDmgMax : arch.slashMaxDamage;
+            this.hitDmgMin = (typeof arch.hitDmgMin === 'number') ? arch.hitDmgMin : arch.baseDamage;
+            this.hitDmgMax = (typeof arch.hitDmgMax === 'number') ? arch.hitDmgMax : arch.baseDamage;
+            this.slashNeighborMult = (typeof arch.slashNeighborMult === 'number') ? arch.slashNeighborMult : 0.5;
+            this.maxDirectSegments = (typeof arch.maxDirectSegments === 'number') ? arch.maxDirectSegments : 2;
+            this.splashFirstMult = (typeof arch.splashFirstMult === 'number') ? arch.splashFirstMult : 0.25;
+            this.splashSecondMult = (typeof arch.splashSecondMult === 'number') ? arch.splashSecondMult : 0.125;
+            this.maxAffectedSegments = (typeof arch.maxAffectedSegments === 'number') ? arch.maxAffectedSegments : 3;
+            this.secondaryMult = (typeof arch.secondaryMult === 'number') ? arch.secondaryMult : (1 / 3);
+            this.sliceClipMin = (typeof arch.sliceClipMin === 'number') ? arch.sliceClipMin : (1 / 6);
+            this.sliceClipMax = (typeof arch.sliceClipMax === 'number') ? arch.sliceClipMax : (1 / 2);
+            this.stabSpeedMin = (typeof arch.stabSpeedMin === 'number') ? arch.stabSpeedMin : (arch.impaleSpeedThreshold || 190);
+            this.stabSpeedMax = (typeof arch.stabSpeedMax === 'number') ? arch.stabSpeedMax : 680;
+            this.clashSpeedMin = (typeof arch.clashSpeedMin === 'number') ? arch.clashSpeedMin : (arch.minStrikeSpeed || 70);
+            this.clashSpeedMax = (typeof arch.clashSpeedMax === 'number') ? arch.clashSpeedMax : 520;
+            this.slashSpeedMin = (typeof arch.slashSpeedMin === 'number') ? arch.slashSpeedMin : (arch.minStrikeSpeed || 110);
+            this.slashSpeedMax = (typeof arch.slashSpeedMax === 'number') ? arch.slashSpeedMax : 680;
+            this.hitSpeedMin = (typeof arch.hitSpeedMin === 'number') ? arch.hitSpeedMin : (arch.minStrikeSpeed || 95);
+            this.hitSpeedMax = (typeof arch.hitSpeedMax === 'number') ? arch.hitSpeedMax : 680;
+            this.sliceMinSpeed = (typeof arch.sliceMinSpeed === 'number') ? arch.sliceMinSpeed : 110;
+            this.sliceMinStrength = (typeof arch.sliceMinStrength === 'number') ? arch.sliceMinStrength : 0.0;
+            this.sliceDurationMin = (typeof arch.sliceDurationMin === 'number') ? arch.sliceDurationMin : 0.08;
+            this.sliceDurationMax = (typeof arch.sliceDurationMax === 'number') ? arch.sliceDurationMax : 0.18;
+            this.impaleSpeedThreshold = arch.impaleSpeedThreshold;
+            this.minStrikeSpeed = arch.minStrikeSpeed;
+
+            this.armorDamageMult = arch.armorDamageMult;
+            this.shieldDamageMult = arch.shieldDamageMult;
+            this.weaponBreakMult = arch.weaponBreakMult;
+            this.armorBreakMult = arch.armorBreakMult;
+            this.shieldBreakMult = arch.shieldBreakMult;
+            this.stabDamageMult = arch.stabDamageMult;
+
+            this.canImpale = arch.canImpale;
+            this.impaleKillsUnarmored = arch.impaleKillsUnarmored;
+            this.canSlash = arch.canSlash;
+            this.canSliceExposed = arch.canSliceExposed;
+            this.canBashHeadOn = arch.canBashHeadOn;
+            this.canBypassShieldOnFlank = arch.canBypassShieldOnFlank;
+            this.shieldBypassArcDot = arch.shieldBypassArcDot || 0.42;
+            this.aoeRadius = arch.aoeRadius || 0;
+            this.multiSegmentHits = Boolean(arch.multiSegmentHits);
+            this.flipperSpringK = arch.flipperSpringK || 900;
+            this.flipperDampingK = arch.flipperDampingK || 46;
+            this.gripRatio = (typeof arch.gripRatio === 'number') ? arch.gripRatio : 0.18;
+            this.comRatio = (typeof arch.comRatio === 'number') ? arch.comRatio : 0.45;
+            this.holdOutwardAngle = (typeof arch.holdOutwardAngle === 'number') ? arch.holdOutwardAngle : 0.52;
+            this.swingInertia = arch.swingInertia || 0.75;
+            this.inertia = (typeof arch.inertia === 'number') ? arch.inertia : Math.max(0.4, this.swingInertia);
+            this.swingTorque = (typeof arch.swingTorque === 'number') ? arch.swingTorque : 26.0;
+            this.maxAngularVel = (typeof arch.maxAngularVel === 'number') ? arch.maxAngularVel : (arch.maxSwingAngVel || 12.5);
+            this.angularDamping = (typeof arch.angularDamping === 'number') ? arch.angularDamping : 4.0;
+            this.clashRestitution = (typeof arch.clashRestitution === 'number') ? arch.clashRestitution : 0.18;
+            this.followThroughCarry = (typeof arch.followThroughCarry === 'number') ? arch.followThroughCarry : 0.35;
+            this.armTorqueK = arch.armTorqueK || 80;
+            this.armLinDamp = arch.armLinDamp || 9.0;
+            this.armWaterDrag = arch.armWaterDrag || 2.0;
+            this.maxArmAngVel = arch.maxArmAngVel || 12.0;
+            this.whaleRecoilScale = arch.whaleRecoilScale || 0.25;
+            this.wristSpringK = arch.wristSpringK || 92;
+            this.wristDampK = arch.wristDampK || 9.5;
+            this.wristWaterDrag = arch.wristWaterDrag || 1.8;
+            // Two-stage compliant wrist slack state (weapon-in-flipper pivot)
+            this.wristSlackAngle = 0;
+            this.wristSlackVel = 0;
+            this.wristPressure = 0;
+            this.wristMaxSlackRad = (typeof arch.wristMaxSlackRad === 'number')
+                ? arch.wristMaxSlackRad
+                : ((arch.category === 'trident' || arch.category === 'javelin') ? 1.22 : (arch.id === 'mace' ? 0.95 : 1.05));
+            this.wristGripStiffness = (typeof arch.wristGripStiffness === 'number')
+                ? arch.wristGripStiffness
+                : (arch.id === 'axe' ? 196 : (arch.id === 'mace' ? 169 : (arch.id === 'trident' ? 361 : (arch.id === 'javelin' ? 576 : 484))));
+            this.wristGripDamping = (typeof arch.wristGripDamping === 'number')
+                ? arch.wristGripDamping
+                : (2.0 * Math.sqrt(this.wristGripStiffness));
+            this.wristPressureDecay = (typeof arch.wristPressureDecay === 'number')
+                ? arch.wristPressureDecay
+                : 14.0;
+            this._baseGripWorldAngle = this.angle;
+            this._prevBaseSwingAngle = this.angle;
+            this._wristSlackHoldTimer = 0;
+            this._wristLastTauSign = 0;
+            this.clashRecoilTimer = 0;
+            this.clashRecoilDuration = 0.11;
+            this._wristSlackFromClash = false;
+            this._lastKnockbackWasDynamic = false;
+            this.maxSwingAngVel = arch.maxSwingAngVel || 14.0;
+            this.gripAccelScale = (typeof arch.gripAccelScale === 'number') ? arch.gripAccelScale : 0.004;
+            this.headDragScale = (typeof arch.headDragScale === 'number') ? arch.headDragScale : 0.010;
+            this.swingAngle = this.angle;
+            this.swingAngVel = 0;
+            this._prevSwingAngVel = 0;
+            this.inertiaLinPullScale = (typeof arch.inertiaLinPullScale === 'number') ? arch.inertiaLinPullScale : 0;
+            this.inertiaBodySpinScale = (typeof arch.inertiaBodySpinScale === 'number') ? arch.inertiaBodySpinScale : 0;
+            this.bodyPullFactor = (typeof arch.bodyPullFactor === 'number') ? arch.bodyPullFactor : 0.30;
+            this._lastSwingTau = 0;
+            this._lastSwingDeltaL = 0;
+            this._pendingBodyPullTau = 0;
+            this._prevGripX = x;
+            this._prevGripY = y;
+            this._prevGripVx = 0;
+            this._prevGripVy = 0;
+            this._gripRelVx = 0;
+            this._gripRelVy = 0;
+            this._isCockBackAimActive = false;
+            this._cockBackBlend = 0;
+            this._smoothedCbTargetAng = null;
+            this._cbCursorGripFade = 0;
+            this._hasSwingInit = false;
+
+            this.prevTipX = this.tipX;
+            this.prevTipY = this.tipY;
+            this.tipVx = 0;
+            this.tipVy = 0;
+            this.tipSpeed = 0;
+            this._hitPairCooldowns = new WeakMap();
+            this._globalTimeAtHit = 0;
+            // Sword slice clip-through state (mirrors tuskImpaleState pattern, zero per-frame allocations)
+            this.activeSliceTarget = null;
+            this.activeSliceSegments = [];
+            this.sliceClipFraction = 0;
+            this.sliceTimer = 0;
+            this.sliceDuration = 0;
+            this.sliceEntryX = 0;
+            this.sliceEntryY = 0;
+            this.sliceNormalX = 0;
+            this.sliceNormalY = 0;
+        }
+
+        /**
+         * Enters the sword slice clip-through state for specific hurt bare-flesh segments.
+         * Suppresses solid-wall deflection on those segments up to sliceClipFraction while active.
+         */
+        startSlice(victim, segIndices, segCount, clipFraction, duration, hitX, hitY, nx, ny) {
+            if (!victim || victim.isDead || !victim.nodes || victim.nodes.length === 0 || !segIndices || segCount <= 0) {
+                return false;
+            }
+            const cMin = (typeof this.sliceClipMin === 'number') ? this.sliceClipMin : (1 / 6);
+            const cMax = (typeof this.sliceClipMax === 'number') ? this.sliceClipMax : (1 / 2);
+            const clampedClip = Math.max(cMin, Math.min(cMax, (typeof clipFraction === 'number' && Number.isFinite(clipFraction)) ? clipFraction : cMin));
+            const dur = (typeof duration === 'number' && duration > 0) ? duration : 0.12;
+            const totalNodes = victim.nodes.length;
+
+            this.activeSliceTarget = victim;
+            this.activeSliceSegments.length = 0;
+            for (let i = 0; i < segCount; i++) {
+                const idx = segIndices[i] | 0;
+                if (idx >= 0 && idx < totalNodes) {
+                    let dup = false;
+                    for (let j = 0; j < this.activeSliceSegments.length; j++) {
+                        if (this.activeSliceSegments[j] === idx) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) this.activeSliceSegments.push(idx);
+                }
+            }
+            if (this.activeSliceSegments.length === 0) {
+                this.clearSlice();
+                return false;
+            }
+            this.sliceClipFraction = clampedClip;
+            this.sliceTimer = dur;
+            this.sliceDuration = dur;
+            this.sliceEntryX = (typeof hitX === 'number' && Number.isFinite(hitX)) ? hitX : this.tipX;
+            this.sliceEntryY = (typeof hitY === 'number' && Number.isFinite(hitY)) ? hitY : this.tipY;
+            this.sliceNormalX = (typeof nx === 'number' && Number.isFinite(nx)) ? nx : 0;
+            this.sliceNormalY = (typeof ny === 'number' && Number.isFinite(ny)) ? ny : 0;
+            return true;
+        }
+
+        /**
+         * Releases any active sword slice clip-through state without allocating.
+         */
+        clearSlice() {
+            this.activeSliceTarget = null;
+            if (this.activeSliceSegments) {
+                this.activeSliceSegments.length = 0;
+            }
+            this.sliceClipFraction = 0;
+            this.sliceTimer = 0;
+            this.sliceDuration = 0;
+            this.sliceEntryX = 0;
+            this.sliceEntryY = 0;
+            this.sliceNormalX = 0;
+            this.sliceNormalY = 0;
+        }
+
+        /**
+         * Checks whether this weapon is actively slicing a specific victim segment.
+         */
+        isSlicingSegment(victim, segIndex) {
+            if (this.sliceTimer <= 0 || this.activeSliceTarget !== victim || !this.activeSliceSegments) return false;
+            const segs = this.activeSliceSegments;
+            for (let i = 0; i < segs.length; i++) {
+                if (segs[i] === segIndex) return true;
+            }
+            return false;
+        }
+
+        /**
+         * Advances active sword slice timer and clears cleanly on expiration, invalid target, or exit past segment bounds.
+         */
+        _updateSliceState(dt) {
+            if (this.sliceTimer <= 0 || !this.activeSliceTarget) return;
+            const target = this.activeSliceTarget;
+            if (this.isDead || this.state !== 'held' || target.isDead || !target.nodes || target.nodes.length === 0) {
+                this.clearSlice();
+                return;
+            }
+            this.sliceTimer -= dt;
+            if (this.sliceTimer <= 0) {
+                this.clearSlice();
+                return;
+            }
+            // Check if blade segment completely cleared all sliced segment bounds (with small exit margin)
+            const segs = this.activeSliceSegments;
+            const nodes = target.nodes;
+            const bladeR = Math.max(6, this.radius || 7.5);
+            const r1x = this.rootX;
+            const r1y = this.rootY;
+            const dx = this.tipX - r1x;
+            const dy = this.tipY - r1y;
+            const segLenSq = dx * dx + dy * dy;
+            let anyNear = false;
+            for (let i = 0; i < segs.length; i++) {
+                const idx = segs[i];
+                if (idx < 0 || idx >= nodes.length) continue;
+                const nd = nodes[idx];
+                const padR = (nd.radius || 14) + bladeR + 10;
+                let t = 0;
+                if (segLenSq > 1e-6) {
+                    t = ((nd.x - r1x) * dx + (nd.y - r1y) * dy) / segLenSq;
+                    if (t < 0) t = 0;
+                    else if (t > 1) t = 1;
+                }
+                const cx = r1x + dx * t;
+                const cy = r1y + dy * t;
+                const ex = nd.x - cx;
+                const ey = nd.y - cy;
+                if (ex * ex + ey * ey <= padR * padR) {
+                    anyNear = true;
+                    break;
+                }
+            }
+            if (!anyNear) {
+                this.clearSlice();
+            }
+        }
+
+        canHitTarget(target, cooldownSec = 0.28) {
+            if (!target) return false;
+            const last = this._hitPairCooldowns.get(target);
+            if (last !== undefined && (_globalItemTime - last) < cooldownSec) return false;
+            return true;
+        }
+
+        recordHitTarget(target) {
+            if (!target) return;
+            this._hitPairCooldowns.set(target, _globalItemTime);
+        }
+
+        syncScaleToWielder(whale) {
+            const sc = super.syncScaleToWielder(whale);
+            const bodyLen = getWhaleBodyLength(whale);
+            this.baseWorldLength = DEFAULT_WHALE_BODY_LENGTH * this.lengthRatio;
+            this.worldLength = bodyLen * this.lengthRatio;
+            this.radius = (this.baseRadius || 8) * sc;
+            return sc;
+        }
+
+        applyDurabilityDamage(amount) {
+            if (this.isBroken || !(amount > 0)) return false;
+            this.durability = Math.max(0, this.durability - amount);
+            if (this.durability <= 0) {
+                this.breakWeapon();
+                return true;
+            }
+            return false;
+        }
+
+        breakWeapon() {
+            if (this.isBroken) return;
+            this.isBroken = true;
+            this.durability = 0;
+            this.clearSlice();
+            if (this.carrier) {
+                this.drop((this.carrier.vx || 0) * -0.25, (this.carrier.vy || 0) * -0.25);
+            }
+            this.isDead = true;
+            if (typeof GameEvents !== 'undefined') {
+                GameEvents.emit('weapon:broken', { weapon: this, weaponType: this.weaponType });
+            }
+        }
+
+        getSegmentLine(outObj) {
+            return getWeaponSegmentLine(this, outObj);
+        }
+
+        _computeBodyAngleAtFlipper(whale) {
+            if (!whale) return 0;
+            if (whale.nodes && whale.nodes.length >= 2) {
+                const count = whale.nodes.length;
+                const segIdx = (typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2;
+                const nodeIdx = Math.min(count - 1, Math.max(0, segIdx));
+                const fNode = whale.nodes[nodeIdx];
+                const headNode = whale.nodes[0];
+                const dx = headNode.x - fNode.x;
+                const dy = headNode.y - fNode.y;
+                if (dx * dx + dy * dy > 0.0001) return Math.atan2(dy, dx);
+            }
+            return whale.angle || 0;
+        }
+
+        _isArmActiveForCarrier(whale) {
+            if (!whale || !whale.isWeaponActive || whale.isShieldRaised) return false;
+            const side = this.attachedFlipper || 'right';
+            if (side === 'left' && whale.isLeftWeaponActive !== undefined) return Boolean(whale.isLeftWeaponActive);
+            if (side === 'right' && whale.isRightWeaponActive !== undefined) return Boolean(whale.isRightWeaponActive);
+            return true;
+        }
+
+        _computeCursorAimAngle(whale, gx, gy, fallbackAngle) {
+            const maxRear = (typeof Narwhal !== 'undefined' && Number.isFinite(Narwhal.MAX_REAR_FLIPPER_ARC_RAD))
+                ? Narwhal.MAX_REAR_FLIPPER_ARC_RAD
+                : 2.40;
+            const faceAngle = whale ? this._computeBodyAngleAtFlipper(whale) : fallbackAngle;
+            const TWO_PI = Math.PI * 2;
+            let rawCursorAngle = null;
+            if (whale && whale.weaponCursorWorldX !== null && whale.weaponCursorWorldX !== undefined && whale.weaponCursorWorldY !== null && whale.weaponCursorWorldY !== undefined) {
+                const dx = whale.weaponCursorWorldX - gx;
+                const dy = whale.weaponCursorWorldY - gy;
+                if (dx * dx + dy * dy > 1.0) rawCursorAngle = Math.atan2(dy, dx);
+            } else if (whale && whale.hasWeaponAimDir) {
+                const ax = whale.weaponAimDirX || 0;
+                const ay = whale.weaponAimDirY || 0;
+                if (ax * ax + ay * ay > 0.0025) rawCursorAngle = Math.atan2(ay, ax);
+            }
+            if (rawCursorAngle === null) return fallbackAngle;
+            let deltaCursor = rawCursorAngle - faceAngle;
+            while (deltaCursor > Math.PI) deltaCursor -= TWO_PI;
+            while (deltaCursor < -Math.PI) deltaCursor += TWO_PI;
+            if (Math.abs(deltaCursor) > maxRear) {
+                // Cursor is in the red dashed invalid wedge behind the tail:
+                // nullify aim input and default straight along the face heading.
+                return faceAngle;
+            }
+            return rawCursorAngle;
+        }
+
+        _stepWristInertia(targetWorldAng, gripVx, gripVy, gripAx, gripAy, dt) {
+            const safeDt = (dt > 0.0001) ? Math.min(0.05, dt) : 0.016;
+            const subSteps = Math.max(1, Math.ceil(safeDt / 0.008));
+            const subDt = safeDt / subSteps;
+            const rawInertia = Math.max(0.35, Number(this.inertia) || Number(this.swingInertia) || 1.1);
+            const massFavor = (this.carrier) ? Math.max(0.8, getEquipmentCombatMassFavor(this.carrier)) : 1.0;
+            // Higher-level wielder handles weapon inertia more authoritatively; level 1 => exact rawInertia
+            const iEff = rawInertia / Math.max(0.85, 0.55 + 0.45 * massFavor);
+            const pressure = Math.max(0, Math.min(1.0, Number(this.wristPressure) || 0));
+            let recoilRecScale = 1.0;
+            if ((this.clashRecoilTimer || 0) > 0) {
+                const recDur = Math.max(0.01, Number(this.clashRecoilDuration) || 0.11);
+                const recT = Math.max(0, Math.min(1.0, 1.0 - this.clashRecoilTimer / recDur));
+                recoilRecScale = 0.2 + 0.8 * recT;
+            }
+            const gripRecoveryScale = (1.0 + (0.08 - 1.0) * pressure) * recoilRecScale;
+            const tauMax = Math.max(6.0, (Number(this.swingTorque) || 26.0)) * gripRecoveryScale;
+            const kP = Math.max(40.0, Number(this.wristSpringK) || (tauMax * 4.2)) * gripRecoveryScale;
+            const kD = Math.max(4.0, (Number(this.wristDampK) || (2.0 * Math.sqrt(kP * iEff) * 0.46)));
+            const angDamp = Math.max(0.5, Number(this.angularDamping) || 4.0);
+            const maxV = Math.max(3.0, Number(this.maxAngularVel) || Number(this.maxSwingAngVel) || 12.5);
+            const omegaRef = Math.max(1.5, maxV * 0.45);
+            const leverArm = Math.max(0.05, (this.comRatio !== undefined ? this.comRatio : 0.45) - (this.gripRatio !== undefined ? this.gripRatio : 0.18));
+            const accelScale = (this.gripAccelScale !== undefined) ? this.gripAccelScale : 0.004;
+            const headDragScale = (this.headDragScale !== undefined) ? this.headDragScale : 0.010;
+            const effMass = Math.max(0.6, this.effectiveMass || this.baseMass || 1.0);
+            const clampedAx = Math.max(-2800, Math.min(2800, gripAx || 0));
+            const clampedAy = Math.max(-2800, Math.min(2800, gripAy || 0));
+            const TWO_PI = Math.PI * 2;
+
+            let ang = Number.isFinite(this.swingAngle) ? this.swingAngle : targetWorldAng;
+            let vel = Number.isFinite(this.swingAngVel) ? this.swingAngVel : 0;
+            const startVel = vel;
+            let tauSum = 0;
+
+            // Three-phase torque-driven angular momentum model:
+            // 1) Ease-in windup via bounded muscle torque
+            // 2) Mid-swing momentum buildup via smoothstep(0, omegaRef, |vel|) when accelerating with motion
+            // 3) Smooth deceleration & exponential water drag near target (natural reversal turnaround weight)
+            for (let s = 0; s < subSteps; s++) {
+                let err = targetWorldAng - ang;
+                while (err > Math.PI) err -= TWO_PI;
+                while (err < -Math.PI) err += TWO_PI;
+
+                const perpX = -Math.sin(ang);
+                const perpY = Math.cos(ang);
+                const latGripVel = (gripVx || 0) * perpX + (gripVy || 0) * perpY;
+                const latGripAcc = clampedAx * perpX + clampedAy * perpY;
+                const accelLagTorque = -latGripAcc * leverArm * effMass * accelScale;
+                const velDragTorque = -latGripVel * leverArm * headDragScale;
+
+                let tauDrive = kP * err - kD * vel;
+                if (tauDrive > tauMax) tauDrive = tauMax;
+                else if (tauDrive < -tauMax) tauDrive = -tauMax;
+
+                // Mid-swing momentum buildup when driving in the same direction as existing spin
+                let momentumScale = 1.0;
+                if (err * vel > 0) {
+                    const sNorm = Math.min(1.0, Math.abs(vel) / omegaRef);
+                    const momentumGain = sNorm * sNorm * (3.0 - 2.0 * sNorm);
+                    momentumScale = 0.62 + 0.63 * momentumGain;
+                } else if (Math.abs(vel) < 0.8 && Math.abs(err) > 0.12) {
+                    // Initial breakaway windup feel from near-rest
+                    const sNorm = Math.min(1.0, Math.abs(vel) / omegaRef);
+                    momentumScale = 0.62 + 0.38 * (sNorm * sNorm * (3.0 - 2.0 * sNorm));
+                }
+
+                const netTau = tauDrive * momentumScale + accelLagTorque + velDragTorque;
+                tauSum += netTau;
+                const alpha = netTau / iEff;
+                vel += alpha * subDt;
+
+                // Exponential water drag stronger near target to glide smoothly without snapping
+                const absErr = Math.abs(err);
+                const eNorm = absErr <= 0.05 ? 0 : (absErr >= 0.45 ? 1 : (absErr - 0.05) / 0.40);
+                const nearTarget = 1.0 - (eNorm * eNorm * (3.0 - 2.0 * eNorm));
+                vel *= Math.exp(-angDamp * (0.28 + 0.92 * nearTarget) * subDt);
+
+                if (vel > maxV) vel = maxV;
+                else if (vel < -maxV) vel = -maxV;
+                ang += vel * subDt;
+                while (ang > Math.PI) ang -= TWO_PI;
+                while (ang < -Math.PI) ang += TWO_PI;
+            }
+            const tauSwing = tauSum / subSteps;
+            const deltaL = iEff * (vel - startVel);
+            const pullFactor = Math.max(0, Number(this.bodyPullFactor) || 0);
+            const I_REF_BODY = 1827.0;
+            const pullTauMax = 65.0 * I_REF_BODY;
+            // Follow-through pull: active swing torque + angular momentum carry (I_w * omega_w)
+            let tauPull = pullFactor * (iEff * tauSwing * 220.0 + iEff * vel * 5000.0);
+            if (tauPull > pullTauMax) tauPull = pullTauMax;
+            else if (tauPull < -pullTauMax) tauPull = -pullTauMax;
+            this._lastSwingTau = tauSwing;
+            this._lastSwingDeltaL = deltaL;
+            this._pendingBodyPullTau = tauPull;
+            this.swingAngle = ang;
+            this.swingAngVel = vel;
+            return ang;
+        }
+
+        /**
+         * Applies a clash rotational velocity impulse through damped angular integration (wristSlackVel)
+         * instead of overwriting wristSlackAngle in a single frame. Preserves player swing direction
+         * while briefly softening recovery torque via clashRecoilTimer (~0.08-0.14s).
+         */
+        applyAngularImpulse(dOmega, options) {
+            if (!Number.isFinite(dOmega) || Math.abs(dOmega) < 1e-5) return 0;
+            const rawI = Math.max(0.35, Number(this.inertia) || Number(this.swingInertia) || 1.1);
+            const maxClashDOmega = Math.max(6.0, Math.min(18.0, 16.0 / Math.sqrt(rawI)));
+            const clampedStep = Math.max(-maxClashDOmega, Math.min(maxClashDOmega, dOmega));
+            const maxSlackVel = Math.max(8.0, (Number(this.maxAngularVel) || Number(this.maxSwingAngVel) || 14.0) * 1.25);
+
+            const prevSlackVel = Number.isFinite(this.wristSlackVel) ? this.wristSlackVel : 0;
+            const nextSlackVel = Math.max(-maxSlackVel, Math.min(maxSlackVel, prevSlackVel + clampedStep));
+            this.wristSlackVel = nextSlackVel;
+
+            // Only cancel the weapon swing velocity component driving INTO the contact; never wipe swing state
+            const curSwing = Number.isFinite(this.swingAngVel) ? this.swingAngVel : 0;
+            if (curSwing * clampedStep < 0) {
+                const rem = (Math.abs(clampedStep) >= Math.abs(curSwing)) ? 0 : (curSwing + clampedStep);
+                this.swingAngVel = rem;
+                this._prevSwingAngVel = rem;
+            }
+
+            const impNorm = Math.min(1.0, Math.abs(clampedStep) / Math.max(1.0, maxClashDOmega));
+            const recoilDur = 0.08 + 0.06 * impNorm;
+            if ((this.clashRecoilTimer || 0) <= 0 || recoilDur > (this.clashRecoilDuration || 0.11)) {
+                this.clashRecoilDuration = recoilDur;
+            }
+            this.clashRecoilTimer = Math.max(this.clashRecoilTimer || 0, recoilDur);
+            this._wristSlackHoldTimer = 0;
+            this._wristSlackFromClash = true;
+            this._lastKnockbackWasDynamic = !(options && options.isStatic);
+            return nextSlackVel - prevSlackVel;
+        }
+
+        _stepWristSlackRecovery(dt) {
+            const safeDt = (dt > 0.0001) ? Math.min(0.05, dt) : 0.016;
+            let slack = Number.isFinite(this.wristSlackAngle) ? this.wristSlackAngle : 0;
+            let vel = Number.isFinite(this.wristSlackVel) ? this.wristSlackVel : 0;
+            let pressure = Math.max(0, Math.min(1.0, Number(this.wristPressure) || 0));
+            let holdT = Math.max(0, Number(this._wristSlackHoldTimer) || 0);
+            let recoilT = Math.max(0, Number(this.clashRecoilTimer) || 0);
+            const recoilDur = Math.max(0.01, Number(this.clashRecoilDuration) || 0.11);
+            const maxSlack = Math.max(0.2, Number(this.wristMaxSlackRad) || 1.05);
+            const baseK = Math.max(40, Number(this.wristGripStiffness) || 361);
+            const baseD = Math.max(6, Number(this.wristGripDamping) || (2.0 * Math.sqrt(baseK)));
+            const decayK = Math.max(1.0, Number(this.wristPressureDecay) || 14.0);
+
+            if (recoilT > 0) {
+                recoilT = Math.max(0, recoilT - safeDt);
+                this.clashRecoilTimer = recoilT;
+            }
+            if (holdT > 0) {
+                holdT = Math.max(0, holdT - safeDt);
+                this._wristSlackHoldTimer = holdT;
+            }
+
+            if (holdT <= 0 && recoilT <= 0 && pressure <= 0.0005 && Math.abs(slack) <= 0.0005 && Math.abs(vel) <= 0.0005) {
+                this.wristPressure = 0;
+                this.wristSlackAngle = 0;
+                this.wristSlackVel = 0;
+                this._wristLastTauSign = 0;
+                this._wristSlackFromClash = false;
+                return 0;
+            }
+
+            // While actively pinned/sliding along a contact skin, bleed off bounce velocity and
+            // hold the current tucked angle steady instead of pumping into the wall every frame.
+            if (holdT > 0) {
+                vel *= Math.exp(-32.0 * safeDt);
+                this.wristSlackVel = Math.abs(vel) < 0.002 ? 0 : vel;
+                this.wristPressure = Math.max(pressure, 0.85);
+                return slack;
+            }
+
+            const subSteps = Math.max(1, Math.ceil(safeDt / 0.005));
+            const subDt = safeDt / subSteps;
+            const decayStep = Math.exp(-decayK * subDt);
+            const fromClash = Boolean(this._wristSlackFromClash);
+            const hydroDragStep = fromClash ? Math.exp(-5.0 * subDt) : 1.0;
+            for (let s = 0; s < subSteps; s++) {
+                pressure *= decayStep;
+                const recT = recoilT > 0 ? Math.max(0, Math.min(1.0, 1.0 - recoilT / recoilDur)) : 1.0;
+                const recoilScale = 0.2 + 0.8 * recT;
+                const gripRecoveryScale = (1.0 + (0.04 - 1.0) * pressure) * recoilScale;
+                const kEff = baseK * gripRecoveryScale;
+                // Maintain at least critical damping as recovery stiffness scales down under pressure/recoil
+                const dEff = Math.max(baseD * (0.65 + 0.35 * gripRecoveryScale), 2.15 * Math.sqrt(kEff));
+                const acc = -kEff * slack - dEff * vel;
+                vel = (vel + acc * subDt) * hydroDragStep;
+                slack += vel * subDt;
+                if (slack > maxSlack) {
+                    slack = maxSlack;
+                    if (vel > 0) vel = 0;
+                } else if (slack < -maxSlack) {
+                    slack = -maxSlack;
+                    if (vel < 0) vel = 0;
+                }
+            }
+            if (pressure < 0.001) pressure = 0;
+            if (pressure === 0 && recoilT <= 0 && Math.abs(slack) < 0.0005 && Math.abs(vel) < 0.002) {
+                slack = 0;
+                vel = 0;
+                this._wristLastTauSign = 0;
+                this._wristSlackFromClash = false;
+            }
+            this.wristPressure = pressure;
+            this.wristSlackAngle = slack;
+            this.wristSlackVel = vel;
+            return slack;
+        }
+
+        /**
+         * Rapidly clears obstacle hold/pressure when pulling away from or sliding along a wall.
+         */
+        releaseObstacleContactHold(decayFactor = 0.25) {
+            const d = Math.max(0, Math.min(1.0, Number(decayFactor)));
+            this._wristSlackHoldTimer = 0;
+            this.wristPressure = (this.wristPressure || 0) * d;
+            if (this.wristPressure < 0.02) {
+                this.wristPressure = 0;
+                this._wristLastTauSign = 0;
+            }
+        }
+
+        /**
+         * Clamps a held rigid weapon's world angle against the symmetrical rear flipper boundary
+         * (MAX_REAR_FLIPPER_ARC_RAD from nose). Transfers blocked dynamic knockback angular velocity
+         * into rotating the wielder's body instead of folding the weapon backward into the tail.
+         */
+        _clampWeaponRearArc(whale, bodyAng, candWorldAng, safeDt) {
+            if (this.isFlail || !whale) return candWorldAng;
+            const maxRear = (typeof Narwhal !== 'undefined' && Number.isFinite(Narwhal.MAX_REAR_FLIPPER_ARC_RAD))
+                ? Narwhal.MAX_REAR_FLIPPER_ARC_RAD
+                : 2.40;
+            const sideSign = (this.attachedFlipper === 'left') ? -1 : 1;
+            const TWO_PI = Math.PI * 2;
+            const baseAng = Number.isFinite(this._baseGripWorldAngle) ? this._baseGripWorldAngle : candWorldAng;
+            let baseRel = baseAng - bodyAng;
+            while (baseRel > Math.PI) baseRel -= TWO_PI;
+            while (baseRel < -Math.PI) baseRel += TWO_PI;
+            let deltaFromBase = candWorldAng - baseAng;
+            while (deltaFromBase > Math.PI) deltaFromBase -= TWO_PI;
+            while (deltaFromBase < -Math.PI) deltaFromBase += TWO_PI;
+            let rel = candWorldAng - bodyAng;
+            while (rel > Math.PI) rel -= TWO_PI;
+            while (rel < -Math.PI) rel += TWO_PI;
+            const signedRel = sideSign * (baseRel + deltaFromBase);
+
+            let clamped = false;
+            let pushDir = 0;
+            let targetRel = rel;
+            if (signedRel > maxRear && sideSign * deltaFromBase >= -0.001) {
+                clamped = true;
+                pushDir = sideSign;
+                targetRel = sideSign * maxRear;
+            } else if (Math.abs(rel) > maxRear) {
+                clamped = true;
+                pushDir = rel >= 0 ? 1 : -1;
+                targetRel = pushDir * maxRear;
+            }
+            if (!clamped) return candWorldAng;
+
+            let clampedWorldAng = bodyAng + targetRel;
+            while (clampedWorldAng > Math.PI) clampedWorldAng -= TWO_PI;
+            while (clampedWorldAng < -Math.PI) clampedWorldAng += TWO_PI;
+
+            // Keep wristSlackAngle consistent with the clamped boundary so hidden overflow doesn't linger
+            let angCorrection = clampedWorldAng - candWorldAng;
+            while (angCorrection > Math.PI) angCorrection -= TWO_PI;
+            while (angCorrection < -Math.PI) angCorrection += TWO_PI;
+            const curSlack = Number.isFinite(this.wristSlackAngle) ? this.wristSlackAngle : 0;
+            const maxSlack = Math.max(0.2, Number(this.wristMaxSlackRad) || 1.05);
+            this.wristSlackAngle = Math.max(-maxSlack, Math.min(maxSlack, curSlack + angCorrection));
+
+            const curSlackVel = Number.isFinite(this.wristSlackVel) ? this.wristSlackVel : 0;
+            const omegaOverflow = (curSlackVel * pushDir > 0) ? Math.abs(curSlackVel) : 0;
+            if (curSlackVel * pushDir > 0) {
+                this.wristSlackVel = 0;
+            }
+            const curSwingVel = Number.isFinite(this.swingAngVel) ? this.swingAngVel : 0;
+            if (curSwingVel * pushDir > 0) {
+                this.swingAngVel = 0;
+            }
+
+            const hasKnockbackMomentum = Boolean(this._wristSlackFromClash || this._lastKnockbackWasDynamic || (this.clashRecoilTimer || 0) > 0);
+            if (omegaOverflow > 0.05 && hasKnockbackMomentum && !whale.isMothership && typeof whale.applyBodyTorque === 'function') {
+                const wLen = Math.max(12, this.worldLength || this.baseWorldLength || 72);
+                const wIn = Math.max(0.35, Number(this.inertia) || Number(this.swingInertia) || 1.1);
+                const iWepPhys = Math.max(280, wIn * (wLen * 0.48) * (wLen * 0.48));
+                const kTransfer = 0.55;
+                const dtStep = (safeDt > 0.0001 && safeDt <= 0.05) ? safeDt : 0.016;
+                let tauOverflow = (pushDir * omegaOverflow * iWepPhys * kTransfer) / dtStep;
+                if (!this._lastKnockbackWasDynamic) {
+                    const bodyI = (typeof whale.getBodyInertia === 'function') ? whale.getBodyInertia() : 1827;
+                    const maxStaticTau = (0.45 * bodyI) / dtStep;
+                    if (tauOverflow > maxStaticTau) tauOverflow = maxStaticTau;
+                    else if (tauOverflow < -maxStaticTau) tauOverflow = -maxStaticTau;
+                }
+                whale.applyBodyTorque(tauOverflow, dtStep, 12.0, 'knockback');
+            }
+            return clampedWorldAng;
+        }
+
+        /**
+         * Refreshes the resting contact-skin hold without moving the weapon, preventing
+         * bounce-off / pull-back limit-cycle jitter when sliding along an obstacle surface.
+         */
+        holdWristSlackContact(minPressure = 0.88, holdSec = 0.05) {
+            if (this.state !== 'held' || !this.carrier) return;
+            const rawH = (typeof holdSec === 'number' && Number.isFinite(holdSec)) ? holdSec : 0.05;
+            if (rawH <= 0 || (this._isArmActiveForCarrier(this.carrier) && !this.isThrownWeapon)) return;
+            const p = Math.max(0, Math.min(1.0, Number(minPressure) || 0.88));
+            if (p > (this.wristPressure || 0)) this.wristPressure = p;
+            const h = Math.max(0.008, Math.min(0.12, rawH));
+            if (h > (this._wristSlackHoldTimer || 0)) this._wristSlackHoldTimer = h;
+            this.wristSlackVel = 0;
+        }
+
+        /**
+         * Stage A: Pivots a held weapon around its flipper grip point to yield out of contact
+         * penetration along the obstacle/body contour before escalating overflow to the shoulder joint.
+         */
+        applyWristContactDeflection(hitX, hitY, pushNx, pushNy, overlap, approachSpd, pressureOverride, outObj, options) {
+            const out = outObj || _wristSlackOutScratch;
+            out.overflowRatio = 0;
+            out.slackSaturated = false;
+            out.pressure = this.wristPressure || 0;
+            out.appliedDelta = 0;
+            out.overflowDelta = 0;
+            out.tauSign = 0;
+            if (this.state !== 'held' || !this.carrier) return out;
+            const armActive = this._isArmActiveForCarrier(this.carrier) && !this.isThrownWeapon;
+            const pullingAway = Boolean(options && options.pullingAway);
+            const isStatic = Boolean(options && options.isStatic);
+            const optHoldSec = (options && typeof options.holdSec === 'number' && Number.isFinite(options.holdSec))
+                ? options.holdSec
+                : (armActive ? 0 : 0.055);
+            if (isStatic) this._lastKnockbackWasDynamic = false;
+
+            const side = this.attachedFlipper || 'right';
+            const sideSign = (side === 'left') ? -1 : 1;
+            const gx = Number.isFinite(this.x) ? this.x : 0;
+            const gy = Number.isFinite(this.y) ? this.y : 0;
+            const rx = hitX - gx;
+            const ry = hitY - gy;
+            const rLen = Math.hypot(rx, ry);
+            const tau = rx * pushNy - ry * pushNx;
+            const minTau = Math.max(8, rLen * 0.22);
+            // Latch contact polarity for the entire duration of sustained contact so the weapon
+            // can never vault/flip back and forth across a wall normal or corner sample.
+            const prevSign = this._wristLastTauSign || 0;
+            let tauSign;
+            if (prevSign !== 0 && ((this._wristSlackHoldTimer || 0) > 0 || (this.wristPressure || 0) >= 0.12)) {
+                tauSign = prevSign;
+            } else {
+                tauSign = (Math.abs(tau) >= minTau * 0.35) ? (tau >= 0 ? 1 : -1) : sideSign;
+            }
+            const effTau = Math.max(minTau, Math.abs(tau));
+
+            const maxSlack = Math.max(0.2, Number(this.wristMaxSlackRad) || 1.05);
+            const curSlack = Number.isFinite(this.wristSlackAngle) ? this.wristSlackAngle : 0;
+            const safeOverlap = Math.max(0, Number(overlap) || 0);
+            const safeSpd = Math.max(0, Number(approachSpd) || 0);
+
+            // Smooth minimal angular deflection (capped per step to prevent violent angle jumps)
+            const reqMag = Math.min(0.16, safeOverlap > 0.01 ? (safeOverlap / effTau) : 0);
+            const desiredDelta = tauSign * reqMag;
+
+            let nextSlack = curSlack + desiredDelta;
+            let overflowDelta = 0;
+            if (nextSlack > maxSlack) {
+                overflowDelta = nextSlack - maxSlack;
+                nextSlack = maxSlack;
+            } else if (nextSlack < -maxSlack) {
+                overflowDelta = nextSlack + maxSlack;
+                nextSlack = -maxSlack;
+            }
+            const appliedDelta = nextSlack - curSlack;
+
+            // Accumulate normalized contact pressure [0..1] from depth & approach speed
+            const depthLoad = Math.min(1.0, safeOverlap / 8.0);
+            const spdLoad = Math.min(1.0, safeSpd / 240.0);
+            const ovLoad = (typeof pressureOverride === 'number' && Number.isFinite(pressureOverride))
+                ? Math.max(0, Math.min(1.0, pressureOverride))
+                : 0;
+            const addedPressure = Math.max(ovLoad, Math.min(1.0, depthLoad * 0.72 + spdLoad * 0.45 + (safeOverlap > 0.10 ? 0.35 : 0)));
+            const newPressure = Math.max(this.wristPressure || 0, addedPressure);
+
+            this.wristSlackAngle = nextSlack;
+            if (pullingAway) {
+                this._wristSlackHoldTimer = 0;
+                this.wristPressure = Math.min(0.20, (this.wristPressure || 0) * 0.35);
+            } else {
+                this.wristPressure = Math.min(1.0, newPressure);
+                this._wristLastTauSign = tauSign;
+                // Latch a short contact hold only for non-active/idle weapons; active swings never freeze-lock
+                if (safeOverlap > 0.05 && optHoldSec > 0) {
+                    this._wristSlackHoldTimer = Math.max(this._wristSlackHoldTimer || 0, optHoldSec);
+                    this.wristSlackVel = 0;
+                    this.swingAngVel = (this.swingAngVel || 0) * Math.max(0.15, 1.0 - Math.min(0.85, this.wristPressure * 0.72));
+                } else {
+                    if (optHoldSec <= 0) this._wristSlackHoldTimer = 0;
+                    this.wristSlackVel = (this.wristSlackVel || 0) * 0.25;
+                    this.swingAngVel = (this.swingAngVel || 0) * Math.max(0.45, 1.0 - addedPressure * 0.45);
+                }
+            }
+
+            // Immediately sync rigid weapon segment so rendering & downstream checks see the deflected pose
+            const slackSaturated = Math.abs(nextSlack) >= 0.80 * maxSlack;
+            const overflowRatio = Math.min(1.0, Math.abs(overflowDelta) / 0.25 + (slackSaturated ? Math.max(0, (Math.abs(nextSlack) / maxSlack - 0.80) / 0.20) : 0));
+            if (Math.abs(appliedDelta) > 1e-5) {
+                let newAng = (Number.isFinite(this._baseGripWorldAngle) ? this._baseGripWorldAngle : (this.angle || 0)) + nextSlack;
+                while (newAng > Math.PI) newAng -= Math.PI * 2;
+                while (newAng < -Math.PI) newAng += Math.PI * 2;
+                if (!this.isFlail && this.carrier) {
+                    const bodyAng = this._computeBodyAngleAtFlipper(this.carrier);
+                    newAng = this._clampWeaponRearArc(this.carrier, bodyAng, newAng, 0.016);
+                }
+                this.angle = newAng;
+                this.swingAngle = newAng;
+                if (!this.isFlail) {
+                    const ux = Math.cos(newAng);
+                    const uy = Math.sin(newAng);
+                    const len = Math.max(12, this.worldLength || this.baseWorldLength || 72);
+                    const gripOff = len * (this.gripRatio !== undefined ? this.gripRatio : 0.18);
+                    this.rootX = gx - ux * gripOff;
+                    this.rootY = gy - uy * gripOff;
+                    this.tipX = this.rootX + ux * len;
+                    this.tipY = this.rootY + uy * len;
+                }
+            }
+
+            out.overflowRatio = overflowRatio;
+            out.slackSaturated = slackSaturated;
+            out.pressure = this.wristPressure;
+            out.appliedDelta = appliedDelta;
+            out.overflowDelta = overflowDelta;
+            out.tauSign = tauSign;
+            return out;
+        }
+
+        grab(whale, forcedSide) {
+            const ok = super.grab(whale, forcedSide);
+            if (ok && whale) {
+                const side = this.attachedFlipper || 'right';
+                const sideSign = (side === 'left') ? -1 : 1;
+                const bodyAng = this._computeBodyAngleAtFlipper(whale);
+                const restAng = bodyAng + sideSign * (this.holdOutwardAngle || 0.52);
+                const fp = getWhaleFlipperWorldPos(whale, side, _flailAnchorScratch);
+                this.swingAngle = restAng;
+                this.swingAngVel = 0;
+                this.wristSlackAngle = 0;
+                this.wristSlackVel = 0;
+                this.wristPressure = 0;
+                this._wristSlackHoldTimer = 0;
+                this._wristLastTauSign = 0;
+                this.clashRecoilTimer = 0;
+                this.clashRecoilDuration = 0.11;
+                this._wristSlackFromClash = false;
+                this._lastKnockbackWasDynamic = false;
+                this._baseGripWorldAngle = restAng;
+                this._prevBaseSwingAngle = restAng;
+                this._prevGripX = fp.x;
+                this._prevGripY = fp.y;
+                this._prevGripVx = whale.vx || 0;
+                this._prevGripVy = whale.vy || 0;
+                this._hasSwingInit = true;
+            }
+            return ok;
+        }
+
+        _syncWorldSegmentFromCenter() {
+            if (this.isFlail) return;
+            const len = Math.max(12, this.worldLength || this.baseWorldLength || 72);
+            const half = len * 0.5;
+            const ux = Math.cos(this.angle || 0);
+            const uy = Math.sin(this.angle || 0);
+            this.rootX = this.x - ux * half;
+            this.rootY = this.y - uy * half;
+            this.tipX = this.x + ux * half;
+            this.tipY = this.y + uy * half;
+            this.prevTipX = this.tipX;
+            this.prevTipY = this.tipY;
+            this.tipVx = 0;
+            this.tipVy = 0;
+            this.tipSpeed = 0;
+        }
+
+        update(dt) {
+            super.update(dt);
+            if (!this.isDead && this.state === 'idle_world' && !this.isFlail) {
+                this._syncWorldSegmentFromCenter();
+            }
+        }
+
+        drop(impX = 0, impY = 0) {
+            this.clearSlice();
+            this._hasSwingInit = false;
+            this._prevGripVx = 0;
+            this._prevGripVy = 0;
+            this._gripRelVx = 0;
+            this._gripRelVy = 0;
+            this._isCockBackAimActive = false;
+            this._cockBackBlend = 0;
+            this._smoothedCbTargetAng = null;
+            this._cbCursorGripFade = 0;
+            this.wristSlackAngle = 0;
+            this.wristSlackVel = 0;
+            this.wristPressure = 0;
+            this._wristSlackHoldTimer = 0;
+            this._wristLastTauSign = 0;
+            this.clashRecoilTimer = 0;
+            this.clashRecoilDuration = 0.11;
+            this._wristSlackFromClash = false;
+            this._lastKnockbackWasDynamic = false;
+            this.angularVel = (this.swingAngVel || 0) * 0.45;
+            this.swingAngVel = 0;
+            super.drop(impX, impY);
+            if (!this.isFlail) {
+                this._syncWorldSegmentFromCenter();
+            }
+        }
+
+        _updateHeldAttachment(dt) {
+            const c = this.carrier;
+            if (!c || c.isDead || (typeof c.isFlipperSevered === 'function' && c.isFlipperSevered(this.attachedFlipper || 'right'))) {
+                this.drop(0, 0);
+                return;
+            }
+            this.syncScaleToWielder(c);
+            const side = this.attachedFlipper || 'right';
+            const sideSign = (side === 'left') ? -1 : 1;
+            const flipPos = getWhaleFlipperWorldPos(c, side, _flailAnchorScratch);
+            const bodyAng = this._computeBodyAngleAtFlipper(c);
+            const restAng = bodyAng + sideSign * (this.holdOutwardAngle || 0.52);
+            const safeDt = dt > 0.0001 ? dt : 0.016;
+            const armActive = this._isArmActiveForCarrier(c) && !this.isThrownWeapon;
+            const cockBackActive = Boolean(armActive && !this.isFlail
+                && (side === 'left' ? c._leftFlipperCockBackActive : c._rightFlipperCockBackActive));
+            this._isCockBackAimActive = cockBackActive;
+            // Read the smooth, inertia-driven cock-back blend from Narwhal (zero single-frame snapping).
+            if (armActive && !this.isFlail) {
+                const rawBlend = side === 'left' ? c._leftFlipperCockBackBlend : c._rightFlipperCockBackBlend;
+                if (Number.isFinite(rawBlend)) {
+                    this._cockBackBlend = Math.max(0.0, Math.min(1.0, rawBlend));
+                } else {
+                    this._cockBackBlend = Math.max(0.0, (this._cockBackBlend || 0) - safeDt * 4.5);
+                }
+            } else if (!armActive) {
+                this._cockBackBlend = Math.max(0.0, (this._cockBackBlend || 0) - safeDt * 6.0);
+            }
+            // Unified continuous swing + cock-back aiming with boundary smoothing & recovery:
+            // - Outside the cock-back region (cbBlend === 0), weapon rides flipPos.angle across the full swing arc.
+            // - Inside the cock-back region, smooth grip-proximity fade, rear-wedge latch parity, and
+            //   rate-limited angular recovery eliminate twitching near the grip, R_max, or ±135°/137.5° boundaries.
+            const followT = side === 'left' ? (c._leftWepFollowTimer || 0) : (c._rightWepFollowTimer || 0);
+            const TWO_PI_CB = Math.PI * 2;
+            const slotRearNull = (side === 'left') ? Boolean(c.isLeftFlipperAimNull) : Boolean(c.isRightFlipperAimNull);
+            let targetWorldAng = restAng;
+            if (armActive) {
+                const cbBlend = (!this.isFlail) ? (this._cockBackBlend || 0) : 0;
+                if (cbBlend > 0.001 && !this.isFlail) {
+                    let cursorAng = flipPos.angle;
+                    let gripFade = 0;
+                    if (slotRearNull) {
+                        // Match carrier's latched rear-wedge nullification cleanly (no 137.5° vs 0° fighting)
+                        cursorAng = bodyAng;
+                        gripFade = 1.0;
+                    } else if (c.weaponCursorWorldX !== null && c.weaponCursorWorldX !== undefined
+                        && c.weaponCursorWorldY !== null && c.weaponCursorWorldY !== undefined) {
+                        const gdx = c.weaponCursorWorldX - flipPos.x;
+                        const gdy = c.weaponCursorWorldY - flipPos.y;
+                        const gDist = Math.hypot(gdx, gdy);
+                        // Smooth radial fade around the weapon grip (12px -> 44px) stops helicopter-spin jitter
+                        if (gDist > 12.0) {
+                            const fRaw = Math.max(0.0, Math.min(1.0, (gDist - 12.0) / 32.0));
+                            gripFade = fRaw * fRaw * (3.0 - 2.0 * fRaw);
+                            cursorAng = this._computeCursorAimAngle(c, flipPos.x, flipPos.y, bodyAng);
+                        }
+                    } else if (c.hasWeaponAimDir) {
+                        cursorAng = this._computeCursorAimAngle(c, flipPos.x, flipPos.y, bodyAng);
+                        gripFade = 1.0;
+                    }
+                    const effBlend = cbBlend * gripFade;
+                    this._cbCursorGripFade = gripFade;
+                    let rawTarget = flipPos.angle;
+                    if (effBlend >= 0.999) {
+                        rawTarget = cursorAng;
+                    } else if (effBlend > 0.001) {
+                        let dCb = cursorAng - flipPos.angle;
+                        while (dCb > Math.PI) dCb -= TWO_PI_CB;
+                        while (dCb < -Math.PI) dCb += TWO_PI_CB;
+                        rawTarget = flipPos.angle + dCb * effBlend;
+                    }
+                    // Smooth recovery filter: absorbs sudden jumps at boundaries without lagging steady aiming
+                    if (!Number.isFinite(this._smoothedCbTargetAng)) {
+                        this._smoothedCbTargetAng = flipPos.angle;
+                    }
+                    let dSmooth = rawTarget - this._smoothedCbTargetAng;
+                    while (dSmooth > Math.PI) dSmooth -= TWO_PI_CB;
+                    while (dSmooth < -Math.PI) dSmooth += TWO_PI_CB;
+                    // Stronger damping when crossing boundary transition zones (0 < effBlend < 0.95) or on large jumps
+                    const inTransition = (effBlend > 0.005 && effBlend < 0.95) || Math.abs(dSmooth) > 0.35;
+                    const tauFilter = inTransition ? 0.045 : 0.018;
+                    const alphaFilter = 1.0 - Math.exp(-safeDt / tauFilter);
+                    let stepAng = dSmooth * alphaFilter;
+                    const maxStep = (inTransition ? 14.0 : 24.0) * safeDt;
+                    if (stepAng > maxStep) stepAng = maxStep;
+                    else if (stepAng < -maxStep) stepAng = -maxStep;
+                    let nextSmoothed = this._smoothedCbTargetAng + stepAng;
+                    while (nextSmoothed > Math.PI) nextSmoothed -= TWO_PI_CB;
+                    while (nextSmoothed < -Math.PI) nextSmoothed += TWO_PI_CB;
+                    this._smoothedCbTargetAng = nextSmoothed;
+                    targetWorldAng = nextSmoothed;
+                } else {
+                    this._cbCursorGripFade = 0;
+                    // Smoothly recover back to flipPos.angle after exiting cock-back instead of snapping
+                    if (Number.isFinite(this._smoothedCbTargetAng)) {
+                        let dRec = flipPos.angle - this._smoothedCbTargetAng;
+                        while (dRec > Math.PI) dRec -= TWO_PI_CB;
+                        while (dRec < -Math.PI) dRec += TWO_PI_CB;
+                        if (Math.abs(dRec) > 0.015) {
+                            const maxRec = 18.0 * safeDt;
+                            const stepRec = dRec * (1.0 - Math.exp(-safeDt / 0.032));
+                            let nextRec = this._smoothedCbTargetAng + Math.max(-maxRec, Math.min(maxRec, stepRec));
+                            while (nextRec > Math.PI) nextRec -= TWO_PI_CB;
+                            while (nextRec < -Math.PI) nextRec += TWO_PI_CB;
+                            this._smoothedCbTargetAng = nextRec;
+                            targetWorldAng = nextRec;
+                        } else {
+                            this._smoothedCbTargetAng = null;
+                            targetWorldAng = flipPos.angle;
+                        }
+                    } else {
+                        targetWorldAng = flipPos.angle;
+                    }
+                }
+            } else if (followT > 0.001) {
+                this._smoothedCbTargetAng = null;
+                this._cbCursorGripFade = 0;
+                const ftNorm = Math.min(1.0, followT / 0.28);
+                let dAng = flipPos.angle - restAng;
+                while (dAng > Math.PI) dAng -= Math.PI * 2;
+                while (dAng < -Math.PI) dAng += Math.PI * 2;
+                targetWorldAng = restAng + dAng * ftNorm;
+            } else {
+                this._smoothedCbTargetAng = null;
+                this._cbCursorGripFade = 0;
+            }
+
+            if (!this._hasSwingInit) {
+                this.swingAngle = restAng;
+                this.swingAngVel = 0;
+                this._prevGripX = flipPos.x;
+                this._prevGripY = flipPos.y;
+                this._prevGripVx = c.vx || 0;
+                this._prevGripVy = c.vy || 0;
+                this._gripRelVx = 0;
+                this._gripRelVy = 0;
+                this._hasSwingInit = true;
+            }
+            const cbFeedScale = 1.0 - (this._cockBackBlend || 0) * 0.70;
+            const gripVx = (flipPos.x - this._prevGripX) / safeDt;
+            const gripVy = (flipPos.y - this._prevGripY) / safeDt;
+            const gripAx = ((gripVx - this._prevGripVx) / safeDt) * cbFeedScale;
+            const gripAy = ((gripVy - this._prevGripVy) / safeDt) * cbFeedScale;
+            this._prevGripX = flipPos.x;
+            this._prevGripY = flipPos.y;
+            this._prevGripVx = gripVx;
+            this._prevGripVy = gripVy;
+            this._gripRelVx = gripVx - (c.vx || 0);
+            this._gripRelVy = gripVy - (c.vy || 0);
+
+            this.grabSettleProgress = Math.min(1.0, this.grabSettleProgress + safeDt / 0.14);
+            // Stage A + C: Apply compliant wrist slack offset & pressure-gated critically damped recovery
+            const slackAng = this._stepWristSlackRecovery(safeDt);
+            const prevBaseAng = Number.isFinite(this._prevBaseSwingAngle) ? this._prevBaseSwingAngle : targetWorldAng;
+            this._baseGripWorldAngle = targetWorldAng;
+            this._prevBaseSwingAngle = targetWorldAng;
+            let dBaseSwing = targetWorldAng - prevBaseAng;
+            while (dBaseSwing > Math.PI) dBaseSwing -= Math.PI * 2;
+            while (dBaseSwing < -Math.PI) dBaseSwing += Math.PI * 2;
+
+            const prevSwingAngVel = this._prevSwingAngVel || 0;
+            let ang = targetWorldAng + slackAng;
+            const underContact = (this._wristSlackHoldTimer || 0) > 0 || (this.wristPressure || 0) > 0.25;
+            if (!underContact && !this.isFlail) {
+                // Layer subtle torque-driven wrist whip & follow-through lag behind the flipper arm
+                const wristAng = this._stepWristInertia(targetWorldAng, gripVx, gripVy, gripAx, gripAy, safeDt);
+                let lagErr = wristAng - targetWorldAng;
+                while (lagErr > Math.PI) lagErr -= Math.PI * 2;
+                while (lagErr < -Math.PI) lagErr += Math.PI * 2;
+                const maxLag = this.isAxe ? 0.36 : 0.28;
+                if (lagErr > maxLag) lagErr = maxLag;
+                else if (lagErr < -maxLag) lagErr = -maxLag;
+                ang = targetWorldAng + lagErr + slackAng;
+                this.swingAngle = targetWorldAng + lagErr;
+                this._prevSwingAngVel = this.swingAngVel;
+            } else {
+                while (ang > Math.PI) ang -= Math.PI * 2;
+                while (ang < -Math.PI) ang += Math.PI * 2;
+                this.swingAngle = ang;
+                // Track arm-driven angular velocity separately so passive wall slack never triggers whip/inertia self-propulsion
+                this.swingAngVel = Math.max(-24, Math.min(24, dBaseSwing / safeDt));
+                this._prevSwingAngVel = this.swingAngVel;
+            }
+            while (ang > Math.PI) ang -= Math.PI * 2;
+            while (ang < -Math.PI) ang += Math.PI * 2;
+            ang = this._clampWeaponRearArc(c, bodyAng, ang, safeDt);
+            const ux = Math.cos(ang);
+            const uy = Math.sin(ang);
+            const gripOff = this.worldLength * (this.gripRatio !== undefined ? this.gripRatio : 0.18);
+
+            this.prevTipX = this.tipX;
+            this.prevTipY = this.tipY;
+            this.rootX = flipPos.x - ux * gripOff;
+            this.rootY = flipPos.y - uy * gripOff;
+            this.x = flipPos.x;
+            this.y = flipPos.y;
+            this.tipX = this.rootX + ux * this.worldLength;
+            this.tipY = this.rootY + uy * this.worldLength;
+            this.vx = c.vx || 0;
+            this.vy = c.vy || 0;
+            this.angle = ang;
+            this.elevation = 0.36;
+            this.floorDepth = 0;
+            const tipDx = this.tipX - this.prevTipX;
+            const tipDy = this.tipY - this.prevTipY;
+            this.tipVx = tipDx / safeDt;
+            this.tipVy = tipDy / safeDt;
+            this.tipSpeed = Math.hypot(this.tipVx, this.tipVy);
+            this._updateSliceState(safeDt);
+
+            // Rigid-weapon inertia feedback (Sword < Trident/Javelin < Axe < Mace/Flail):
+            // 1) Centrifugal linear pull for rigid bladed weapons
+            // 2) Follow-through rotational swing pull coupled through bodyPullFactor & I_body
+            // Both are gated by wristPressure so scraping an obstacle never spin-launches the whale,
+            // and softened inside cock-back to prevent self-sustaining boundary feedback oscillation.
+            const inertiaScaleGate = Math.max(0.0, 1.0 - (this.wristPressure || 0) * 1.15)
+                * (1.0 - (this._cockBackBlend || 0) * 0.65);
+            const isSwingActive = Boolean(armActive || followT > 0.001 || Math.abs(this.swingAngVel) > 0.35);
+            if (!underContact && !this.isFlail && inertiaScaleGate > 0.05 && !c.isMothership && isSwingActive) {
+                if (this.isSword || this.isAxe) {
+                    const linBase = this.inertiaLinPullScale * inertiaScaleGate;
+                    if (linBase > 0) {
+                        const wMass = Math.max(0.4, this.effectiveMass || this.baseMass || 1.0);
+                        const comRatio = (typeof this.comRatio === 'number') ? this.comRatio : 0.45;
+                        const gripRatio = (typeof this.gripRatio === 'number') ? this.gripRatio : 0.14;
+                        const rCom = Math.max(8, this.worldLength * Math.max(0.15, comRatio - gripRatio));
+                        const omega = this.swingAngVel;
+                        const alpha = Math.max(-80, Math.min(80, (omega - prevSwingAngVel) / safeDt));
+                        const tx = -uy;
+                        const ty = ux;
+                        const unitScale = 2.6;
+                        const centForce = Math.min(12000, wMass * omega * omega * rCom * unitScale);
+                        const tangReact = Math.max(-8000, Math.min(8000, -wMass * alpha * rCom * unitScale * 0.30));
+                        const pullFx = ux * centForce + tx * tangReact;
+                        const pullFy = uy * centForce + ty * tangReact;
+                        const whaleDensity = (typeof c.getDensity === 'function') ? Math.max(0.75, Math.min(2.0, c.getDensity())) : 1.0;
+
+                        const maxLinDv = (this.isAxe ? 180 : 120) * safeDt;
+                        let dvx = pullFx * (linBase / whaleDensity) * safeDt;
+                        let dvy = pullFy * (linBase / whaleDensity) * safeDt;
+                        const dvMag = Math.hypot(dvx, dvy);
+                        if (dvMag > maxLinDv && dvMag > 1e-6) {
+                            const s = maxLinDv / dvMag;
+                            dvx *= s;
+                            dvy *= s;
+                        }
+                        c.vx = (c.vx || 0) + dvx;
+                        c.vy = (c.vy || 0) + dvy;
+                    }
+                }
+                const pullTau = (this._pendingBodyPullTau || 0) * inertiaScaleGate;
+                if (pullTau !== 0 && typeof c.applyBodyTorque === 'function') {
+                    c.applyBodyTorque(pullTau, safeDt, 12.0, 'swing');
+                }
+                // Weapon-swing hydrodynamic oar/paddle propulsion (strictly gated by wristPressure & class scale)
+                if ((this.wristPressure || 0) >= 0.15) {
+                    c._swingPropulsionBlocked = true;
+                } else if (pullTau !== 0 && typeof c.queueSwingPropulsion === 'function') {
+                    const wLenProp = Math.max(12, this.worldLength || this.baseWorldLength || 72);
+                    const wInProp = Math.max(0.35, Number(this.inertia) || Number(this.swingInertia) || 1.1);
+                    const iWepProp = Math.max(180, wInProp * (wLenProp * 0.48) * (wLenProp * 0.48));
+                    const iBodyProp = (typeof c.getBodyInertia === 'function') ? c.getBodyInertia() : 1827;
+                    const inertiaRatio = Math.max(0.05, Math.min(1.5, iWepProp / Math.max(600, iBodyProp)));
+                    const classScale = this.isAxe ? 1.0 : (this.isSword ? 0.35 : 0.55);
+                    let relAng = this.angle - bodyAng;
+                    while (relAng > Math.PI) relAng -= Math.PI * 2;
+                    while (relAng < -Math.PI) relAng += Math.PI * 2;
+                    // On right flank (sin > 0), +omega sweeps aft; on left flank (sin < 0), -omega sweeps aft
+                    const aftSweepRate = Math.sin(relAng) * (this.swingAngVel || 0);
+                    const fwdDv = aftSweepRate > 0 ? Math.min(10.0, aftSweepRate) * 26.0 * classScale * inertiaScaleGate * safeDt : 0;
+                    const latSign = pullTau > 0 ? -1 : 1; // counter-drift opposite blade sweep torque
+                    const latDv = latSign * Math.min(8.0, Math.abs(this.swingAngVel || 0)) * 10.0 * classScale * inertiaScaleGate * safeDt;
+                    if (fwdDv > 0 || latDv !== 0) {
+                        c.queueSwingPropulsion(fwdDv, latDv, inertiaRatio);
+                    }
+                }
+            } else if (underContact || (this.wristPressure || 0) >= 0.15) {
+                c._swingPropulsionBlocked = true;
+            }
+            this._pendingBodyPullTau = 0;
+        }
+    }
+
+    class SwordWeapon extends WeaponItem {
+        constructor(x = 0, y = 0) {
+            super(x, y, 'sword');
+            this.isSword = true;
+        }
+    }
+
+    class AxeWeapon extends WeaponItem {
+        constructor(x = 0, y = 0) {
+            super(x, y, 'axe');
+            this.isAxe = true;
+        }
+    }
+
+    class MaceFlailWeapon extends WeaponItem {
+        constructor(x = 0, y = 0) {
+            super(x, y, 'mace');
+            this.isMace = true;
+            this.isFlail = true;
+            this.engineType = 'in-house-matter-js';
+            this.usesRapier = false;
+            const maceArch = WEAPON_ARCHETYPES.mace || {};
+            const headMass = Number(maceArch.headMass) || 5.04;
+            this.flailBodySpinTransfer = (typeof maceArch.flailBodySpinTransfer === 'number') ? maceArch.flailBodySpinTransfer : 0.18;
+            this.inertiaLinPullScale = (typeof maceArch.inertiaLinPullScale === 'number') ? maceArch.inertiaLinPullScale : 0.032;
+            this.inertiaBodySpinScale = (typeof maceArch.inertiaBodySpinScale === 'number') ? maceArch.inertiaBodySpinScale : 0.075;
+            this.inertiaFlipperPullScale = (typeof maceArch.inertiaFlipperPullScale === 'number') ? maceArch.inertiaFlipperPullScale : 0.16;
+            this.chain = new MatterFlailChain(7, this.worldLength, this.radius, headMass);
+            this.chain.resetChain(x, y, Math.cos(this.angle || 0), Math.sin(this.angle || 0), this.worldLength);
+            this.matterChain = this.chain;
+            this.tipX = this.chain.headBody.position.x;
+            this.tipY = this.chain.headBody.position.y;
+            this.prevTipX = this.tipX;
+            this.prevTipY = this.tipY;
+        }
+
+        grab(whale, forcedSide) {
+            const ok = super.grab(whale, forcedSide);
+            if (ok && this.chain) {
+                this.chain.setIgnoredEntity(whale);
+                const flipPos = getWhaleFlipperWorldPos(whale, this.attachedFlipper || 'right', _flailAnchorScratch);
+                this.chain.resetChain(flipPos.x, flipPos.y, Math.cos(flipPos.angle), Math.sin(flipPos.angle), this.worldLength);
+            }
+            return ok;
+        }
+
+        drop(impX = 0, impY = 0) {
+            super.drop(impX, impY);
+            this.rootX = this.x;
+            this.rootY = this.y;
+            if (this.chain) this.chain.setIgnoredEntity(null);
+        }
+
+        _updateHeldAttachment(dt) {
+            const c = this.carrier;
+            if (!c || c.isDead || (typeof c.isFlipperSevered === 'function' && c.isFlipperSevered(this.attachedFlipper || 'right'))) {
+                this.drop(0, 0);
+                return;
+            }
+            this.syncScaleToWielder(c);
+            const side = this.attachedFlipper || 'right';
+            const sideSign = (side === 'left') ? -1 : 1;
+            const flipPos = getWhaleFlipperWorldPos(c, side, _flailAnchorScratch);
+            const bodyAng = this._computeBodyAngleAtFlipper(c);
+            const restAng = bodyAng + sideSign * (this.holdOutwardAngle || 0.56);
+            const armActive = this._isArmActiveForCarrier(c);
+            // Follow the arm's actual world-space direction while swinging so arm + weapon move coherently as one chain
+            // (the wrist pendulum adds top-heavy lag/whip behind the lagging arm rather than decoupling from it)
+            const targetWorldAng = armActive ? flipPos.angle : restAng;
+
+            const safeDt = dt > 0.0001 ? dt : 0.016;
+            if (!this._hasSwingInit) {
+                this.swingAngle = restAng;
+                this.swingAngVel = 0;
+                this._prevGripX = flipPos.x;
+                this._prevGripY = flipPos.y;
+                this._prevGripVx = c.vx || 0;
+                this._prevGripVy = c.vy || 0;
+                this._hasSwingInit = true;
+            }
+            const gripVx = (flipPos.x - this._prevGripX) / safeDt;
+            const gripVy = (flipPos.y - this._prevGripY) / safeDt;
+            const gripAx = (gripVx - this._prevGripVx) / safeDt;
+            const gripAy = (gripVy - this._prevGripVy) / safeDt;
+            this._prevGripX = flipPos.x;
+            this._prevGripY = flipPos.y;
+            this._prevGripVx = gripVx;
+            this._prevGripVy = gripVy;
+
+            // Stage A + C on the handle/grip segment only; Matter.js chain carries the ball/links
+            const slackAng = this._stepWristSlackRecovery(safeDt);
+            const prevBaseAng = Number.isFinite(this._prevBaseSwingAngle) ? this._prevBaseSwingAngle : targetWorldAng;
+            this._baseGripWorldAngle = targetWorldAng;
+            this._prevBaseSwingAngle = targetWorldAng;
+            let dSwing = targetWorldAng - prevBaseAng;
+            while (dSwing > Math.PI) dSwing -= Math.PI * 2;
+            while (dSwing < -Math.PI) dSwing += Math.PI * 2;
+            let handleAng = targetWorldAng + slackAng;
+            while (handleAng > Math.PI) handleAng -= Math.PI * 2;
+            while (handleAng < -Math.PI) handleAng += Math.PI * 2;
+            this.swingAngle = handleAng;
+            this.swingAngVel = Math.max(-24, Math.min(24, dSwing / safeDt));
+            this.rootX = flipPos.x;
+            this.rootY = flipPos.y;
+            this.x = flipPos.x;
+            this.y = flipPos.y;
+            this.vx = c.vx || 0;
+            this.vy = c.vy || 0;
+            this.angle = handleAng;
+            this.elevation = 0.34;
+            this.floorDepth = 0;
+
+            const head = this.chain.headBody;
+            this.prevTipX = head.position.x;
+            this.prevTipY = head.position.y;
+
+            // Decompose flipper anchor velocity into linear swimming + passive body-spin components
+            const vLinX = c.vx || 0;
+            const vLinY = c.vy || 0;
+            const bodyOmega = Number.isFinite(c.bodyAngVel)
+                ? c.bodyAngVel
+                : (Number.isFinite(c.angularVelocity) ? c.angularVelocity : 0);
+            const rFlipX = flipPos.x - (c.x || 0);
+            const rFlipY = flipPos.y - (c.y || 0);
+            const vSpinX = -bodyOmega * rFlipY;
+            const vSpinY = bodyOmega * rFlipX;
+            const spinTransfer = armActive
+                ? 1.0
+                : Math.max(0.0, Math.min(1.0, (typeof this.flailBodySpinTransfer === 'number') ? this.flailBodySpinTransfer : 0.18));
+            const chainInVx = vLinX + spinTransfer * vSpinX;
+            const chainInVy = vLinY + spinTransfer * vSpinY;
+            // Light rotational water drag when body spins rapidly and the holding flipper is inactive
+            const passiveSpinDrag = (!armActive && Math.abs(bodyOmega) > 0.25)
+                ? Math.min(0.14, (Math.abs(bodyOmega) - 0.25) * 0.022)
+                : 0;
+
+            // Real 360° whip drive force from arm + handle inertia & whale turning
+            // NOTE: armWorld = bodyAng + sideSign * (PI - finAngle) => d(armWorld)/d(finAngle) = -sideSign
+            // When the flipper is inactive, attenuate passive body-spin contribution so spinning in place
+            // cannot whip the heavy chain around as a zero-effort blender.
+            let whipFx = 0;
+            let whipFy = 0;
+            const armVel = (side === 'left') ? (c.finVelLeft || 0) : (c.finVelRight || 0);
+            const armWorldVel = -armVel * sideSign;
+            const effSwingVel = armActive ? (this.swingAngVel || 0) : ((this.swingAngVel || 0) * spinTransfer);
+            const effBodySpinVel = bodyOmega * spinTransfer;
+            const angVel = effSwingVel * 0.65 + armWorldVel * 0.55 + effBodySpinVel * 0.75;
+            const dx = head.position.x - flipPos.x;
+            const dy = head.position.y - flipPos.y;
+            const dLen = Math.hypot(dx, dy) || 1;
+            const rx = dx / dLen;
+            const ry = dy / dLen;
+            const tx = -ry;
+            const ty = rx;
+            const headMassScale = Math.max(0.6, (this.chain.headMass || 4.2) / 4.2);
+
+            if (Math.abs(angVel) > 0.10) {
+                const maxDrive = armActive ? 16562 : 12740; // +30% active cap (12740 -> 16562)
+                const drive = Math.max(-maxDrive, Math.min(maxDrive, angVel * (armActive ? 1943.5 : 546))) * headMassScale;
+                whipFx += tx * drive;
+                whipFy += ty * drive;
+            }
+            if (armActive) {
+                // Keep heavy ball orbiting tangentially toward cursor angle rather than cutting across the whale
+                const headAng = Math.atan2(dy, dx);
+                let angErr = targetWorldAng - headAng;
+                while (angErr > Math.PI) angErr -= Math.PI * 2;
+                while (angErr < -Math.PI) angErr += Math.PI * 2;
+                const tangPull = Math.max(-11492, Math.min(11492, angErr * 5746)) * headMassScale; // +30% from 4420 / 8840
+                whipFx += tx * tangPull;
+                whipFy += ty * tangPull;
+
+                // Gentle outward tension keeps the chain taut and prevents collapse during tight reversals without stretching links
+                const headSpdSq = (head.velocity.x || 0) * (head.velocity.x || 0) + (head.velocity.y || 0) * (head.velocity.y || 0);
+                const centBoost = Math.max(260, Math.min(950, Math.abs(angVel) * 90 + headSpdSq * 0.0012)) * headMassScale;
+                whipFx += rx * centBoost;
+                whipFy += ry * centBoost;
+            }
+
+            const ents = (typeof entities !== 'undefined' && Array.isArray(entities)) ? entities : null;
+            const obs = (typeof obstacles !== 'undefined' && Array.isArray(obstacles)) ? obstacles : null;
+            this.chain.setIgnoredEntity(c);
+            this.chain.headRadius = this.radius;
+            this.chain.headBody.circleRadius = this.radius;
+            this.chain.step(safeDt, flipPos.x, flipPos.y, chainInVx, chainInVy, this.worldLength, ents, obs, whipFx, whipFy, passiveSpinDrag);
+
+            // Dynamic inertia feedback: taut orbiting ball + inertial whip reaction dynamically pull & swing
+            // both the holding flipper and the whale body in proportion to the ball's real momentum/inertia,
+            // smoothly bounded so swings feel weighty, fair, and fun without uncontrollable death-spins.
+            if (!c.isMothership) {
+                const hVx = head.velocity.x || 0;
+                const hVy = head.velocity.y || 0;
+                const cVx = c.vx || 0;
+                const cVy = c.vy || 0;
+                const rdx = head.position.x - flipPos.x;
+                const rdy = head.position.y - flipPos.y;
+                const rLen = Math.hypot(rdx, rdy) || 1;
+                const rux = rdx / rLen;
+                const ruy = rdy / rLen;
+                const tux = -ruy;
+                const tuy = rux;
+                const chainLen = Math.max(24, this.chain.totalLength || this.worldLength || 72);
+                const extRatio = rLen / chainLen;
+                // Smoothly engages only once the chain approaches tautness (slack chain = free light wrist)
+                let tautFactor = (extRatio - 0.72) / 0.24;
+                if (tautFactor < 0) tautFactor = 0;
+                else if (tautFactor > 1) tautFactor = 1;
+                tautFactor = tautFactor * tautFactor * (3 - 2 * tautFactor);
+
+                const relVt = (hVx - cVx) * tux + (hVy - cVy) * tuy;
+                const headMassNow = Number(this.chain.headMass) || 5.04;
+                // Real centripetal chain tension: T = m * v_t^2 / r
+                const centTension = Math.min(18000, (headMassNow * relVt * relVt) / Math.max(24, rLen)) * tautFactor;
+                const pullFx = rux * centTension - whipFx * 0.26;
+                const pullFy = ruy * centTension - whipFy * 0.26;
+
+                if (pullFx !== 0 || pullFy !== 0) {
+                    const whaleDensity = (typeof c.getDensity === 'function') ? Math.max(0.75, Math.min(2.0, c.getDensity())) : 1.0;
+                    const massRatio = Math.min(2.0, (this.effectiveMass || this.baseMass || 2.85) / 2.85);
+
+                    // 1. Linear centripetal counter-pull on carrier (whale and ball orbit shared center of mass)
+                    const linScale = (typeof this.inertiaLinPullScale === 'number' ? this.inertiaLinPullScale : 0.032) * massRatio / whaleDensity;
+                    const maxLinDv = 260 * safeDt;
+                    let dvx = pullFx * linScale * safeDt;
+                    let dvy = pullFy * linScale * safeDt;
+                    const dvMag = Math.hypot(dvx, dvy);
+                    if (dvMag > maxLinDv && dvMag > 1e-6) {
+                        const s = maxLinDv / dvMag;
+                        dvx *= s;
+                        dvy *= s;
+                    }
+                    c.vx = cVx + dvx;
+                    c.vy = cVy + dvy;
+
+                    // 2. Dynamic body rotation proportional to ball inertia & lever arm (routed to 'swing' bucket)
+                    let appliedSwingDa = 0;
+                    if (typeof c.applyCollisionTorque === 'function') {
+                        const bodySpinScale = (typeof this.inertiaBodySpinScale === 'number' ? this.inertiaBodySpinScale : 0.075) * massRatio * safeDt;
+                        const prevSwingW = Number.isFinite(c.omegaSwing) ? c.omegaSwing : 0;
+                        c.applyCollisionTorque(flipPos.x, flipPos.y, pullFx, pullFy, bodySpinScale, 'swing');
+                        const maxSpinStep = 5.2 * safeDt;
+                        let da = (Number.isFinite(c.omegaSwing) ? c.omegaSwing : 0) - prevSwingW;
+                        if (da > maxSpinStep) {
+                            da = maxSpinStep;
+                            c.omegaSwing = prevSwingW + maxSpinStep;
+                            if (typeof c._syncAngularVelocity === 'function') c._syncAngularVelocity(12.0);
+                        } else if (da < -maxSpinStep) {
+                            da = -maxSpinStep;
+                            c.omegaSwing = prevSwingW - maxSpinStep;
+                            if (typeof c._syncAngularVelocity === 'function') c._syncAngularVelocity(12.0);
+                        }
+                        appliedSwingDa = da;
+                    }
+
+                    // Flail hydrodynamic grip-socket propulsion (head drag stays decoupled per flailBodySpinTransfer)
+                    if ((this.wristPressure || 0) >= 0.15) {
+                        c._swingPropulsionBlocked = true;
+                    } else if (tautFactor > 0.1 && typeof c.queueSwingPropulsion === 'function') {
+                        const iWepFlail = Math.max(240, headMassNow * chainLen * chainLen * 0.25);
+                        const iBodyFlail = (typeof c.getBodyInertia === 'function') ? c.getBodyInertia() : 1827;
+                        const inertiaRatioF = Math.max(0.08, Math.min(1.5, iWepFlail / Math.max(600, iBodyFlail)));
+                        const flailClassScale = 1.25;
+                        const headWorldAng = Math.atan2(rdy, rdx);
+                        let relHeadAng = headWorldAng - (c.angle || 0);
+                        while (relHeadAng > Math.PI) relHeadAng -= Math.PI * 2;
+                        while (relHeadAng < -Math.PI) relHeadAng += Math.PI * 2;
+                        const relHeadOmega = relVt / Math.max(24, rLen);
+                        const aftHeadSweep = Math.sin(relHeadAng) * relHeadOmega * tautFactor;
+                        const fwdDvF = aftHeadSweep > 0 ? Math.min(10.0, aftHeadSweep) * 26.0 * flailClassScale * safeDt : 0;
+                        const headTorqueSign = appliedSwingDa > 0 ? -1 : (appliedSwingDa < 0 ? 1 : 0);
+                        const latDvF = headTorqueSign * Math.min(8.0, Math.abs(relHeadOmega)) * 10.0 * flailClassScale * tautFactor * safeDt;
+                        if (fwdDvF > 0 || latDvF !== 0) {
+                            c.queueSwingPropulsion(fwdDvF, latDvF, inertiaRatioF);
+                        }
+                    }
+
+                    // 3. Dynamic flipper torque: lagging ball resists swing; fast orbiting ball whips flipper forward
+                    if (typeof c.applyFlipperCollisionTorque === 'function') {
+                        const flipPullScale = (typeof this.inertiaFlipperPullScale === 'number' ? this.inertiaFlipperPullScale : 0.16) * massRatio * safeDt;
+                        const prevFv = (side === 'left') ? (c.finVelLeft || 0) : (c.finVelRight || 0);
+                        const prevFa = (side === 'left') ? (c.finAngleLeft !== undefined ? c.finAngleLeft : 1.57) : (c.finAngleRight !== undefined ? c.finAngleRight : 1.57);
+                        c.applyFlipperCollisionTorque(side, flipPos.x, flipPos.y, pullFx, pullFy, flipPullScale);
+                        const maxFlipStep = 7.5 * safeDt;
+                        const _wrapFa = (typeof normalizeAngle === 'function') ? normalizeAngle : (a) => a;
+                        if (side === 'left') {
+                            const df = (c.finVelLeft || 0) - prevFv;
+                            if (df > maxFlipStep || df < -maxFlipStep) {
+                                const clampedStep = df > 0 ? maxFlipStep : -maxFlipStep;
+                                const nextFv = prevFv + clampedStep;
+                                const candFa = _wrapFa(prevFa + clampedStep * 0.012);
+                                if (typeof c._clampFlipperRearArcAndTransfer === 'function') {
+                                    const rearRes = c._clampFlipperRearArcAndTransfer('left', prevFa, candFa, nextFv, true, false, safeDt);
+                                    c.finAngleLeft = rearRes.angle;
+                                    c.finVelLeft = (rearRes.clamped && nextFv * rearRes.clampSign < 0) ? 0 : nextFv;
+                                } else {
+                                    c.finAngleLeft = candFa;
+                                    c.finVelLeft = nextFv;
+                                }
+                            }
+                        } else {
+                            const df = (c.finVelRight || 0) - prevFv;
+                            if (df > maxFlipStep || df < -maxFlipStep) {
+                                const clampedStep = df > 0 ? maxFlipStep : -maxFlipStep;
+                                const nextFv = prevFv + clampedStep;
+                                const candFa = _wrapFa(prevFa + clampedStep * 0.012);
+                                if (typeof c._clampFlipperRearArcAndTransfer === 'function') {
+                                    const rearRes = c._clampFlipperRearArcAndTransfer('right', prevFa, candFa, nextFv, true, false, safeDt);
+                                    c.finAngleRight = rearRes.angle;
+                                    c.finVelRight = (rearRes.clamped && nextFv * rearRes.clampSign < 0) ? 0 : nextFv;
+                                } else {
+                                    c.finAngleRight = candFa;
+                                    c.finVelRight = nextFv;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            this.tipX = head.position.x;
+            this.tipY = head.position.y;
+            this.tipSpeed = Math.hypot(head.velocity.x, head.velocity.y);
+        }
+
+        update(dt) {
+            super.update(dt);
+            if (!this.isDead && this.state === 'idle_world' && this.chain) {
+                const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+                this.chain.setIgnoredEntity(null);
+                const obs = (typeof obstacles !== 'undefined' && Array.isArray(obstacles)) ? obstacles : null;
+                this.chain.step(safeDt, this.x, this.y, this.vx || 0, this.vy || 0, this.worldLength, null, obs, 0, 0);
+                this.rootX = this.x;
+                this.rootY = this.y;
+                this.tipX = this.chain.headBody.position.x;
+                this.tipY = this.chain.headBody.position.y;
+                this.tipSpeed = this.chain.getHeadSpeed();
+            }
+        }
+    }
+
+    class ThrownWeaponItem extends WeaponItem {
+        constructor(x = 0, y = 0, archetypeId = 'trident') {
+            super(x, y, archetypeId);
+            const arch = WEAPON_ARCHETYPES[archetypeId] || WEAPON_ARCHETYPES.trident;
+            this.type = archetypeId.toUpperCase();
+            this.isThrownWeapon = true;
+            this.armorPenetrationSpeedThreshold = arch.armorPenetrationSpeedThreshold || 650;
+            this.armorPenetrationChargeThreshold = arch.armorPenetrationChargeThreshold || 0.42;
+            this.armorPenetrationDamageMult = arch.armorPenetrationDamageMult || 1.2;
+            this.lastThrowSpeed = 0;
+            this.lastThrowForce = 0;
+            this.lastThrowerLevel = 1;
+            this.hasPenetratedArmor = false;
+            this._projHitWhales = new WeakSet();
+            this._registeredInProjectileMgr = false;
+        }
+
+        deactivate() {
+            this.vx = 0;
+            this.vy = 0;
+            this.state = 'idle_world';
+            this.elevation = 0.0;
+            this.floorDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+            this.thrower = null;
+            this._unregisterFromProjectileMgr();
+        }
+
+        _registerInProjectileMgr() {
+            const pm = (typeof projectileManager !== 'undefined' && projectileManager)
+                ? projectileManager
+                : ((typeof globalThis !== 'undefined' && globalThis.projectileManager) ? globalThis.projectileManager : null);
+            if (pm && typeof pm.register === 'function') {
+                pm.register(this);
+                this._registeredInProjectileMgr = true;
+            }
+        }
+
+        _unregisterFromProjectileMgr() {
+            const pm = (typeof projectileManager !== 'undefined' && projectileManager)
+                ? projectileManager
+                : ((typeof globalThis !== 'undefined' && globalThis.projectileManager) ? globalThis.projectileManager : null);
+            if (pm && typeof pm.unregister === 'function' && this._registeredInProjectileMgr) {
+                pm.unregister(this);
+                this._registeredInProjectileMgr = false;
+            }
+        }
+
+        launch() {
+            if (!this.isCarried() || !this.carrier) return false;
+            const carrier = this.carrier;
+            const charge = Math.max(0, Math.min(1.0, this.spinCharge || 0));
+            // Enforce throw stamina cost when throwing Trident / Javelin (unless infinite dashes cheat)
+            const hasCheat = Boolean(carrier.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
+            if (!hasCheat && this.throwStaminaCost > 0) {
+                if (typeof carrier.canUseStaminaAbility === 'function' && !carrier.canUseStaminaAbility()) {
+                    return false;
+                }
+                if (typeof carrier.consumeStamina === 'function') {
+                    carrier.consumeStamina(this.throwStaminaCost);
+                }
+            }
+            this.lastThrowerLevel = Math.max(1, Math.min(20, Number(carrier.level) || 1));
+            this.lastThrowCharge = charge;
+            this._projHitWhales = new WeakSet();
+            this.hasPenetratedArmor = false;
+            const ok = super.launch();
+            if (ok && this.state === 'projectile') {
+                this.lastThrowSpeed = Math.hypot(this.vx, this.vy);
+                this.lastThrowForce = this.lastThrowSpeed * (this.effectiveMass || this.baseMass || 1.0);
+                this.angle = Math.atan2(this.vy, this.vx);
+                this.angularVel = 0; // flight aligned cleanly along ballistic trajectory
+                this.rootX = this.x - Math.cos(this.angle) * this.worldLength * 0.5;
+                this.rootY = this.y - Math.sin(this.angle) * this.worldLength * 0.5;
+                this.tipX = this.x + Math.cos(this.angle) * this.worldLength * 0.5;
+                this.tipY = this.y + Math.sin(this.angle) * this.worldLength * 0.5;
+                this._registerInProjectileMgr();
+            }
+            return ok;
+        }
+
+        update(dt, optObstacles) {
+            // When registered in ProjectileManager, ballistic flight update is driven by projectiles.js
+            if (this.state === 'projectile' && this._registeredInProjectileMgr && optObstacles === undefined) {
+                const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+                if (this.selfGraceTimer > 0) this.selfGraceTimer = Math.max(0, this.selfGraceTimer - safeDt);
+                this.updateInk(safeDt);
+                this.updateTrail(safeDt);
+                return;
+            }
+            super.update(dt);
+        }
+
+        updateProjectile(dt) {
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            const drag = Math.exp(-0.85 * safeDt);
+            this.vx *= drag;
+            this.vy *= drag;
+            this.x += this.vx * safeDt;
+            this.y += this.vy * safeDt;
+            const spd = Math.hypot(this.vx, this.vy);
+            if (spd > 20) {
+                this.angle = Math.atan2(this.vy, this.vx);
+            }
+            this._clampToArenaBounds(0.45);
+            const ux = Math.cos(this.angle || 0);
+            const uy = Math.sin(this.angle || 0);
+            this.rootX = this.x - ux * this.worldLength * 0.5;
+            this.rootY = this.y - uy * this.worldLength * 0.5;
+            this.tipX = this.x + ux * this.worldLength * 0.5;
+            this.tipY = this.y + uy * this.worldLength * 0.5;
+            this.elevation = Math.max(0.0, Math.min(0.46, (spd / 1100) * 0.46));
+            this.floorDepth = 1.0 - this.elevation * 0.7;
+
+            if (spd <= ITEM_STOP_SPEED) {
+                this.deactivate();
+            }
+        }
+    }
+
+    class TridentWeapon extends ThrownWeaponItem {
+        constructor(x = 0, y = 0) {
+            super(x, y, 'trident');
+            this.isTrident = true;
+            this.type = 'TRIDENT';
+        }
+    }
+
+    class JavelinWeapon extends ThrownWeaponItem {
+        constructor(x = 0, y = 0) {
+            super(x, y, 'javelin');
+            this.isJavelin = true;
+            this.type = 'JAVELIN';
+        }
+    }
+
+    const _shieldLineScratch = {
+        rootX: 0, rootY: 0, tipX: 0, tipY: 0,
+        dirX: 0, dirY: 1, normalX: 1, normalY: 0,
+        length: 72, radius: 36, thickness: 12
+    };
+
+    const SHIELD_CONFIG = {
+        id: 'shield',
+        label: 'Shield',
+        category: 'shield',
+        lengthRatio: 0.60,              // 60% of wielder's body length
+        handleReachRatio: 0.20,         // handle extends shield reach by +20% when activated
+        mass: 1.45,
+        baseThickness: 12.0,
+        maxDurability: 200,
+        raiseStaminaDrainPerSec: 6.0,   // slow stamina drain while raised
+        parryWindowSec: 0.12,           // 120 ms parry window on raise (only at 100% stamina)
+        parryGlowDurationSec: 1.0,      // 1.0 s yellow flashing glow on parry
+        parryReflectRatio: 0.80,        // 80% of incoming force reflected back to attacker
+        bashDurationSec: 0.28,          // offensive shield bash duration
+        bashMinStamina: 45.0,           // high stamina required to activate bash
+        bashStaminaCost: 22.0,          // stamina spent when activating bash
+        bashConcussDaze: 65.0,          // direct face hit daze (addDazeHit -> +52 daze, triggers dazed face + AI tone loss)
+        bashVsShieldStaminaDmg: 42.0,   // considerable stamina damage against opposing raised shield
+        bashVsShieldKnockback: 540.0,   // considerable knockback against opposing raised shield
+        blockKnockbackMult: 0.40,       // raised shield reduces incoming knockback by 60%
+        blastForceMult: 0.30,           // raised shield reduces directional blast force by 70%
+        blastDazeMult: 0.25,            // raised shield reduces directional blast daze by 75%
+        blastStaminaBase: 26.0,         // stamina drain scaling for full close-range blast block
+        staminaDmgMin: { sword: 8, tusk: 8, axe: 18, mace: 34, projectile: 12 },
+        staminaDmgMax: { sword: 20, tusk: 20, axe: 38, mace: 68, projectile: 28 },
+        turnMultiplier: 0.96,
+        mobilityMultiplier: 0.95,
+        swingTorque: 31.2               // +20% angular acceleration over default 26.0
+    };
+
+    function getShieldSegmentLine(item, outObj) {
+        const out = outObj || _shieldLineScratch;
+        if (!item) {
+            out.rootX = 0; out.rootY = 0; out.tipX = 0; out.tipY = 0;
+            out.dirX = 0; out.dirY = 1; out.normalX = 1; out.normalY = 0;
+            out.length = 0; out.radius = 0; out.thickness = 12;
+            return out;
+        }
+        const len = Math.max(20, item.worldLength || item.baseWorldLength || 72);
+        const halfLen = len * 0.5;
+        const ang = item.faceAngle !== undefined ? item.faceAngle : (item.angle || 0);
+        const nx = Math.cos(ang);
+        const ny = Math.sin(ang);
+        const tx = -ny;
+        const ty = nx;
+        const cx = item.x || 0;
+        const cy = item.y || 0;
+        out.rootX = cx - tx * halfLen;
+        out.rootY = cy - ty * halfLen;
+        out.tipX = cx + tx * halfLen;
+        out.tipY = cy + ty * halfLen;
+        out.dirX = tx;
+        out.dirY = ty;
+        out.normalX = nx;
+        out.normalY = ny;
+        out.length = len;
+        out.radius = halfLen;
+        out.thickness = item.thickness || SHIELD_CONFIG.baseThickness;
+        return out;
+    }
+
+    /**
+     * Flipper-mounted Shield item (Milestone 6):
+     * - Scales to 60% of the wielder's body length.
+     * - Stamina-backed blocking with 120 ms parry window (only if stamina is at 100% when raised).
+     * - 1.0 s yellow flashing glow cue on successful parry.
+     * - Offensive-only Shield Bash that disarms enemy flippers and concusses on direct face hits.
+     */
+    class ShieldItem extends GrabbableItem {
+        constructor(x = 0, y = 0) {
+            const initLen = DEFAULT_WHALE_BODY_LENGTH * SHIELD_CONFIG.lengthRatio;
+            super(x, y, {
+                type: 'SHIELD',
+                itemType: 'shield',
+                category: 'shield',
+                isShield: true,
+                scalesWithLevel: true,
+                radius: initLen * 0.5,
+                baseMass: SHIELD_CONFIG.mass
+            });
+            this.lengthRatio = SHIELD_CONFIG.lengthRatio;
+            this.baseWorldLength = initLen;
+            this.worldLength = initLen;
+            this.thickness = SHIELD_CONFIG.baseThickness;
+            this.maxDurability = SHIELD_CONFIG.maxDurability;
+            this.durability = SHIELD_CONFIG.maxDurability;
+            this.isBroken = false;
+            this.turnMultiplier = SHIELD_CONFIG.turnMultiplier;
+            this.mobilityMultiplier = SHIELD_CONFIG.mobilityMultiplier;
+            this.swingTorque = SHIELD_CONFIG.swingTorque;
+            this.raiseStaminaDrainPerSec = SHIELD_CONFIG.raiseStaminaDrainPerSec;
+            this.parryWindowSec = SHIELD_CONFIG.parryWindowSec;
+            this.parryGlowDuration = SHIELD_CONFIG.parryGlowDurationSec;
+            this.parryReflectRatio = SHIELD_CONFIG.parryReflectRatio;
+            this.parryTimer = 0.0;
+            this.parryGlowTimer = 0.0;
+            this.isRaised = false;
+            this._wasRaised = false;
+            this.isBashing = false;
+            this.bashTimer = 0.0;
+            this._guardBlend = 0.0;
+            this._hasPoseInit = false;
+            this.handleExtension = 0.0;
+            this.gripX = x;
+            this.gripY = y;
+            this.wristSlackAngle = 0.0;
+            this.wristSlackVel = 0.0;
+            this.wristPressure = 0.0;
+            this.wristMaxSlackRad = 1.05;
+            this.wristGripStiffness = 361;
+            this.wristGripDamping = 2.0 * Math.sqrt(361);
+            this.wristPressureDecay = 14.0;
+            this._wristSlackHoldTimer = 0.0;
+            this._wristLastTauSign = 0;
+            this._wristSlackFromClash = false;
+            this._lastKnockbackWasDynamic = false;
+            this.clashRecoilTimer = 0.0;
+            this.clashRecoilDuration = 0.11;
+            this.faceAngle = this.angle || 0;
+            this._baseFaceAngle = this.faceAngle;
+            this.normalX = Math.cos(this.faceAngle);
+            this.normalY = Math.sin(this.faceAngle);
+            this.rootX = x;
+            this.rootY = y - initLen * 0.5;
+            this.tipX = x;
+            this.tipY = y + initLen * 0.5;
+            this._bashHitRefs = [null, null, null, null, null, null, null, null];
+            this._bashHitTimers = [0, 0, 0, 0, 0, 0, 0, 0];
+            this._bashHitWriteIdx = 0;
+        }
+
+        syncScaleToWielder(whale) {
+            const sc = super.syncScaleToWielder(whale);
+            const bodyLen = getWhaleBodyLength(whale);
+            this.baseWorldLength = DEFAULT_WHALE_BODY_LENGTH * this.lengthRatio;
+            this.worldLength = bodyLen * this.lengthRatio;
+            this.thickness = SHIELD_CONFIG.baseThickness * Math.max(0.75, Math.min(1.5, sc));
+            this.radius = this.worldLength * 0.5;
+            return sc;
+        }
+
+        getSegmentLine(outObj) {
+            return getShieldSegmentLine(this, outObj);
+        }
+
+        onRaised(whale) {
+            const wasRaised = this._wasRaised;
+            this.isRaised = true;
+            this._wasRaised = true;
+            if (!wasRaised && !this.isBashing && !this.isBroken && !this.isDead) {
+                const maxS = (whale && typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 100;
+                const curS = (whale && typeof whale.stamina === 'number') ? whale.stamina : maxS;
+                if (curS >= maxS - 0.01) {
+                    this.parryTimer = this.parryWindowSec;
+                } else {
+                    this.parryTimer = 0.0;
+                }
+            }
+        }
+
+        onLowered() {
+            this.isRaised = false;
+            this._wasRaised = false;
+            this.parryTimer = 0.0;
+        }
+
+        cancelParry() {
+            this.parryTimer = 0.0;
+        }
+
+        isParryActive() {
+            return Boolean(this.isRaised && !this.isBashing && !this.isBroken && !this.isDead && this.parryTimer > 0);
+        }
+
+        triggerParryGlow(duration) {
+            const dur = (typeof duration === 'number' && duration > 0) ? duration : SHIELD_CONFIG.parryGlowDurationSec;
+            this.parryGlowDuration = dur;
+            this.parryGlowTimer = Math.max(this.parryGlowTimer || 0, dur);
+        }
+
+        canStartBash(whale) {
+            if (!whale || this.isBroken || this.isDead || !this.isRaised || this.isBashing) return false;
+            const inf = Boolean(whale.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
+            if (inf) return true;
+            if (whale.isStaminaExhausted) return false;
+            const maxS = (typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 100;
+            const curS = (typeof whale.stamina === 'number') ? whale.stamina : maxS;
+            return curS >= SHIELD_CONFIG.bashMinStamina;
+        }
+
+        startBash(whale) {
+            this.cancelParry();
+            this.isBashing = true;
+            this.bashTimer = SHIELD_CONFIG.bashDurationSec;
+            for (let i = 0; i < this._bashHitRefs.length; i++) {
+                this._bashHitRefs[i] = null;
+                this._bashHitTimers[i] = 0;
+            }
+            if (whale && typeof whale.consumeStamina === 'function') {
+                const inf = Boolean(whale.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
+                if (!inf) whale.consumeStamina(SHIELD_CONFIG.bashStaminaCost);
+            }
+        }
+
+        endBash() {
+            this.isBashing = false;
+            this.bashTimer = 0.0;
+        }
+
+        canBashHitTarget(target) {
+            if (!target) return false;
+            for (let i = 0; i < this._bashHitRefs.length; i++) {
+                if (this._bashHitRefs[i] === target && this._bashHitTimers[i] > 0) return false;
+            }
+            return true;
+        }
+
+        recordBashHitTarget(target, cooldown = 0.35) {
+            if (!target) return;
+            const idx = this._bashHitWriteIdx % this._bashHitRefs.length;
+            this._bashHitRefs[idx] = target;
+            this._bashHitTimers[idx] = cooldown;
+            this._bashHitWriteIdx = (idx + 1) % this._bashHitRefs.length;
+        }
+
+        applyDurabilityDamage(amount) {
+            if (!(amount > 0)) return false;
+            // Shields are stamina-backed in Milestone 6; keep durability tracked without shattering
+            this.durability = Math.max(1, this.durability - amount * 0.25);
+            return false;
+        }
+
+        _isArmActiveForCarrier(whale) {
+            return Boolean(whale && whale.isShieldRaised && !whale.isWeaponActive && !this.isBroken && !this.isDead);
+        }
+
+        _stepWristSlackRecovery(dt) {
+            return WeaponItem.prototype._stepWristSlackRecovery.call(this, dt);
+        }
+
+        holdWristSlackContact(minPressure = 0.88, holdSec = 0.05) {
+            return WeaponItem.prototype.holdWristSlackContact.call(this, minPressure, holdSec);
+        }
+
+        releaseObstacleContactHold(decayFactor = 0.25) {
+            return WeaponItem.prototype.releaseObstacleContactHold.call(this, decayFactor);
+        }
+
+        applyWristContactDeflection(hitX, hitY, pushNx, pushNy, overlap, approachSpd, pressureOverride, outObj, options) {
+            const out = outObj || _wristSlackOutScratch;
+            out.overflowRatio = 0;
+            out.slackSaturated = false;
+            out.pressure = this.wristPressure || 0;
+            out.appliedDelta = 0;
+            out.overflowDelta = 0;
+            out.tauSign = 0;
+            if (this.state !== 'held' || !this.carrier) return out;
+            const armActive = this._isArmActiveForCarrier(this.carrier);
+            const pullingAway = Boolean(options && options.pullingAway);
+            const isStatic = Boolean(options && options.isStatic);
+            const optHoldSec = (options && typeof options.holdSec === 'number' && Number.isFinite(options.holdSec))
+                ? options.holdSec
+                : (armActive ? 0 : 0.055);
+            if (isStatic) this._lastKnockbackWasDynamic = false;
+
+            const side = this.attachedFlipper || 'left';
+            const sideSign = (side === 'left') ? -1 : 1;
+            const useGripPivot = (this.state === 'held' && Number.isFinite(this.gripX) && Number.isFinite(this.gripY));
+            const gx = useGripPivot ? this.gripX : (Number.isFinite(this.x) ? this.x : 0);
+            const gy = useGripPivot ? this.gripY : (Number.isFinite(this.y) ? this.y : 0);
+            const rx = hitX - gx;
+            const ry = hitY - gy;
+            const rLen = Math.hypot(rx, ry);
+            const tau = rx * pushNy - ry * pushNx;
+            const minTau = Math.max(8, rLen * 0.22);
+            const prevSign = this._wristLastTauSign || 0;
+            const tauSign = (prevSign !== 0 && ((this._wristSlackHoldTimer || 0) > 0 || (this.wristPressure || 0) >= 0.12))
+                ? prevSign
+                : ((Math.abs(tau) >= minTau * 0.35) ? (tau >= 0 ? 1 : -1) : sideSign);
+            const effTau = Math.max(minTau, Math.abs(tau));
+
+            const maxSlack = Math.max(0.2, Number(this.wristMaxSlackRad) || 1.05);
+            const curSlack = Number.isFinite(this.wristSlackAngle) ? this.wristSlackAngle : 0;
+            const safeOverlap = Math.max(0, Number(overlap) || 0);
+            const safeSpd = Math.max(0, Number(approachSpd) || 0);
+            const reqMag = Math.min(0.16, safeOverlap > 0.01 ? (safeOverlap / effTau) : 0);
+            const desiredDelta = tauSign * reqMag;
+
+            let nextSlack = curSlack + desiredDelta;
+            let overflowDelta = 0;
+            if (nextSlack > maxSlack) {
+                overflowDelta = nextSlack - maxSlack;
+                nextSlack = maxSlack;
+            } else if (nextSlack < -maxSlack) {
+                overflowDelta = nextSlack + maxSlack;
+                nextSlack = -maxSlack;
+            }
+            const appliedDelta = nextSlack - curSlack;
+
+            const depthLoad = Math.min(1.0, safeOverlap / 8.0);
+            const spdLoad = Math.min(1.0, safeSpd / 240.0);
+            const ovLoad = (typeof pressureOverride === 'number' && Number.isFinite(pressureOverride))
+                ? Math.max(0, Math.min(1.0, pressureOverride)) : 0;
+            const addedPressure = Math.max(ovLoad, Math.min(1.0, depthLoad * 0.72 + spdLoad * 0.45 + (safeOverlap > 0.10 ? 0.35 : 0)));
+            const newPressure = Math.max(this.wristPressure || 0, addedPressure);
+
+            this.wristSlackAngle = nextSlack;
+            if (pullingAway) {
+                this._wristSlackHoldTimer = 0;
+                this.wristPressure = Math.min(0.20, (this.wristPressure || 0) * 0.35);
+            } else {
+                this.wristPressure = Math.min(1.0, newPressure);
+                this._wristLastTauSign = tauSign;
+                if (safeOverlap > 0.05 && optHoldSec > 0) {
+                    this._wristSlackHoldTimer = Math.max(this._wristSlackHoldTimer || 0, optHoldSec);
+                    this.wristSlackVel = 0;
+                } else {
+                    if (optHoldSec <= 0) this._wristSlackHoldTimer = 0;
+                    this.wristSlackVel = (this.wristSlackVel || 0) * 0.25;
+                }
+            }
+
+            const slackSaturated = Math.abs(nextSlack) >= 0.80 * maxSlack;
+            const overflowRatio = Math.min(1.0, Math.abs(overflowDelta) / 0.25 + (slackSaturated ? Math.max(0, (Math.abs(nextSlack) / maxSlack - 0.80) / 0.20) : 0));
+            if (Math.abs(appliedDelta) > 1e-5) {
+                let newAng = (Number.isFinite(this._baseFaceAngle) ? this._baseFaceAngle : (this.faceAngle || 0)) + nextSlack;
+                while (newAng > Math.PI) newAng -= Math.PI * 2;
+                while (newAng < -Math.PI) newAng += Math.PI * 2;
+                if (this.carrier) {
+                    const bodyAng = this._computeBodyAngleAtFlipper(this.carrier);
+                    newAng = this._clampShieldRearArc(this.carrier, bodyAng, newAng);
+                }
+                this.faceAngle = newAng;
+                this.angle = newAng;
+                if (this.state === 'held' && Number.isFinite(this.gripX) && Number.isFinite(this.gripY)) {
+                    const hExt = this.handleExtension || 0;
+                    this.x = this.gripX + Math.cos(newAng) * hExt;
+                    this.y = this.gripY + Math.sin(newAng) * hExt;
+                }
+                this._syncEndpointsFromPose();
+            }
+
+            out.overflowRatio = overflowRatio;
+            out.slackSaturated = slackSaturated;
+            out.pressure = this.wristPressure;
+            out.appliedDelta = appliedDelta;
+            out.overflowDelta = overflowDelta;
+            out.tauSign = tauSign;
+            return out;
+        }
+
+        grab(whale, side) {
+            const ok = super.grab(whale, side);
+            if (ok) {
+                this.syncScaleToWielder(whale);
+                this.onLowered();
+                this.endBash();
+                this.outlineAlpha = 0.0;
+                this.promptAlpha = 0.0;
+                this._guardBlend = 0.0;
+                this._hasPoseInit = false;
+                this.handleExtension = 0.0;
+                this.gripX = this.x;
+                this.gripY = this.y;
+                this.wristSlackAngle = 0.0;
+                this.wristSlackVel = 0.0;
+                this.wristPressure = 0.0;
+                this._wristSlackHoldTimer = 0.0;
+                this._wristLastTauSign = 0;
+                this._wristSlackFromClash = false;
+                this._lastKnockbackWasDynamic = false;
+                this.clashRecoilTimer = 0.0;
+                this.angularVel = 0.0;
+            }
+            return ok;
+        }
+
+        drop(impX = 0, impY = 0) {
+            this.onLowered();
+            this.endBash();
+            this.parryGlowTimer = 0.0;
+            this._guardBlend = 0.0;
+            this._hasPoseInit = false;
+            this.handleExtension = 0.0;
+            this.gripX = this.x;
+            this.gripY = this.y;
+            this.wristSlackAngle = 0.0;
+            this.wristSlackVel = 0.0;
+            this.wristPressure = 0.0;
+            this._wristSlackHoldTimer = 0.0;
+            this._wristLastTauSign = 0;
+            this._wristSlackFromClash = false;
+            this._lastKnockbackWasDynamic = false;
+            this.clashRecoilTimer = 0.0;
+            return super.drop(impX, impY);
+        }
+
+        _computeBodyAngleAtFlipper(whale) {
+            if (!whale) return 0;
+            if (whale.nodes && whale.nodes.length >= 2) {
+                const count = whale.nodes.length;
+                const segIdx = (typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2;
+                const nodeIdx = Math.min(count - 1, Math.max(0, segIdx));
+                const fNode = whale.nodes[nodeIdx];
+                const headNode = whale.nodes[0];
+                const dx = headNode.x - fNode.x;
+                const dy = headNode.y - fNode.y;
+                if (dx * dx + dy * dy > 0.0001) return Math.atan2(dy, dx);
+            }
+            return whale.angle || 0;
+        }
+
+        _clampShieldRearArc(whale, bodyAng, candWorldAng) {
+            if (!whale) return candWorldAng;
+            const maxRear = (typeof Narwhal !== 'undefined' && Number.isFinite(Narwhal.MAX_REAR_FLIPPER_ARC_RAD))
+                ? Narwhal.MAX_REAR_FLIPPER_ARC_RAD
+                : 2.40;
+            const sideSign = (this.attachedFlipper === 'right') ? 1 : -1;
+            const TWO_PI = Math.PI * 2;
+            const baseAng = Number.isFinite(this._baseFaceAngle) ? this._baseFaceAngle : candWorldAng;
+            let baseRel = baseAng - bodyAng;
+            while (baseRel > Math.PI) baseRel -= TWO_PI;
+            while (baseRel < -Math.PI) baseRel += TWO_PI;
+            let deltaFromBase = candWorldAng - baseAng;
+            while (deltaFromBase > Math.PI) deltaFromBase -= TWO_PI;
+            while (deltaFromBase < -Math.PI) deltaFromBase += TWO_PI;
+            let rel = candWorldAng - bodyAng;
+            while (rel > Math.PI) rel -= TWO_PI;
+            while (rel < -Math.PI) rel += TWO_PI;
+            const signedRel = sideSign * (baseRel + deltaFromBase);
+
+            let clamped = false;
+            let pushDir = 0;
+            let targetRel = rel;
+            if (signedRel > maxRear && sideSign * deltaFromBase >= -0.001) {
+                clamped = true;
+                pushDir = sideSign;
+                targetRel = sideSign * maxRear;
+            } else if (Math.abs(rel) > maxRear) {
+                clamped = true;
+                pushDir = rel >= 0 ? 1 : -1;
+                targetRel = pushDir * maxRear;
+            }
+            if (!clamped) return candWorldAng;
+
+            let clampedWorldAng = bodyAng + targetRel;
+            while (clampedWorldAng > Math.PI) clampedWorldAng -= TWO_PI;
+            while (clampedWorldAng < -Math.PI) clampedWorldAng += TWO_PI;
+            let angCorrection = clampedWorldAng - candWorldAng;
+            while (angCorrection > Math.PI) angCorrection -= TWO_PI;
+            while (angCorrection < -Math.PI) angCorrection += TWO_PI;
+            const curSlack = Number.isFinite(this.wristSlackAngle) ? this.wristSlackAngle : 0;
+            const maxSlack = Math.max(0.2, Number(this.wristMaxSlackRad) || 1.05);
+            this.wristSlackAngle = Math.max(-maxSlack, Math.min(maxSlack, curSlack + angCorrection));
+            const curSlackVel = Number.isFinite(this.wristSlackVel) ? this.wristSlackVel : 0;
+            if (curSlackVel * pushDir > 0) this.wristSlackVel = 0;
+            return clampedWorldAng;
+        }
+
+        _syncEndpointsFromPose() {
+            const halfLen = (this.worldLength || this.baseWorldLength) * 0.5;
+            const nx = Math.cos(this.faceAngle);
+            const ny = Math.sin(this.faceAngle);
+            const tx = -ny;
+            const ty = nx;
+            this.normalX = nx;
+            this.normalY = ny;
+            this.rootX = this.x - tx * halfLen;
+            this.rootY = this.y - ty * halfLen;
+            this.tipX = this.x + tx * halfLen;
+            this.tipY = this.y + ty * halfLen;
+        }
+
+        update(dt) {
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            if (this.parryGlowTimer > 0) {
+                this.parryGlowTimer = Math.max(0.0, this.parryGlowTimer - safeDt);
+            }
+            if (this.bashTimer > 0) {
+                this.bashTimer = Math.max(0.0, this.bashTimer - safeDt);
+                if (this.bashTimer <= 0.0) this.isBashing = false;
+            }
+            for (let i = 0; i < this._bashHitTimers.length; i++) {
+                if (this._bashHitTimers[i] > 0) {
+                    this._bashHitTimers[i] = Math.max(0.0, this._bashHitTimers[i] - safeDt);
+                    if (this._bashHitTimers[i] <= 0.0) this._bashHitRefs[i] = null;
+                }
+            }
+
+            if (this.state === 'held' && this.carrier && !this.carrier.isDead) {
+                const c = this.carrier;
+                const side = this.attachedFlipper || 'left';
+                const raisedNow = Boolean(c.isShieldRaised && !c.isWeaponActive && !this.isBroken);
+                if (raisedNow && !this._wasRaised) {
+                    this.onRaised(c);
+                } else if (!raisedNow && this._wasRaised) {
+                    this.onLowered();
+                } else {
+                    this.isRaised = raisedNow;
+                }
+                const bashingNow = Boolean(this.isBashing || (c.isShieldBashing && (c.shieldBashTimer || 0) > 0));
+                if (bashingNow && this.parryTimer > 0) {
+                    this.cancelParry();
+                }
+                if (this.parryTimer > 0) {
+                    if (this.isRaised && !bashingNow) {
+                        this.parryTimer = Math.max(0.0, this.parryTimer - safeDt);
+                    } else {
+                        this.parryTimer = 0.0;
+                    }
+                }
+
+                this.syncScaleToWielder(c);
+                const bodyAng = this._computeBodyAngleAtFlipper(c);
+                const sideSign = (side === 'left') ? -1 : 1;
+
+                // Always anchored to the carrying flipper; flipper itself pivots around holding the shield handle
+                let flipX = c.x;
+                let flipY = c.y;
+                let sockX = c.x;
+                let sockY = c.y;
+                let flipAng = bodyAng + sideSign * (Math.PI * 0.50);
+                if (typeof getWhaleFlipperWorldPos === 'function') {
+                    const fp = getWhaleFlipperWorldPos(c, side, _flipperPosScratch);
+                    flipX = fp.x;
+                    flipY = fp.y;
+                    sockX = Number.isFinite(fp.sockX) ? fp.sockX : c.x;
+                    sockY = Number.isFinite(fp.sockY) ? fp.sockY : c.y;
+                    if (Number.isFinite(fp.angle)) flipAng = fp.angle;
+                } else {
+                    const bfx = Math.cos(bodyAng), bfy = Math.sin(bodyAng);
+                    flipX = c.x + (-bfy * sideSign) * 24;
+                    flipY = c.y + (bfx * sideSign) * 24;
+                }
+                const restFaceAng = bodyAng + sideSign * (Math.PI * 0.50);
+
+                // When raised/bashing, shield stays rigidly straight/perpendicular to the flipper arm (never pivots in wrist)
+                const guardFaceAng = flipAng;
+
+                // Smoothly blend orientation between lowered flank carry and raised flipper-locked pose
+                const targetBlend = (raisedNow || bashingNow) ? 1.0 : 0.0;
+                if (!this._hasPoseInit) {
+                    this._guardBlend = targetBlend;
+                    this._hasPoseInit = true;
+                } else {
+                    const blendRate = bashingNow ? 26.0 : (raisedNow ? 20.0 : 14.0);
+                    this._guardBlend += (targetBlend - this._guardBlend) * (1.0 - Math.exp(-blendRate * safeDt));
+                }
+                const b = Math.max(0.0, Math.min(1.0, this._guardBlend));
+
+                // Rigidly braced orientation in open water + weapon-parity compliant wrist slack on obstacle contact
+                let angDiff = guardFaceAng - restFaceAng;
+                while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+                while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+                let baseFaceAng = restFaceAng + angDiff * b;
+                while (baseFaceAng > Math.PI) baseFaceAng -= Math.PI * 2;
+                while (baseFaceAng < -Math.PI) baseFaceAng += Math.PI * 2;
+                this._baseFaceAngle = baseFaceAng;
+
+                const slackAng = this._stepWristSlackRecovery(safeDt);
+                let nextFaceAng = baseFaceAng + slackAng;
+                while (nextFaceAng > Math.PI) nextFaceAng -= Math.PI * 2;
+                while (nextFaceAng < -Math.PI) nextFaceAng += Math.PI * 2;
+                nextFaceAng = this._clampShieldRearArc(c, bodyAng, nextFaceAng);
+
+                const flipReach = Math.hypot(flipX - sockX, flipY - sockY);
+                const handleReachRatio = (SHIELD_CONFIG && typeof SHIELD_CONFIG.handleReachRatio === 'number')
+                    ? SHIELD_CONFIG.handleReachRatio
+                    : 0.20;
+                const handleExt = flipReach * handleReachRatio * b;
+
+                this.gripX = flipX;
+                this.gripY = flipY;
+                this.handleExtension = handleExt;
+                this.x = flipX + Math.cos(nextFaceAng) * handleExt;
+                this.y = flipY + Math.sin(nextFaceAng) * handleExt;
+                this.faceAngle = nextFaceAng;
+                this.angle = nextFaceAng;
+                this.angularVel = 0.0;
+
+                this.vx = c.vx || 0;
+                this.vy = c.vy || 0;
+                this.elevation = 0.36;
+                this.floorDepth = 0.0;
+                this.outlineAlpha = 0.0;
+                this.promptAlpha = 0.0;
+                this._syncEndpointsFromPose();
+                this.updateInk(safeDt);
+                return;
+            }
+
+            if (this._wasRaised || this.isRaised) this.onLowered();
+            if (this.isBashing) this.endBash();
+            this.handleExtension = 0.0;
+            super.update(safeDt);
+            this.gripX = this.x;
+            this.gripY = this.y;
+            this.faceAngle = this.angle || 0;
+            this._syncEndpointsFromPose();
+        }
+    }
+
+    function spawnShield(x, y) { return spawnGrabbableItem('shield', x, y); }
+
+    function spawnSword(x, y) { return spawnGrabbableItem('sword', x, y); }
+    function spawnAxe(x, y) { return spawnGrabbableItem('axe', x, y); }
+    function spawnMace(x, y) { return spawnGrabbableItem('mace', x, y); }
+    function spawnFlail(x, y) { return spawnGrabbableItem('mace', x, y); }
+    function spawnTrident(x, y) { return spawnGrabbableItem('trident', x, y); }
+    function spawnJavelin(x, y) { return spawnGrabbableItem('javelin', x, y); }
+
+    registerGrabbableItemType({
+        id: 'sword',
+        label: 'Sword',
+        category: 'weapon',
+        mass: WEAPON_ARCHETYPES.sword.mass,
+        description: '75% whale length, +10% turn bonus, lethal unarmored impale',
+        create: (x, y) => new SwordWeapon(x, y)
+    });
+    registerGrabbableItemType({
+        id: 'axe',
+        label: 'Axe',
+        category: 'weapon',
+        mass: WEAPON_ARCHETYPES.axe.mass,
+        description: '66% whale length, top-heavy bash/slice, slight turn/mobility penalty',
+        create: (x, y) => new AxeWeapon(x, y)
+    });
+    registerGrabbableItemType({
+        id: 'mace',
+        label: 'Mace / Flail',
+        category: 'weapon',
+        mass: WEAPON_ARCHETYPES.mace.mass,
+        description: '70% chain length (7 links, in-house Matter.js physics), immense knockback & shield bypass',
+        create: (x, y) => new MaceFlailWeapon(x, y)
+    });
+    registerGrabbableItemType({
+        id: 'trident',
+        label: 'Trident',
+        category: 'trident',
+        mass: WEAPON_ARCHETYPES.trident.mass,
+        description: 'Throwable grabbable projectile; high-force throw may penetrate armor',
+        create: (x, y) => new TridentWeapon(x, y)
+    });
+    registerGrabbableItemType({
+        id: 'javelin',
+        label: 'Javelin',
+        category: 'javelin',
+        mass: WEAPON_ARCHETYPES.javelin.mass,
+        description: 'Throwable grabbable projectile; high-force throw may penetrate armor',
+        create: (x, y) => new JavelinWeapon(x, y)
+    });
+    registerGrabbableItemType({
+        id: 'shield',
+        label: 'Shield',
+        category: 'shield',
+        mass: SHIELD_CONFIG.mass,
+        description: '60% whale length, stamina-backed block, ink deflection, bash disarm & 120ms parry',
+        create: (x, y) => new ShieldItem(x, y)
+    });
+
+    function _renderShieldItemPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha) {
+        const line = getShieldSegmentLine(item, _shieldLineScratch);
+        const offX = -3.0 * elev;
+        const offY = -7.0 * elev;
+        const cx = ix;
+        const cy = iy;
+        const nx = line.normalX;
+        const ny = line.normalY;
+        const tx = line.dirX;
+        const ty = line.dirY;
+        const halfLen = Math.max(12, line.length * 0.5) * renderScale;
+        const thick = Math.max(7, (item.thickness || SHIELD_CONFIG.baseThickness) * renderScale);
+        const curveBulge = thick * 0.72;
+
+        // Check yellow 1/3s parry flash (matches reverse-dash flash cadence & tint)
+        const parryFlashing = Boolean(
+            (item.parryGlowTimer || 0) > 0
+            && (Math.floor(Date.now() / 333.33) % 2 === 0)
+        );
+        const bashGlowing = Boolean(item.isBashing);
+
+        // Compute curved kite/tower shield outer polygon
+        const backPts = 5;
+        const poly = _acquirePoly();
+        for (let i = 0; i <= backPts; i++) {
+            const u = -1 + (2 * i) / backPts;
+            const bow = (1 - u * u) * curveBulge;
+            poly.push(
+                cx + tx * (u * halfLen) + nx * (thick * 0.45 + bow),
+                cy + ty * (u * halfLen) + ny * (thick * 0.45 + bow)
+            );
+        }
+        for (let i = backPts; i >= 0; i--) {
+            const u = -1 + (2 * i) / backPts;
+            const bow = (1 - u * u) * (curveBulge * 0.55);
+            poly.push(
+                cx + tx * (u * halfLen * 0.90) - nx * (thick * 0.55 - bow),
+                cy + ty * (u * halfLen * 0.90) - ny * (thick * 0.55 - bow)
+            );
+        }
+
+        // Shield handle geometry: extends from flipper grip behind the shield to the curved back face
+        const isHeld = Boolean(item.state === 'held' && item.carrier && !item.carrier.isDead);
+        const rawHandleExt = isHeld ? Math.max(0, Number(item.handleExtension) || 0) : 0;
+        const guardBlend = isHeld ? Math.max(0, Math.min(1, Number(item._guardBlend) || 0)) : 0;
+        const baseHandleStub = Math.max(7.5, thick * 0.72) * renderScale;
+        const handleLen = isHeld
+            ? Math.max(rawHandleExt * renderScale, baseHandleStub * (1.0 - guardBlend * 0.25))
+            : baseHandleStub;
+        const shaftW = Math.max(3.6, thick * 0.34);
+        const gripBarHalf = Math.max(5.5, thick * 0.56);
+        const gripX = cx - nx * handleLen;
+        const gripY = cy - ny * handleLen;
+        const mountX = cx + nx * (thick * 0.08);
+        const mountY = cy + ny * (thick * 0.08);
+        const gBarX1 = gripX - tx * gripBarHalf;
+        const gBarY1 = gripY - ty * gripBarHalf;
+        const gBarX2 = gripX + tx * gripBarHalf;
+        const gBarY2 = gripY + ty * gripBarHalf;
+
+        // Ground proximity outline or active parry/bash highlight border (handle + shield)
+        if (parryFlashing) {
+            targetG.lineStyle(shaftW + 7.5, 0xfef08a, 0.92);
+            targetG.moveTo(gripX, gripY);
+            targetG.lineTo(mountX, mountY);
+            targetG.moveTo(gBarX1, gBarY1);
+            targetG.lineTo(gBarX2, gBarY2);
+            targetG.lineStyle(thick * 0.75 + 7.5, 0xfef08a, 0.92);
+            targetG.drawPolygon(poly);
+        } else if (bashGlowing) {
+            targetG.lineStyle(shaftW + 5.0, 0xfbbf24, 0.72);
+            targetG.moveTo(gripX, gripY);
+            targetG.lineTo(mountX, mountY);
+            targetG.moveTo(gBarX1, gBarY1);
+            targetG.lineTo(gBarX2, gBarY2);
+            targetG.lineStyle(thick * 0.55 + 5.0, 0xfbbf24, 0.72);
+            targetG.drawPolygon(poly);
+        } else if (glowAlpha > 0.02) {
+            targetG.lineStyle(shaftW + 4.5, 0xffffff, glowAlpha);
+            targetG.moveTo(gripX, gripY);
+            targetG.lineTo(mountX, mountY);
+            targetG.moveTo(gBarX1, gBarY1);
+            targetG.lineTo(gBarX2, gBarY2);
+            targetG.lineStyle(thick * 0.45 + 4.5, 0xffffff, glowAlpha);
+            targetG.drawPolygon(poly);
+        }
+
+        // Dark outer iron rim
+        const rimCol = parryFlashing ? 0xfef08a : _darkenHex(0x0f172a, dk);
+        const steelCol = parryFlashing ? 0xfde047 : _darkenHex(0x64748b, dk);
+        const woodCol = parryFlashing ? 0xfef9c3 : _darkenHex(0x7c4a24, dk);
+        const handleWoodCol = parryFlashing ? 0xfef9c3 : _darkenHex(0x5c371c, dk);
+        const gripWrapCol = parryFlashing ? 0xfde047 : _darkenHex(0x334155, dk);
+        const bossCol = parryFlashing ? 0xffffff : (bashGlowing ? 0xfbbf24 : _darkenHex(0xcbd5e1, dk));
+
+        // Draw handle behind shield body (outline -> wood shaft -> iron collar -> leather T-grip)
+        targetG.lineStyle(shaftW + 3.0, rimCol, 1.0);
+        targetG.moveTo(gripX, gripY);
+        targetG.lineTo(mountX, mountY);
+        targetG.lineStyle(shaftW + 2.8, rimCol, 1.0);
+        targetG.moveTo(gBarX1, gBarY1);
+        targetG.lineTo(gBarX2, gBarY2);
+
+        targetG.lineStyle(shaftW, handleWoodCol, 1.0);
+        targetG.moveTo(gripX, gripY);
+        targetG.lineTo(mountX, mountY);
+
+        const collarDist = Math.min(handleLen * 0.42, thick * 0.30);
+        const collarX = cx - nx * collarDist;
+        const collarY = cy - ny * collarDist;
+        targetG.lineStyle(shaftW + 1.4, steelCol, 1.0);
+        targetG.moveTo(collarX - nx * 1.1, collarY - ny * 1.1);
+        targetG.lineTo(collarX + nx * 1.1, collarY + ny * 1.1);
+
+        targetG.lineStyle(Math.max(2.6, shaftW * 0.92), gripWrapCol, 1.0);
+        targetG.moveTo(gBarX1, gBarY1);
+        targetG.lineTo(gBarX2, gBarY2);
+
+        targetG.lineStyle(2.4, rimCol, 1.0);
+        targetG.beginFill(woodCol, 1.0);
+        targetG.drawPolygon(poly);
+        targetG.endFill();
+
+        // Steel front plate bevel along the outer curved arc
+        targetG.lineStyle(3.2 * Math.min(1.3, renderScale), steelCol, 0.95);
+        for (let i = 0; i <= backPts; i++) {
+            const u = -1 + (2 * i) / backPts;
+            const bow = (1 - u * u) * curveBulge;
+            const px = cx + tx * (u * halfLen * 0.96) + nx * (thick * 0.36 + bow * 0.92);
+            const py = cy + ty * (u * halfLen * 0.96) + ny * (thick * 0.36 + bow * 0.92);
+            if (i === 0) targetG.moveTo(px, py);
+            else targetG.lineTo(px, py);
+        }
+
+        // Reinforced center boss + cross rivet strap
+        const bossX = cx + nx * (thick * 0.25 + curveBulge * 0.55);
+        const bossY = cy + ny * (thick * 0.25 + curveBulge * 0.55);
+        targetG.lineStyle(1.5, _darkenHex(0x0f172a, dk), 0.95);
+        targetG.beginFill(bossCol, 1.0);
+        targetG.drawCircle(bossX, bossY, Math.max(4.0, thick * 0.48));
+        targetG.endFill();
+
+        // Suppress unused-var lint for offX/offY
+        if (offX > 1e9 && offY > 1e9) return;
+    }
+
+    function _renderWeaponItemPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha) {
+        const line = getWeaponSegmentLine(item, _weaponLineScratch);
+        const offX = -3.0 * elev;
+        const offY = -7.0 * elev;
+        const rx = (item.isFlail ? line.rootX : line.rootX) + offX;
+        const ry = (item.isFlail ? line.rootY : line.rootY) + offY;
+        const tx = line.tipX + offX;
+        const ty = line.tipY + offY;
+        const ux = line.dirX;
+        const uy = line.dirY;
+        const nx = -uy;
+        const ny = ux;
+        const len = Math.max(12, line.length);
+        const sc = renderScale * (item.levelScale || 1.0);
+
+        if (item.isFlail && item.chain && item.chain.nodes && item.chain.nodes.length >= 2) {
+            if (glowAlpha > 0.02) {
+                _drawInterlockingChainOutline(targetG, item.chain.nodes, 0, 0xffffff, glowAlpha, 2.2);
+                targetG.lineStyle(0);
+                targetG.beginFill(0xffffff, glowAlpha);
+                targetG.drawCircle(tx, ty, (item.radius || 13.5) * renderScale + 3.0);
+                targetG.endFill();
+            }
+            // Handle grip
+            targetG.lineStyle(7.5 * Math.min(1.3, sc), _darkenHex(0x090d16, dk), 1.0);
+            targetG.moveTo(rx - ux * 10, ry - uy * 10);
+            targetG.lineTo(rx + ux * 8, ry + uy * 8);
+            targetG.lineStyle(4.2 * Math.min(1.3, sc), _darkenHex(0x5c4033, dk), 1.0);
+            targetG.moveTo(rx - ux * 10, ry - uy * 10);
+            targetG.lineTo(rx + ux * 8, ry + uy * 8);
+            // In-house Matter.js chain
+            _drawInterlockingChain(targetG, item.chain.nodes, 0);
+            // Spiked mace ball head
+            const hr = (item.radius || 13.5) * renderScale;
+            targetG.lineStyle(1.6, _darkenHex(0x090d16, dk), 1.0);
+            targetG.beginFill(_darkenHex(0x475569, dk), 1.0);
+            for (let s = 0; s < 6; s++) {
+                const sa = item.chain.headBody.angle + (s * Math.PI * 2) / 6;
+                const sdx = Math.cos(sa), sdy = Math.sin(sa);
+                const p = _acquirePoly();
+                p.push(
+                    tx - sdy * 3.0, ty + sdx * 3.0,
+                    tx + sdx * (hr + 6.5 * renderScale), ty + sdy * (hr + 6.5 * renderScale),
+                    tx + sdy * 3.0, ty - sdx * 3.0
+                );
+                targetG.drawPolygon(p);
+            }
+            targetG.drawCircle(tx, ty, hr);
+            targetG.endFill();
+            targetG.lineStyle(0);
+            targetG.beginFill(_darkenHex(0x94a3b8, dk), 0.72);
+            targetG.drawCircle(tx - hr * 0.28, ty - hr * 0.28, hr * 0.36);
+            targetG.endFill();
+            return;
+        }
+
+        if (item.isSword) {
+            const bw = 5.4 * Math.min(1.4, sc);
+            const guardPosX = rx + ux * (len * 0.16);
+            const guardPosY = ry + uy * (len * 0.16);
+            if (glowAlpha > 0.02) {
+                targetG.lineStyle(bw * 2.6 + 4.5, 0xffffff, glowAlpha);
+                targetG.moveTo(rx, ry);
+                targetG.lineTo(tx, ty);
+            }
+            // Grip
+            targetG.lineStyle(bw * 1.15, _darkenHex(0x090d16, dk), 1.0);
+            targetG.moveTo(rx, ry);
+            targetG.lineTo(guardPosX, guardPosY);
+            targetG.lineStyle(bw * 0.65, _darkenHex(0x78350f, dk), 1.0);
+            targetG.moveTo(rx, ry);
+            targetG.lineTo(guardPosX, guardPosY);
+            // Tapered blade polygon
+            targetG.lineStyle(1.4, _darkenHex(0x0f172a, dk), 1.0);
+            targetG.beginFill(_darkenHex(0xcbd5e1, dk), 1.0);
+            const bp = _acquirePoly();
+            bp.push(
+                guardPosX + nx * bw, guardPosY + ny * bw,
+                rx + ux * (len * 0.84) + nx * (bw * 0.72), ry + uy * (len * 0.84) + ny * (bw * 0.72),
+                tx, ty,
+                rx + ux * (len * 0.84) - nx * (bw * 0.72), ry + uy * (len * 0.84) - ny * (bw * 0.72),
+                guardPosX - nx * bw, guardPosY - ny * bw
+            );
+            targetG.drawPolygon(bp);
+            targetG.endFill();
+            // Crossguard
+            targetG.lineStyle(4.2, _darkenHex(0x0f172a, dk), 1.0);
+            targetG.moveTo(guardPosX - nx * (bw * 2.2), guardPosY - ny * (bw * 2.2));
+            targetG.lineTo(guardPosX + nx * (bw * 2.2), guardPosY + ny * (bw * 2.2));
+            targetG.lineStyle(2.2, _darkenHex(0xf59e0b, dk), 1.0);
+            targetG.moveTo(guardPosX - nx * (bw * 2.0), guardPosY - ny * (bw * 2.0));
+            targetG.lineTo(guardPosX + nx * (bw * 2.0), guardPosY + ny * (bw * 2.0));
+            return;
+        }
+
+        if (item.isAxe) {
+            const hw = 4.2 * Math.min(1.4, sc);
+            const headBaseX = rx + ux * (len * 0.78);
+            const headBaseY = ry + uy * (len * 0.78);
+            if (glowAlpha > 0.02) {
+                targetG.lineStyle(hw * 3.0 + 4.5, 0xffffff, glowAlpha);
+                targetG.moveTo(rx, ry);
+                targetG.lineTo(tx, ty);
+            }
+            // Haft
+            targetG.lineStyle(hw * 1.45, _darkenHex(0x0f172a, dk), 1.0);
+            targetG.moveTo(rx, ry);
+            targetG.lineTo(tx, ty);
+            targetG.lineStyle(hw * 0.90, _darkenHex(0x713f12, dk), 1.0);
+            targetG.moveTo(rx, ry);
+            targetG.lineTo(tx, ty);
+            // Broad top-heavy double-edged axe head
+            const bladeW = 18.8 * Math.min(1.4, sc);
+            const bladeH = 15.2 * Math.min(1.4, sc);
+            targetG.lineStyle(1.4, _darkenHex(0x0f172a, dk), 1.0);
+            targetG.beginFill(_darkenHex(0x94a3b8, dk), 1.0);
+            const ap = _acquirePoly();
+            ap.push(
+                headBaseX - ux * (bladeH * 0.2), headBaseY - uy * (bladeH * 0.2),
+                headBaseX + ux * (bladeH * 0.95) + nx * bladeW, headBaseY + uy * (bladeH * 0.95) + ny * bladeW,
+                headBaseX + ux * (bladeH * 1.35) + nx * (bladeW * 0.65), headBaseY + uy * (bladeH * 1.35) + ny * (bladeW * 0.65),
+                headBaseX + ux * (bladeH * 0.65), headBaseY + uy * (bladeH * 0.65),
+                headBaseX + ux * (bladeH * 1.35) - nx * (bladeW * 0.65), headBaseY + uy * (bladeH * 1.35) - ny * (bladeW * 0.65),
+                headBaseX + ux * (bladeH * 0.95) - nx * bladeW, headBaseY + uy * (bladeH * 0.95) - ny * bladeW
+            );
+            targetG.drawPolygon(ap);
+            targetG.endFill();
+            return;
+        }
+
+        // Trident / Javelin shaft & head
+        const sw = 3.2 * Math.min(1.3, sc);
+        const startX = rx;
+        const startY = ry;
+        if (glowAlpha > 0.02) {
+            targetG.lineStyle(sw * 2.8 + 4.0, 0xffffff, glowAlpha);
+            targetG.moveTo(startX, startY);
+            targetG.lineTo(tx, ty);
+        }
+        targetG.lineStyle(sw * 1.7, _darkenHex(0x0f172a, dk), 1.0);
+        targetG.moveTo(startX, startY);
+        targetG.lineTo(tx, ty);
+        targetG.lineStyle(sw * 0.95, _darkenHex(item.isTrident ? 0x0e7490 : 0x78350f, dk), 1.0);
+        targetG.moveTo(startX, startY);
+        targetG.lineTo(tx, ty);
+
+        targetG.lineStyle(1.2, _darkenHex(0x0f172a, dk), 1.0);
+        targetG.beginFill(_darkenHex(item.isTrident ? 0x67e8f9 : 0xe2e8f0, dk), 1.0);
+        const hLen = 13.0 * Math.min(1.35, sc);
+        const tp = _acquirePoly();
+        tp.push(
+            tx - ux * hLen + nx * 4.5, ty - uy * hLen + ny * 4.5,
+            tx + ux * 3.0, ty + uy * 3.0,
+            tx - ux * hLen - nx * 4.5, ty - uy * hLen - ny * 4.5
+        );
+        targetG.drawPolygon(tp);
+        targetG.endFill();
+
+        if (item.isTrident) {
+            const forkX = tx - ux * hLen;
+            const forkY = ty - uy * hLen;
+            const spread = 8.5 * Math.min(1.35, sc);
+            targetG.lineStyle(2.6, _darkenHex(0x67e8f9, dk), 1.0);
+            targetG.moveTo(forkX + nx * spread, forkY + ny * spread);
+            targetG.lineTo(tx + nx * spread, ty + ny * spread);
+            targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
+            targetG.lineTo(tx - nx * spread, ty - ny * spread);
+            targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
+            targetG.lineTo(forkX + nx * spread, forkY + ny * spread);
+        }
+    }
+
+    function tryPlayerGrabActiveItem(whale, inpOverride, requiredSide) {
+        if (!whale || whale.isDead || whale.heldDodgeball) return false;
+        if (getFreeFlipperSide(whale) === null) return false;
+        if (typeof whale.hasUsableFlipper === 'function' && !whale.hasUsableFlipper()) return false;
         const cand = selectGrabbableCandidate(whale, _getItemsArray(), inpOverride);
         if (!cand) return false;
-        return cand.grab(whale);
+        const targetSide = getClosestFreeFlipperForItem(whale, cand);
+        if (!targetSide) return false;
+        if (requiredSide === 'left' || requiredSide === 'right') {
+            if (targetSide !== requiredSide) return false;
+        }
+        return cand.grab(whale, targetSide);
     }
 
     let _anyWhaleMineScared = false;
@@ -1978,7 +5992,9 @@
                 continue;
             }
             let nearArmed = false;
-            if (armedCount > 0) {
+            const headInk = (typeof ent.getHeadInkEffectStrength === 'function') ? ent.getHeadInkEffectStrength() : 0.0;
+            const isInkBlind = headInk > MINI_MINE_INK_BLIND_THRESHOLD;
+            if (armedCount > 0 && !isInkBlind) {
                 const ex = ent.x;
                 const ey = ent.y;
                 for (let j = 0; j < armedCount; j++) {
@@ -2041,9 +6057,11 @@
                 const aR = approachRange + (item.radius || MINI_MINE_BASE_RADIUS);
                 item.isApproached = (dx <= aR && dx >= -aR && dy <= aR && dy >= -aR && Math.hypot(dx, dy) <= aR);
                 item.isGrabCandidate = (item === activeCand);
+                item.promptFlipperSide = (item === activeCand) ? getClosestFreeFlipperForItem(p, item) : null;
             } else {
                 item.isApproached = false;
                 item.isGrabCandidate = false;
+                item.promptFlipperSide = null;
             }
 
             item.update(safeDt);
@@ -2179,8 +6197,9 @@
         g.lineStyle(0);
     }
 
-    function _drawDiegeticPromptGraphic(g, x, y, isGamepad, alpha) {
+    function _drawDiegeticPromptGraphic(g, x, y, isGamepad, alpha, flipperSide) {
         if (alpha <= 0.02) return;
+        const isRight = (flipperSide === 'right');
         const px = x + 44;
         const py = y - 16;
 
@@ -2191,15 +6210,16 @@
             g.drawRoundedRect(px - 12, py - 11, 28, 26, 8);
             g.endFill();
 
-            // Molded RT trigger bumper silhouette matching concept art
+            // Molded LT/RT trigger bumper silhouette (mirrored horizontally for left vs right)
+            const s = isRight ? 1 : -1;
             const trig = _acquirePoly();
             trig.push(
-                px - 11, py - 9,
-                px + 8,  py - 13,
-                px + 14, py - 3,
-                px + 12, py + 11,
-                px - 9,  py + 12,
-                px - 14, py + 2
+                px - 11 * s, py - 9,
+                px + 8 * s,  py - 13,
+                px + 14 * s, py - 3,
+                px + 12 * s, py + 11,
+                px - 9 * s,  py + 12,
+                px - 14 * s, py + 2
             );
             g.lineStyle(1.9, 0x090d16, alpha);
             g.beginFill(0xf1f5f9, alpha * 0.96);
@@ -2209,10 +6229,10 @@
             // Top shoulder amber accent bar
             const lip = _acquirePoly();
             lip.push(
-                px - 10, py - 8,
-                px + 7,  py - 12,
-                px + 11, py - 4,
-                px - 9,  py - 1
+                px - 10 * s, py - 8,
+                px + 7 * s,  py - 12,
+                px + 11 * s, py - 4,
+                px - 9 * s,  py - 1
             );
             g.lineStyle(0);
             g.beginFill(0xfacc15, alpha * 0.94);
@@ -2221,16 +6241,22 @@
 
             // Inner bevel shading line
             g.lineStyle(1.2, 0x64748b, alpha * 0.85);
-            g.moveTo(px - 9, py - 1);
-            g.lineTo(px + 11, py - 4);
+            g.moveTo(px - 9 * s, py - 1);
+            g.lineTo(px + 11 * s, py - 4);
 
-            // Clean crisp "RT" vector glyphs (zero PIXI.Text)
+            // Clean crisp "LT" / "RT" vector glyphs (zero PIXI.Text)
             g.lineStyle(1.8, 0x090d16, alpha);
-            // R
-            g.moveTo(px - 6.5, py + 8); g.lineTo(px - 6.5, py + 0.5);
-            g.lineTo(px - 2.0, py + 0.5); g.lineTo(px - 1.2, py + 2.2);
-            g.lineTo(px - 2.0, py + 4.0); g.lineTo(px - 6.5, py + 4.0);
-            g.moveTo(px - 3.6, py + 4.0); g.lineTo(px - 1.0, py + 8);
+            if (isRight) {
+                // R
+                g.moveTo(px - 6.5, py + 8); g.lineTo(px - 6.5, py + 0.5);
+                g.lineTo(px - 2.0, py + 0.5); g.lineTo(px - 1.2, py + 2.2);
+                g.lineTo(px - 2.0, py + 4.0); g.lineTo(px - 6.5, py + 4.0);
+                g.moveTo(px - 3.6, py + 4.0); g.lineTo(px - 1.0, py + 8);
+            } else {
+                // L
+                g.moveTo(px - 6.2, py + 0.5); g.lineTo(px - 6.2, py + 8);
+                g.lineTo(px - 1.4, py + 8);
+            }
             // T
             g.moveTo(px + 1.5, py + 0.5); g.lineTo(px + 8.5, py + 0.5);
             g.moveTo(px + 5.0, py + 0.5); g.lineTo(px + 5.0, py + 8);
@@ -2267,17 +6293,27 @@
             g.drawPolygon(palm);
             g.endFill();
 
-            // Highlighted golden Left Mouse Button quadrant
-            const lmbPoly = _acquirePoly();
-            lmbPoly.push(
-                px - 9.5, py - 1.5,
-                px - 9.5, py - 7.5,
-                px - 5.5, py - 13.2,
-                px - 0.5, py - 13.5,
-                px - 0.5, py - 1.5
-            );
+            // Highlighted golden Left (LMB) or Right (RMB) Mouse Button quadrant
+            const btnPoly = _acquirePoly();
+            if (isRight) {
+                btnPoly.push(
+                    px + 0.5, py - 1.5,
+                    px + 0.5, py - 13.5,
+                    px + 5.5, py - 13.2,
+                    px + 9.5, py - 7.5,
+                    px + 9.5, py - 1.5
+                );
+            } else {
+                btnPoly.push(
+                    px - 9.5, py - 1.5,
+                    px - 9.5, py - 7.5,
+                    px - 5.5, py - 13.2,
+                    px - 0.5, py - 13.5,
+                    px - 0.5, py - 1.5
+                );
+            }
             g.beginFill(0xfacc15, alpha * 0.96);
-            g.drawPolygon(lmbPoly);
+            g.drawPolygon(btnPoly);
             g.endFill();
 
             // Dividing seams + scroll wheel pill
@@ -2288,10 +6324,17 @@
             g.drawRoundedRect(px - 1.5, py - 10.5, 3.0, 5.8, 1.4);
             g.endFill();
 
-            // Tiny crisp "LMB" badge glyph strip at bottom of mouse body
+            // Tiny crisp "LMB" / "RMB" badge glyph strip at bottom of mouse body
             g.lineStyle(1.4, 0x090d16, alpha * 0.92);
-            // L
-            g.moveTo(px - 6.8, py + 3.8); g.lineTo(px - 6.8, py + 9.2); g.lineTo(px - 4.0, py + 9.2);
+            if (isRight) {
+                // R
+                g.moveTo(px - 6.8, py + 9.2); g.lineTo(px - 6.8, py + 3.8); g.lineTo(px - 4.4, py + 3.8);
+                g.lineTo(px - 3.8, py + 5.0); g.lineTo(px - 4.4, py + 6.4); g.lineTo(px - 6.8, py + 6.4);
+                g.moveTo(px - 5.1, py + 6.4); g.lineTo(px - 3.7, py + 9.2);
+            } else {
+                // L
+                g.moveTo(px - 6.8, py + 3.8); g.lineTo(px - 6.8, py + 9.2); g.lineTo(px - 4.0, py + 9.2);
+            }
             // M
             g.moveTo(px - 2.4, py + 9.2); g.lineTo(px - 2.4, py + 3.8); g.lineTo(px - 0.4, py + 6.8);
             g.lineTo(px + 1.6, py + 3.8); g.lineTo(px + 1.6, py + 9.2);
@@ -2338,6 +6381,43 @@
             const radX = r * (1.02 + 0.38 * elev);
             const radY = r * (0.62 + 0.32 * elev);
             const shAlpha = Math.max(0.12, Math.min(0.58, 0.46 * (1.0 - 0.45 * elev) * (1.0 + 0.08 * depthVis.groundProgress) * (gOpacity / 0.45)));
+
+            if (item.isShield) {
+                const line = getShieldSegmentLine(item, _shieldLineScratch);
+                const hLen = (item.state === 'held') ? Math.max(0, Number(item.handleExtension) || 0) : 0;
+                if (hLen > 1.0) {
+                    g.lineStyle(Math.max(4, (item.thickness || 12) * 0.48), 0x0f172a, shAlpha * 0.72);
+                    g.moveTo(item.x - line.normalX * hLen + shadOffX, item.y - line.normalY * hLen + shadOffY);
+                    g.lineTo(item.x + shadOffX, item.y + shadOffY);
+                }
+                g.lineStyle(Math.max(8, (item.thickness || 12) * 1.15), 0x0f172a, shAlpha * 0.85);
+                g.moveTo(line.rootX + shadOffX, line.rootY + shadOffY);
+                g.lineTo(line.tipX + shadOffX, line.tipY + shadOffY);
+                g.lineStyle(0);
+                continue;
+            }
+
+            if (item.isWeapon || item.isTrident || item.isJavelin) {
+                const line = getWeaponSegmentLine(item, _weaponLineScratch);
+                const srx = line.rootX + shadOffX;
+                const sry = line.rootY + shadOffY;
+                const stx = line.tipX + shadOffX;
+                const sty = line.tipY + shadOffY;
+                g.lineStyle(Math.max(4.5, r * 0.85), 0x0f172a, shAlpha * 0.85);
+                g.moveTo(srx, sry);
+                g.lineTo(stx, sty);
+                g.lineStyle(0);
+                g.beginFill(0x0f172a, shAlpha);
+                if (item.isFlail) {
+                    g.drawCircle(stx, sty, r * 0.95);
+                } else if (item.isAxe) {
+                    const hx = srx + line.dirX * (line.length * 0.82);
+                    const hy = sry + line.dirY * (line.length * 0.82);
+                    g.drawCircle(hx, hy, Math.max(12, r * 1.45));
+                }
+                g.endFill();
+                continue;
+            }
 
             g.beginFill(0x0f172a, shAlpha);
             if (typeof g.drawEllipse === 'function') {
@@ -2435,18 +6515,56 @@
             const r = (item.radius || MINI_MINE_BASE_RADIUS) * renderScale;
             const glowAlpha = Math.max(0, Math.min(1, item.outlineAlpha || 0));
 
+            const isWep = Boolean(item.isWeapon || item.isTrident || item.isJavelin);
+            const isShd = Boolean(item.isShield);
             if (useFloorLayer) {
                 floorG._hasVectorContent = true;
                 hasFloorItem = true;
-                const fPad = r + 22;
-                const sx1 = (ix - fPad) * viewScale + viewX;
-                const sy1 = (iy - fPad) * viewScale + viewY;
-                const sx2 = (ix + fPad) * viewScale + viewX;
-                const sy2 = (iy + fPad) * viewScale + viewY;
+                let wx1 = ix - (r + 22);
+                let wy1 = iy - (r + 22);
+                let wx2 = ix + (r + 22);
+                let wy2 = iy + (r + 22);
+                if (isWep || isShd) {
+                    const wLine = isShd ? getShieldSegmentLine(item, _shieldLineScratch) : getWeaponSegmentLine(item, _weaponLineScratch);
+                    const offX = -3.0 * elev;
+                    const offY = -7.0 * elev;
+                    const wPad = Math.max(r + 24, isShd ? 36 : (item.isAxe ? 38 : (item.isFlail ? r + 28 : 26)));
+                    const lx1 = (wLine.rootX < wLine.tipX ? wLine.rootX : wLine.tipX) + offX - wPad;
+                    const ly1 = (wLine.rootY < wLine.tipY ? wLine.rootY : wLine.tipY) + offY - wPad;
+                    const lx2 = (wLine.rootX > wLine.tipX ? wLine.rootX : wLine.tipX) + offX + wPad;
+                    const ly2 = (wLine.rootY > wLine.tipY ? wLine.rootY : wLine.tipY) + offY + wPad;
+                    if (lx1 < wx1) wx1 = lx1;
+                    if (ly1 < wy1) wy1 = ly1;
+                    if (lx2 > wx2) wx2 = lx2;
+                    if (ly2 > wy2) wy2 = ly2;
+                }
+                const sx1 = wx1 * viewScale + viewX;
+                const sy1 = wy1 * viewScale + viewY;
+                const sx2 = wx2 * viewScale + viewX;
+                const sy2 = wy2 * viewScale + viewY;
                 if (sx1 < fMinX) fMinX = sx1;
                 if (sy1 < fMinY) fMinY = sy1;
                 if (sx2 > fMaxX) fMaxX = sx2;
                 if (sy2 > fMaxY) fMaxY = sy2;
+            }
+
+            if (isShd) {
+                const shdGlowAlpha = (item.state === 'idle_world') ? glowAlpha : 0.0;
+                _renderShieldItemPixi(targetG, item, ix, iy, elev, dk, renderScale, shdGlowAlpha);
+                if (typeof targetG.lineStyle === 'function') targetG.lineStyle(0);
+                if (item.state === 'idle_world' && item.promptAlpha > 0.02) {
+                    _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha, item.promptFlipperSide);
+                }
+                continue;
+            }
+
+            if (isWep) {
+                _renderWeaponItemPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha);
+                if (typeof targetG.lineStyle === 'function') targetG.lineStyle(0);
+                if (item.promptAlpha > 0.02) {
+                    _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha, item.promptFlipperSide);
+                }
+                continue;
             }
 
             // 1. Basic crisp white whole-silhouette outline when close (no glow, no halos, no motes)
@@ -2713,9 +6831,9 @@
                 }
             }
 
-            // 7. Crisp diegetic LMB / RT prompt directly next to active grab candidate (always crisp unfiltered on g!)
+            // 7. Crisp diegetic LMB/LT (left flipper) or RMB/RT (right flipper) prompt next to active grab candidate
             if (item.promptAlpha > 0.02) {
-                _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha);
+                _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha, item.promptFlipperSide);
             }
         }
         g.lineStyle(0);
@@ -2753,6 +6871,16 @@
 
     return {
         GRABBABLE_ITEM_TYPES,
+        GRABBABLE_CATEGORIES,
+        isGrabbableCategory,
+        isWeaponCategory,
+        isShieldCategory,
+        isArmorClumpCategory,
+        isGrabbableGroundObject,
+        getEquipmentScaleForLevel,
+        getEquipmentCombatMassFavor,
+        getFreeFlipperSide,
+        getClosestFreeFlipperForItem,
         registerGrabbableItemType,
         getGrabbableItemTypes,
         GrabbableItem,
@@ -2763,6 +6891,8 @@
         getGrabRangeForWhale,
         getApproachRangeForWhale,
         setGrabbableViewTransform,
+        getGrabbableItemCursorCollisionConfig,
+        castGrabbableItemAimRay,
         selectGrabbableCandidate,
         tryPlayerGrabActiveItem,
         updateGrabbableItems,
@@ -2770,8 +6900,30 @@
         renderPixiGrabbableItems,
         MINI_MINE_FUSE_SEC,
         MINI_MINE_POWER_SCALE,
+        MINI_MINE_YELLOW_SPEED_THRESHOLD,
         GRAB_RANGE_TUSK_MULTIPLIER,
         ITEM_MAX_CHARGE,
-        ITEM_CHARGE_SPEED_MULT
+        ITEM_CHARGE_SPEED_MULT,
+        DEFAULT_WHALE_BODY_LENGTH,
+        WEAPON_ARCHETYPES,
+        getWhaleBodyLength,
+        MatterFlailChain,
+        WeaponItem,
+        SwordWeapon,
+        AxeWeapon,
+        MaceFlailWeapon,
+        TridentWeapon,
+        JavelinWeapon,
+        spawnSword,
+        spawnAxe,
+        spawnMace,
+        spawnFlail,
+        spawnTrident,
+        spawnJavelin,
+        getWeaponSegmentLine,
+        SHIELD_CONFIG,
+        ShieldItem,
+        spawnShield,
+        getShieldSegmentLine
     };
 }));

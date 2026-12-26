@@ -138,6 +138,10 @@ class HarpoonProjectile extends Projectile {
 
     fire() {
         if (!this.shooter || this.shooter.isDead || !this.isDocked) return;
+        if (typeof this.shooter.canUseStaminaAbility === 'function' && !this.shooter.canUseStaminaAbility()) return;
+        if (typeof this.shooter.consumeStamina === 'function') {
+            this.shooter.consumeStamina(20);
+        }
         const snout = this.getSnoutPosition();
         this.x = snout.x;
         this.y = snout.y;

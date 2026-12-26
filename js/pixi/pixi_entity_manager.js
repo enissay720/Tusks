@@ -374,11 +374,6 @@
             if (!solid || typeof PixiUtils.bakeGraphicsTexture !== 'function') return null;
 
             const aa = 2;
-            const gSq = new PIXI.Graphics();
-            gSq.lineStyle(1.5, 0xffffff, 1.0);
-            gSq.drawRect(2, 2, 10, 10);
-            const squareFrame = PixiUtils.bakeGraphicsTexture(gSq, 14 * aa, 14 * aa, 0, 0, aa, aa);
-
             const gSqBar = new PIXI.Graphics();
             gSqBar.lineStyle(2.0, 0xffffff, 1.0);
             gSqBar.drawRect(2, 2, 6, 44);
@@ -507,7 +502,7 @@
             gInkFrm.lineTo(inkPx + inkW - 0.5 * sx, inkPy + inkH - 3.6 * sy);
             const inkTankFrame = PixiUtils.bakeGraphicsTexture(gInkFrm, inkTexW, inkTexH, 0, 0, aa, aa);
 
-            this._hudTextures = { solid, squareFrame, squidEnergyFrame, healthBg, tankChamberBg, tankOverlay, dbGaugeBg, dbGaugeFrame, inkTankBg, inkTankFrame };
+            this._hudTextures = { solid, squidEnergyFrame, healthBg, tankChamberBg, tankOverlay, dbGaugeBg, dbGaugeFrame, inkTankBg, inkTankFrame };
             return this._hudTextures;
         }
 
@@ -647,6 +642,8 @@
             const camOffX = wc ? wc.x : -(camera ? camera.x : 0);
             const camOffY = wc ? wc.y : -(camera ? camera.y : 0);
             const glowLayer = (this.meshRenderer && this.meshRenderer._whaleGlowLayer) ? this.meshRenderer._whaleGlowLayer : this.whaleLayer;
+            const activePlayerEnt = (typeof player !== 'undefined' && player) ? player : null;
+            const hideNpcTagsForInk = Boolean(activePlayerEnt && !activePlayerEnt.isDead && activePlayerEnt.isInked);
 
             for (let i = 0; i < totalWhales; i++) {
                 const ent = entities[i];
@@ -841,8 +838,13 @@
                     }
                 }
 
-                // Zero-FBO Pooled Additive Forcefield Shield Glow Sprite (replaces expensive per-whale GlowFilter)
-                if (hasShield && glowShieldEnabled && this.meshRenderer && this.meshRenderer.shieldAuraTexture && glowLayer) {
+                // Zero-FBO Pooled Additive Forcefield Shield Glow Sprite (also reused for yellow near-miss dodge flash glow)
+                const isNearMissYellowGlow = Boolean(
+                    !ent.isDead && ent.nearMissFlashTimer !== undefined && ent.nearMissFlashTimer > 0
+                    && (Math.floor(Date.now() / 333.33) % 2 === 0)
+                );
+                const showGlowAura = Boolean((hasShield && glowShieldEnabled) || isNearMissYellowGlow);
+                if (showGlowAura && this.meshRenderer && this.meshRenderer.shieldAuraTexture && glowLayer) {
                     if (!cache.shieldSprite && typeof PIXI !== 'undefined') {
                         cache.shieldSprite = new PIXI.Sprite(this.meshRenderer.shieldAuraTexture);
                         cache.shieldSprite.anchor.set(0.5, 0.5);
@@ -856,7 +858,13 @@
                         cache.shieldSprite.visible = true;
                         cache.shieldSprite.position.set(ent.x, ent.y);
                         cache.shieldSprite.scale.set(shieldDia / 128);
-                        cache.shieldSprite.alpha = 0.72 + 0.18 * Math.sin((this.frameCounter || 0) * 0.25);
+                        if (isNearMissYellowGlow) {
+                            cache.shieldSprite.tint = 0xfef08a;
+                            cache.shieldSprite.alpha = 0.80;
+                        } else {
+                            cache.shieldSprite.tint = 0xffffff;
+                            cache.shieldSprite.alpha = 0.72 + 0.18 * Math.sin((this.frameCounter || 0) * 0.25);
+                        }
                     }
                 } else if (cache.shieldSprite) {
                     cache.shieldSprite.visible = false;
@@ -899,9 +907,9 @@
                     void gOpacity;
                 }
 
-                // 3. Foreground HUD Elements (Dash Squares / Fuel Tank, Dodgeball Force Bar & Hollow Conduit, Health Bars, Stars) - Zero Floor Shadow
+                // 3. Foreground HUD Elements (Fuel Tank / Ink Tank, Dodgeball Force Bar & Hollow Conduit, Health Bars, Stars) - Zero Floor Shadow
                 if (this.hudGraphics || useHudSprites) {
-                    // Dash Charge Squares or Robo Fuel Tank (Always present; never hidden by Dodgeball Force Bar)
+                    // Robo Fuel Tank or Squid Ink Tank (Dash squares removed)
                     if (!ent.isMothership && ent.maxCharges) {
                         if (ent.isRobo) {
                             if (ent.tankFade === undefined) ent.tankFade = 1.0;
@@ -1207,119 +1215,83 @@
                             }
                         } else {
                             if (cache.inkGroup) cache.inkGroup.visible = false;
-                            const sqSize = 10;
-                            const gap = 5;
-                            const totalH = ent.maxCharges * sqSize + (ent.maxCharges - 1) * gap;
-                            const posX = ent.x + 36;
-                            const startY = ent.y - totalH / 2;
-
-                            let fillCol = 0xffffff;
-                            let strokeCol = 0x111111;
-                            let emptyCol = 0x4b5563;
-                            if (ent.team === 1 && !ent.isPlayer) {
-                                fillCol = 0x38bdf8; strokeCol = 0x0369a1; emptyCol = 0x1e293b;
-                            } else if (ent.team === 2) {
-                                fillCol = 0xef4444; strokeCol = 0x991b1b; emptyCol = 0x1e293b;
-                            }
-
-                            for (let c = 0; c < ent.maxCharges; c++) {
-                                const sqY = startY + c * (sqSize + gap);
-                                const isCharged = (ent.isPlayer && (typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) || ent.chargeMeter >= (c + 1);
-
-                                if (useHudSprites) {
-                                    const spEmpty = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                    if (spEmpty) {
-                                        spEmpty.anchor.set(0, 0);
-                                        spEmpty.position.set(posX, sqY);
-                                        spEmpty.scale.set(sqSize * 0.25, sqSize * 0.25);
-                                        spEmpty.tint = emptyCol;
-                                        spEmpty.alpha = 0.95;
-                                    }
-                                    if (isCharged) {
-                                        const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                        if (spFill) {
-                                            spFill.anchor.set(0, 0);
-                                            spFill.position.set(posX, sqY);
-                                            spFill.scale.set(sqSize * 0.25, sqSize * 0.25);
-                                            spFill.tint = fillCol;
-                                        }
-                                    } else if (c === Math.floor(ent.chargeMeter)) {
-                                        const fillRatio = Math.max(0, Math.min(1.0, ent.chargeMeter - c));
-                                        if (fillRatio > 0.01) {
-                                            const fillH = sqSize * fillRatio;
-                                            let regenFill = fillCol;
-                                            if (fillCol === 0xffffff) {
-                                                const gVal = Math.round(115 + (255 - 115) * fillRatio);
-                                                regenFill = (gVal << 16) | (gVal << 8) | gVal;
-                                            } else if (ent.team === 2) {
-                                                const r = Math.round(130 + (239 - 130) * fillRatio);
-                                                const gb = Math.round(68 * fillRatio);
-                                                regenFill = (r << 16) | (gb << 8) | gb;
-                                            } else if (ent.team === 1 && !ent.isPlayer) {
-                                                const r = Math.round(56 * fillRatio);
-                                                const g = Math.round(100 + (189 - 100) * fillRatio);
-                                                const b = Math.round(160 + (248 - 160) * fillRatio);
-                                                regenFill = (r << 16) | (g << 8) | b;
-                                            }
-                                            const spRegen = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                            if (spRegen) {
-                                                spRegen.anchor.set(0, 0);
-                                                spRegen.position.set(posX, sqY + sqSize - fillH);
-                                                spRegen.scale.set(sqSize * 0.25, fillH * 0.25);
-                                                spRegen.tint = regenFill;
-                                            }
-                                        }
-                                    }
-                                    const spFrm = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.squareFrame);
-                                    if (spFrm) {
-                                        spFrm.anchor.set(2 / 14, 2 / 14);
-                                        spFrm.position.set(posX, sqY);
-                                        spFrm.scale.set(0.5, 0.5);
-                                        spFrm.tint = strokeCol;
-                                    }
-                                } else {
-                                    this.hudGraphics.lineStyle(1.5, strokeCol, 1.0);
-                                    this.hudGraphics.beginFill(emptyCol, 0.95);
-                                    this.hudGraphics.drawRect(posX, sqY, sqSize, sqSize);
-                                    this.hudGraphics.endFill();
-
-                                    if (isCharged) {
-                                        this.hudGraphics.lineStyle(1.5, strokeCol, 1.0);
-                                        this.hudGraphics.beginFill(fillCol, 1.0);
-                                        this.hudGraphics.drawRect(posX, sqY, sqSize, sqSize);
-                                        this.hudGraphics.endFill();
-                                    } else if (c === Math.floor(ent.chargeMeter)) {
-                                        const fillRatio = Math.max(0, Math.min(1.0, ent.chargeMeter - c));
-                                        if (fillRatio > 0.01) {
-                                            const fillH = sqSize * fillRatio;
-                                            let regenFill = fillCol;
-                                            if (fillCol === 0xffffff) {
-                                                const gVal = Math.round(115 + (255 - 115) * fillRatio);
-                                                regenFill = (gVal << 16) | (gVal << 8) | gVal;
-                                            } else if (ent.team === 2) {
-                                                const r = Math.round(130 + (239 - 130) * fillRatio);
-                                                const gb = Math.round(68 * fillRatio);
-                                                regenFill = (r << 16) | (gb << 8) | gb;
-                                            } else if (ent.team === 1 && !ent.isPlayer) {
-                                                const r = Math.round(56 * fillRatio);
-                                                const g = Math.round(100 + (189 - 100) * fillRatio);
-                                                const b = Math.round(160 + (248 - 160) * fillRatio);
-                                                regenFill = (r << 16) | (g << 8) | b;
-                                            }
-                                            this.hudGraphics.lineStyle(0);
-                                            this.hudGraphics.beginFill(regenFill, 1.0);
-                                            this.hudGraphics.drawRect(posX, sqY + sqSize - fillH, sqSize, fillH);
-                                            this.hudGraphics.endFill();
-                                            this.hudGraphics.lineStyle(1.5, strokeCol, 1.0);
-                                            this.hudGraphics.drawRect(posX, sqY, sqSize, sqSize);
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // Dodgeball Energy Gauge (Horizontal XP-styled blended Green->Yellow->Red bar above ball)
                         this._syncDodgeballGaugeForCache(cache, ent, hudTex, useHudSprites, gaugeTime);
+                    }
+
+                    // Universal Shared Stamina Bar Readout (0-100%) below non-mothership whales
+                    if (!ent.isMothership && !ent.isSquid && typeof ent.stamina === 'number') {
+                        const maxStam = (typeof ent.staminaMax === 'number' && ent.staminaMax > 0) ? ent.staminaMax : 100;
+                        const stamRatio = Math.max(0, Math.min(1.0, ent.stamina / maxStam));
+                        const isExhausted = Boolean(ent.isStaminaExhausted);
+                        const isNearMissFlash = Boolean(ent.nearMissFlashTimer > 0 && (Math.floor(Date.now() / 333.33) % 2 === 0));
+                        const sBarW = 46;
+                        const sBarH = 4;
+                        const sBarX = ent.x - sBarW * 0.5;
+                        const sBarY = ent.y + (ent.baseWidth || 28) + 12;
+                        const threshPct = Math.max(0, Math.min(1.0, ((typeof ent.staminaExhaustionThreshold === 'number' ? ent.staminaExhaustionThreshold : 15) / maxStam)));
+                        const threshX = sBarX + sBarW * threshPct;
+                        let sFillCol = 0xfef08a; // soft amber-yellow matching stamina motif
+                        if (isNearMissFlash) {
+                            sFillCol = 0xfacc15;
+                        } else if (isExhausted) {
+                            const exPulse = (Math.floor(Date.now() / 166) % 2 === 0);
+                            sFillCol = exPulse ? 0xef4444 : 0xf59e0b;
+                        } else if (stamRatio >= 0.999) {
+                            sFillCol = 0xe2e8f0;
+                        } else if (ent.team === 2) {
+                            sFillCol = 0xfca5a5;
+                        } else if (ent.team === 1 && !ent.isPlayer) {
+                            sFillCol = 0x7dd3fc;
+                        }
+                        const sAlpha = (stamRatio >= 0.999 && !isExhausted && !isNearMissFlash) ? 0.50 : 0.92;
+                        if (useHudSprites) {
+                            const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                            if (spBg) {
+                                spBg.anchor.set(0, 0);
+                                spBg.position.set(sBarX - 1, sBarY - 1);
+                                spBg.scale.set((sBarW + 2) * 0.25, (sBarH + 2) * 0.25);
+                                spBg.tint = 0x0f172a;
+                                spBg.alpha = sAlpha * 0.9;
+                            }
+                            if (stamRatio > 0.005) {
+                                const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                if (spFill) {
+                                    spFill.anchor.set(0, 0);
+                                    spFill.position.set(sBarX, sBarY);
+                                    spFill.scale.set((sBarW * stamRatio) * 0.25, sBarH * 0.25);
+                                    spFill.tint = sFillCol;
+                                    spFill.alpha = sAlpha;
+                                }
+                            }
+                            if (stamRatio < 0.999 || isExhausted) {
+                                const spThresh = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                if (spThresh) {
+                                    spThresh.anchor.set(0.5, 0);
+                                    spThresh.position.set(threshX, sBarY);
+                                    spThresh.scale.set(0.25, sBarH * 0.25);
+                                    spThresh.tint = isExhausted ? 0xf8fafc : 0x1e293b;
+                                    spThresh.alpha = sAlpha;
+                                }
+                            }
+                        } else if (this.hudGraphics) {
+                            this.hudGraphics.lineStyle(0);
+                            this.hudGraphics.beginFill(0x0f172a, sAlpha * 0.9);
+                            this.hudGraphics.drawRect(sBarX - 1, sBarY - 1, sBarW + 2, sBarH + 2);
+                            this.hudGraphics.endFill();
+                            if (stamRatio > 0.005) {
+                                this.hudGraphics.beginFill(sFillCol, sAlpha);
+                                this.hudGraphics.drawRect(sBarX, sBarY, sBarW * stamRatio, sBarH);
+                                this.hudGraphics.endFill();
+                            }
+                            if (stamRatio < 0.999 || isExhausted) {
+                                this.hudGraphics.lineStyle(1.0, isExhausted ? 0xf8fafc : 0x1e293b, sAlpha);
+                                this.hudGraphics.moveTo(threshX, sBarY);
+                                this.hudGraphics.lineTo(threshX, sBarY + sBarH);
+                            }
+                        }
                     }
 
                     // Health Bars
@@ -1477,7 +1449,12 @@
                 }
 
                 // Overhead Name Tag (Pure HTML DOM overlay with GPU-composited transform, zero PIXI.Text 2D canvas)
-                if ((typeof ent.getTagText === 'function' || ent.name) && typeof document !== 'undefined' && document.getElementById) {
+                if (hideNpcTagsForInk && !ent.isPlayer) {
+                    if (cache.nameEl && cache._nameVisible) {
+                        cache.nameEl.style.display = 'none';
+                        cache._nameVisible = false;
+                    }
+                } else if ((typeof ent.getTagText === 'function' || ent.name) && typeof document !== 'undefined' && document.getElementById) {
                     const labelsRoot = this._worldLabelsEl || (this._worldLabelsEl = document.getElementById('hudWorldLabels'));
                     if (labelsRoot) {
                         if (!cache.nameEl) {
@@ -2245,7 +2222,6 @@
             if (this._hudTextures) {
                 const ht = this._hudTextures;
                 if (ht.solid && typeof ht.solid.destroy === 'function') ht.solid.destroy(true);
-                if (ht.squareFrame && typeof ht.squareFrame.destroy === 'function') ht.squareFrame.destroy(true);
                 if (ht.squidEnergyFrame && typeof ht.squidEnergyFrame.destroy === 'function') ht.squidEnergyFrame.destroy(true);
                 if (ht.healthBg && typeof ht.healthBg.destroy === 'function') ht.healthBg.destroy(true);
                 if (ht.tankChamberBg && typeof ht.tankChamberBg.destroy === 'function') ht.tankChamberBg.destroy(true);

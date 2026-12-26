@@ -225,6 +225,7 @@
         if (typeof squid._syncHasFinFlag === 'function') squid._syncHasFinFlag();
         else squid.hasFin = Boolean(squid.hasFinLeft || squid.hasFinRight);
         squid.frightIntensity = 1.0;
+        squid.hurtExprTimer = 1.8;
 
         const apex = squid.mantleNodes[3];
         const killerAngle = killerWhale ? (killerWhale.angle || 0) : (squid.angle || 0);
@@ -292,6 +293,7 @@
             squid._onMantleDamaged();
         }
         squid.frightIntensity = 1.0;
+        squid.hurtExprTimer = 1.8;
 
         const cutAnchor = severedNodes[0];
         const killerAngle = killerWhale ? (killerWhale.angle || 0) : (squid.angle || 0);
@@ -402,6 +404,7 @@
             limb.hasClub = false;
         }
         squid.frightIntensity = 1.0;
+        squid.hurtExprTimer = 1.8;
 
         const cutNode = severedSegs[0];
         const killerAngle = killerWhale ? (killerWhale.angle || 0) : (squid.angle || 0);
@@ -816,69 +819,186 @@
     }
 
     /**
-     * Whale body nodes push squid main body and mantle out of overlaps cleanly.
+     * Zero-allocation symmetric circle-vs-circle separation with gentle normal velocity damping.
+     */
+    function _resolveSquidCirclePair(nodeA, nodeB, bodyA, bodyB, rA, rB, shareA, shareB, invMassA, invMassB, invSum, stiffness) {
+        const minD = rA + rB;
+        const dx = nodeB.x - nodeA.x;
+        if (dx >= minD || dx <= -minD) return;
+        const dy = nodeB.y - nodeA.y;
+        if (dy >= minD || dy <= -minD) return;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minD * minD) return;
+
+        let nx = 1.0;
+        let ny = 0.0;
+        let d = 0.0;
+        if (d2 > 0.0001) {
+            d = Math.sqrt(d2);
+            const invD = 1.0 / d;
+            nx = dx * invD;
+            ny = dy * invD;
+        }
+        const ov = (minD - d) * stiffness;
+        nodeA.x -= nx * ov * shareA;
+        nodeA.y -= ny * ov * shareA;
+        nodeB.x += nx * ov * shareB;
+        nodeB.y += ny * ov * shareB;
+
+        const vAx = (typeof nodeA.vx === 'number') ? nodeA.vx : (bodyA.vx || 0);
+        const vAy = (typeof nodeA.vy === 'number') ? nodeA.vy : (bodyA.vy || 0);
+        const vBx = (typeof nodeB.vx === 'number') ? nodeB.vx : (bodyB.vx || 0);
+        const vBy = (typeof nodeB.vy === 'number') ? nodeB.vy : (bodyB.vy || 0);
+        const relVn = (vBx - vAx) * nx + (vBy - vAy) * ny;
+        if (relVn < 0) {
+            const restitution = 0.12;
+            const imp = -(1.0 + restitution) * relVn / invSum;
+            const dVA = imp * invMassA * stiffness;
+            const dVB = imp * invMassB * stiffness;
+            nodeA.vx = vAx - nx * dVA;
+            nodeA.vy = vAy - ny * dVA;
+            nodeB.vx = vBx + nx * dVB;
+            nodeB.vy = vBy + ny * dVB;
+        }
+    }
+
+    /**
+     * Whale body nodes push squid main body and mantle out of overlaps cleanly,
+     * and squids resolve solid pairwise separation against other squids.
      */
     function checkWhaleSquidPushCollisions() {
         const squidTargets = _collectActiveSquidTargets();
-        if (squidTargets.length === 0) return;
-        if (typeof entities === 'undefined' || !entities || entities.length === 0) return;
+        const sqCount = squidTargets.length;
+        if (sqCount === 0) return;
 
-        for (let w = 0; w < entities.length; w++) {
-            const whale = entities[w];
-            if (!whale || whale.isDead || whale.isSquid) continue;
-            const wNodes = whale.nodes || [whale];
-            const hasBb = (whale._bbMinX !== undefined);
-            const wMinX = hasBb ? (whale._bbMinX - 80) : (whale.x - 180);
-            const wMaxX = hasBb ? (whale._bbMaxX + 80) : (whale.x + 180);
-            const wMinY = hasBb ? (whale._bbMinY - 80) : (whale.y - 180);
-            const wMaxY = hasBb ? (whale._bbMaxY + 80) : (whale.y + 180);
+        if (typeof entities !== 'undefined' && entities && entities.length > 0) {
+            for (let w = 0; w < entities.length; w++) {
+                const whale = entities[w];
+                if (!whale || whale.isDead || whale.isSquid) continue;
+                const wNodes = whale.nodes || [whale];
+                const hasBb = (whale._bbMinX !== undefined);
+                const wMinX = hasBb ? (whale._bbMinX - 80) : (whale.x - 180);
+                const wMaxX = hasBb ? (whale._bbMaxX + 80) : (whale.x + 180);
+                const wMinY = hasBb ? (whale._bbMinY - 80) : (whale.y - 180);
+                const wMaxY = hasBb ? (whale._bbMaxY + 80) : (whale.y + 180);
 
-            for (let s = 0; s < squidTargets.length; s++) {
-                const squid = squidTargets[s];
-                if (!squid || squid.isDead || squid === whale) continue;
-                if (squid._bbMaxX < wMinX || squid._bbMinX > wMaxX || squid._bbMaxY < wMinY || squid._bbMinY > wMaxY) {
-                    continue;
-                }
-
-                for (let n = 0; n < wNodes.length; n++) {
-                    const wn = wNodes[n];
-                    const wr = wn.radius || 16;
-
-                    // Main body push
-                    const dx = squid.x - wn.x;
-                    const dy = squid.y - wn.y;
-                    const minD = wr + squid.radius;
-                    if (Math.abs(dx) < minD && Math.abs(dy) < minD) {
-                        const d2 = dx * dx + dy * dy;
-                        if (d2 > 0.0001 && d2 < minD * minD) {
-                            const d = Math.sqrt(d2);
-                            const ov = (minD - d) * 0.65;
-                            const nx = dx / d;
-                            const ny = dy / d;
-                            squid.x += nx * ov;
-                            squid.y += ny * ov;
-                            squid.vx += nx * 42;
-                            squid.vy += ny * 42;
-                        }
+                for (let s = 0; s < sqCount; s++) {
+                    const squid = squidTargets[s];
+                    if (!squid || squid.isDead || squid === whale) continue;
+                    if (squid._bbMaxX < wMinX || squid._bbMinX > wMaxX || squid._bbMaxY < wMinY || squid._bbMinY > wMaxY) {
+                        continue;
                     }
 
-                    // Mantle nodes push
-                    for (let m = 0; m < squid.mantleNodes.length; m++) {
-                        const mn = squid.mantleNodes[m];
-                        const mdx = mn.x - wn.x;
-                        const mdy = mn.y - wn.y;
-                        const mMinD = wr + mn.radius;
-                        if (Math.abs(mdx) < mMinD && Math.abs(mdy) < mMinD) {
-                            const md2 = mdx * mdx + mdy * mdy;
-                            if (md2 > 0.0001 && md2 < mMinD * mMinD) {
-                                const md = Math.sqrt(md2);
-                                const mov = (mMinD - md) * 0.6;
-                                const mnx = mdx / md;
-                                const mny = mdy / md;
-                                mn.x += mnx * mov;
-                                mn.y += mny * mov;
-                                mn.vx += mnx * 36;
-                                mn.vy += mny * 36;
+                    for (let n = 0; n < wNodes.length; n++) {
+                        const wn = wNodes[n];
+                        const wr = wn.radius || 16;
+
+                        // Main body push
+                        const dx = squid.x - wn.x;
+                        const dy = squid.y - wn.y;
+                        const minD = wr + squid.radius;
+                        if (Math.abs(dx) < minD && Math.abs(dy) < minD) {
+                            const d2 = dx * dx + dy * dy;
+                            if (d2 > 0.0001 && d2 < minD * minD) {
+                                const d = Math.sqrt(d2);
+                                const ov = (minD - d) * 0.65;
+                                const nx = dx / d;
+                                const ny = dy / d;
+                                squid.x += nx * ov;
+                                squid.y += ny * ov;
+                                squid.vx += nx * 42;
+                                squid.vy += ny * 42;
+                            }
+                        }
+
+                        // Mantle nodes push
+                        for (let m = 0; m < squid.mantleNodes.length; m++) {
+                            const mn = squid.mantleNodes[m];
+                            const mdx = mn.x - wn.x;
+                            const mdy = mn.y - wn.y;
+                            const mMinD = wr + mn.radius;
+                            if (Math.abs(mdx) < mMinD && Math.abs(mdy) < mMinD) {
+                                const md2 = mdx * mdx + mdy * mdy;
+                                if (md2 > 0.0001 && md2 < mMinD * mMinD) {
+                                    const md = Math.sqrt(md2);
+                                    const mov = (mMinD - md) * 0.6;
+                                    const mnx = mdx / md;
+                                    const mny = mdy / md;
+                                    mn.x += mnx * mov;
+                                    mn.y += mny * mov;
+                                    mn.vx += mnx * 36;
+                                    mn.vy += mny * 36;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pairwise Squid <-> Squid solid circle separation
+        if (sqCount > 1) {
+            const hasScaleFn = (typeof Squid !== 'undefined' && typeof Squid.getScaleForLevel === 'function');
+            for (let i = 0; i < sqCount; i++) {
+                const sqA = squidTargets[i];
+                if (!sqA || sqA.isDead) continue;
+                const scaleA = sqA.scale || (hasScaleFn ? Squid.getScaleForLevel(sqA.level) : 1.0);
+                const massA = Math.max(0.2, sqA.mass || (1.4 * scaleA));
+                const invMassA = 1.0 / massA;
+                const rA = sqA.radius || (16 * scaleA);
+                const aMinX = (sqA._bbMinX !== undefined) ? sqA._bbMinX : (sqA.x - 90);
+                const aMaxX = (sqA._bbMaxX !== undefined) ? sqA._bbMaxX : (sqA.x + 90);
+                const aMinY = (sqA._bbMinY !== undefined) ? sqA._bbMinY : (sqA.y - 90);
+                const aMaxY = (sqA._bbMaxY !== undefined) ? sqA._bbMaxY : (sqA.y + 90);
+                const mA = sqA.mantleNodes;
+
+                for (let j = i + 1; j < sqCount; j++) {
+                    const sqB = squidTargets[j];
+                    if (!sqB || sqB.isDead || sqB === sqA) continue;
+                    const bMinX = (sqB._bbMinX !== undefined) ? sqB._bbMinX : (sqB.x - 90);
+                    const bMaxX = (sqB._bbMaxX !== undefined) ? sqB._bbMaxX : (sqB.x + 90);
+                    const bMinY = (sqB._bbMinY !== undefined) ? sqB._bbMinY : (sqB.y - 90);
+                    const bMaxY = (sqB._bbMaxY !== undefined) ? sqB._bbMaxY : (sqB.y + 90);
+                    if (bMaxX < aMinX || bMinX > aMaxX || bMaxY < aMinY || bMinY > aMaxY) continue;
+
+                    const scaleB = sqB.scale || (hasScaleFn ? Squid.getScaleForLevel(sqB.level) : 1.0);
+                    const massB = Math.max(0.2, sqB.mass || (1.4 * scaleB));
+                    const invMassB = 1.0 / massB;
+                    const invSum = invMassA + invMassB;
+                    const shareA = invMassA / invSum;
+                    const shareB = invMassB / invSum;
+                    const rB = sqB.radius || (16 * scaleB);
+                    const mB = sqB.mantleNodes;
+
+                    // Head vs Head
+                    _resolveSquidCirclePair(sqA, sqB, sqA, sqB, rA, rB, shareA, shareB, invMassA, invMassB, invSum, 0.85);
+
+                    // Head A vs Mantle B
+                    if (mB) {
+                        for (let mb = 0; mb < mB.length; mb++) {
+                            const nb = mB[mb];
+                            if (!nb) continue;
+                            _resolveSquidCirclePair(sqA, nb, sqA, sqB, rA, nb.radius || (12 * scaleB), shareA, shareB, invMassA, invMassB, invSum, 0.60);
+                        }
+                    }
+                    // Mantle A vs Head B
+                    if (mA) {
+                        for (let ma = 0; ma < mA.length; ma++) {
+                            const na = mA[ma];
+                            if (!na) continue;
+                            _resolveSquidCirclePair(na, sqB, sqA, sqB, na.radius || (12 * scaleA), rB, shareA, shareB, invMassA, invMassB, invSum, 0.60);
+                        }
+                    }
+                    // Mantle A vs Mantle B
+                    if (mA && mB) {
+                        for (let ma = 0; ma < mA.length; ma++) {
+                            const na = mA[ma];
+                            if (!na) continue;
+                            const nra = na.radius || (12 * scaleA);
+                            for (let mb = 0; mb < mB.length; mb++) {
+                                const nb = mB[mb];
+                                if (!nb) continue;
+                                _resolveSquidCirclePair(na, nb, sqA, sqB, nra, nb.radius || (12 * scaleB), shareA, shareB, invMassA, invMassB, invSum, 0.45);
                             }
                         }
                     }

@@ -51,12 +51,34 @@
         secondaryPressed: false,
         rtPressed: false,
         rtJustPressed: false,
+        ltPressed: false,
+        ltJustPressed: false,
+        rbPressed: false,
+        rbJustPressed: false,
+        l3Pressed: false,
+        l3JustPressed: false,
+        r3Pressed: false,
+        r3JustPressed: false,
         rsbPressed: false,
         rsbJustPressed: false,
         lbPressed: false,
         lmbPressed: false,
         lmbJustPressed: false,
+        rmbPressed: false,
+        rmbJustPressed: false,
         mouse4Pressed: false,
+        weaponPressed: false,
+        weaponJustPressed: false,
+        shieldPressed: false,
+        shieldJustPressed: false,
+        dropLeftPressed: false,
+        dropLeftJustPressed: false,
+        dropRightPressed: false,
+        dropRightJustPressed: false,
+        leftFlipperPressed: false,
+        leftFlipperJustPressed: false,
+        rightFlipperPressed: false,
+        rightFlipperJustPressed: false,
         chargePressed: false,
         chargeJustPressed: false,
         chargeJustReleased: false,
@@ -81,7 +103,9 @@
         left: false,
         right: false,
         dash: false,
-        secondary: false
+        secondary: false,
+        dropLeft: false,
+        dropRight: false
     };
 
     let _moveDeadzone = DEFAULT_MOVE_DEADZONE;
@@ -91,9 +115,21 @@
     let _prevChargePressed = false;
     let _prevCancelChargePressed = false;
     let _prevRtPressed = false;
+    let _prevLtPressed = false;
+    let _prevRbPressed = false;
+    let _prevL3Pressed = false;
+    let _prevR3Pressed = false;
     let _prevRsbPressed = false;
+    let _prevWeaponPressed = false;
+    let _prevShieldPressed = false;
+    let _prevDropLeftPressed = false;
+    let _prevDropRightPressed = false;
+    let _prevLeftFlipperPressed = false;
+    let _prevRightFlipperPressed = false;
     let _lmbTapLatched = false;
+    let _rmbTapLatched = false;
     let _rtTapLatched = false;
+    let _ltTapLatched = false;
     let _activeGamepadIndex = -1;
     let _eventsAttached = false;
     let _lastKbmActivityTime = 0;
@@ -215,6 +251,8 @@
         else if (code === 'KeyD' || code === 'ArrowRight') _keys.right = isDown;
         else if (code === 'Space') _keys.dash = isDown;
         else if (code === 'ShiftLeft' || code === 'ShiftRight') _keys.secondary = isDown;
+        else if (code === 'KeyQ') _keys.dropLeft = isDown;
+        else if (code === 'KeyE') _keys.dropRight = isDown;
         else matched = false;
 
         if (matched && isDown) {
@@ -264,8 +302,9 @@
             _mouseButtonsMask = e.buttons & 0x0F;
         } else {
             const btn = (e && typeof e.button === 'number') ? e.button : 0;
-            if (btn >= 0 && btn <= 3) {
-                const bit = 1 << btn;
+            // DOM MouseEvent: button 0=LMB(0x01), 1=MMB(0x04), 2=RMB(0x02), 3=Mouse4(0x08)
+            const bit = (btn === 0) ? 0x01 : (btn === 2 ? 0x02 : (btn === 1 ? 0x04 : (btn === 3 ? 0x08 : 0)));
+            if (bit) {
                 if (isDown) _mouseButtonsMask |= bit;
                 else _mouseButtonsMask &= ~bit;
             }
@@ -273,6 +312,7 @@
         _mouseDown = (_mouseButtonsMask & 0x07) !== 0;
         InputState.mouseDown = _mouseDown;
         InputState.lmbPressed = (_mouseButtonsMask & 0x01) !== 0;
+        InputState.rmbPressed = (_mouseButtonsMask & 0x02) !== 0;
         InputState.mouse4Pressed = (_mouseButtonsMask & 0x08) !== 0;
     }
 
@@ -289,6 +329,8 @@
         _syncMouseButtonState(e, true);
         if (e && e.button === 0) {
             _lmbTapLatched = true;
+        } else if (e && e.button === 2) {
+            _rmbTapLatched = true;
         }
         _lastKbmActivityTime = _getNowMs();
     }
@@ -304,17 +346,41 @@
         _keys.right = false;
         _keys.dash = false;
         _keys.secondary = false;
+        _keys.dropLeft = false;
+        _keys.dropRight = false;
         _mouseButtonsMask = 0;
         _mouseDown = false;
         InputState.mouseDown = false;
         InputState.lmbPressed = false;
         InputState.lmbJustPressed = false;
+        InputState.rmbPressed = false;
+        InputState.rmbJustPressed = false;
         InputState.mouse4Pressed = false;
         InputState.rtPressed = false;
         InputState.rtJustPressed = false;
+        InputState.ltPressed = false;
+        InputState.ltJustPressed = false;
+        InputState.rbPressed = false;
+        InputState.rbJustPressed = false;
+        InputState.l3Pressed = false;
+        InputState.l3JustPressed = false;
+        InputState.r3Pressed = false;
+        InputState.r3JustPressed = false;
         InputState.rsbPressed = false;
         InputState.rsbJustPressed = false;
         InputState.lbPressed = false;
+        InputState.weaponPressed = false;
+        InputState.weaponJustPressed = false;
+        InputState.shieldPressed = false;
+        InputState.shieldJustPressed = false;
+        InputState.dropLeftPressed = false;
+        InputState.dropLeftJustPressed = false;
+        InputState.dropRightPressed = false;
+        InputState.dropRightJustPressed = false;
+        InputState.leftFlipperPressed = false;
+        InputState.leftFlipperJustPressed = false;
+        InputState.rightFlipperPressed = false;
+        InputState.rightFlipperJustPressed = false;
         InputState.chargePressed = false;
         InputState.chargeJustPressed = false;
         InputState.chargeJustReleased = false;
@@ -323,9 +389,21 @@
         _prevChargePressed = false;
         _prevCancelChargePressed = false;
         _prevRtPressed = false;
+        _prevLtPressed = false;
+        _prevRbPressed = false;
+        _prevL3Pressed = false;
+        _prevR3Pressed = false;
         _prevRsbPressed = false;
+        _prevWeaponPressed = false;
+        _prevShieldPressed = false;
+        _prevDropLeftPressed = false;
+        _prevDropRightPressed = false;
+        _prevLeftFlipperPressed = false;
+        _prevRightFlipperPressed = false;
         _lmbTapLatched = false;
+        _rmbTapLatched = false;
         _rtTapLatched = false;
+        _ltTapLatched = false;
     }
 
     function attachEvents() {
@@ -386,12 +464,34 @@
         InputState.secondaryPressed = false;
         InputState.rtPressed = false;
         InputState.rtJustPressed = false;
+        InputState.ltPressed = false;
+        InputState.ltJustPressed = false;
+        InputState.rbPressed = false;
+        InputState.rbJustPressed = false;
+        InputState.l3Pressed = false;
+        InputState.l3JustPressed = false;
+        InputState.r3Pressed = false;
+        InputState.r3JustPressed = false;
         InputState.rsbPressed = false;
         InputState.rsbJustPressed = false;
         InputState.lbPressed = false;
         InputState.lmbPressed = false;
         InputState.lmbJustPressed = false;
+        InputState.rmbPressed = false;
+        InputState.rmbJustPressed = false;
         InputState.mouse4Pressed = false;
+        InputState.weaponPressed = false;
+        InputState.weaponJustPressed = false;
+        InputState.shieldPressed = false;
+        InputState.shieldJustPressed = false;
+        InputState.dropLeftPressed = false;
+        InputState.dropLeftJustPressed = false;
+        InputState.dropRightPressed = false;
+        InputState.dropRightJustPressed = false;
+        InputState.leftFlipperPressed = false;
+        InputState.leftFlipperJustPressed = false;
+        InputState.rightFlipperPressed = false;
+        InputState.rightFlipperJustPressed = false;
         InputState.chargePressed = false;
         InputState.chargeJustPressed = false;
         InputState.chargeJustReleased = false;
@@ -402,9 +502,21 @@
         _prevChargePressed = false;
         _prevCancelChargePressed = false;
         _prevRtPressed = false;
+        _prevLtPressed = false;
+        _prevRbPressed = false;
+        _prevL3Pressed = false;
+        _prevR3Pressed = false;
         _prevRsbPressed = false;
+        _prevWeaponPressed = false;
+        _prevShieldPressed = false;
+        _prevDropLeftPressed = false;
+        _prevDropRightPressed = false;
+        _prevLeftFlipperPressed = false;
+        _prevRightFlipperPressed = false;
         _lmbTapLatched = false;
+        _rmbTapLatched = false;
         _rtTapLatched = false;
+        _ltTapLatched = false;
         _mouseAimActive = false;
         _lastMouseX = null;
         _lastMouseY = null;
@@ -461,7 +573,11 @@
         let padDash = false;
         let padA = false;
         let padRt = false;
+        let padLt = false;
+        let padRb = false;
         let padLb = false;
+        let padL3 = false;
+        let padR3 = false;
         let padPrimary = false;
         let padSecondary = false;
         let hasPadInput = false;
@@ -480,14 +596,18 @@
             applyRadialDeadzone(rawMoveX, rawMoveY, _moveDeadzone, _lsScratch);
             applyRadialDeadzone(rawAimX, rawAimY, _aimDeadzone, _rsScratch);
 
-            padA = _isButtonPressed(pad, 0); // A button (explicit for UI prompts & confirmation)
+            padA = _isButtonPressed(pad, 0); // A button (UI confirm / legacy dash)
             padLb = _isButtonPressed(pad, 4); // LB (Left Bumper) -> Cancel dodgeball charge / dash
-            padRt = _isButtonPressed(pad, 7); // RT (Right Trigger) -> Charge/Throw dodgeball / Shoot
-            padDash = _isButtonPressed(pad, 6) || padLb || padA; // LT / LB / A -> Boost / Dash
-            padPrimary = padRt || _isButtonPressed(pad, 5); // RT / RB -> Use / Shoot / Ink
-            padSecondary = _isButtonPressed(pad, 1) || _isButtonPressed(pad, 2); // B / X -> Secondary / Protect / Retract
+            padRb = _isButtonPressed(pad, 5); // RB (Right Bumper) -> Dash (or Shield Bash when shield raised)
+            padLt = _isButtonPressed(pad, 6); // LT (Left Trigger) -> Left flipper action (same functionality as RT; NO dash)
+            padRt = _isButtonPressed(pad, 7); // RT (Right Trigger) -> Right flipper action (same functionality as LT; NO dash)
+            padL3 = _isButtonPressed(pad, 10); // L3 (Left Joycon Button) -> Drop Left Flipper Item
+            padR3 = _isButtonPressed(pad, 11); // R3 (Right Joycon Button) -> Drop Right Flipper Item
+            padDash = padRb || padLb || padA;
+            padPrimary = padRt || padLt;
+            padSecondary = _isButtonPressed(pad, 1) || _isButtonPressed(pad, 2);
 
-            hasPadInput = (_lsScratch.mag > 0 || _rsScratch.mag > 0 || padDash || padPrimary || padSecondary);
+            hasPadInput = (_lsScratch.mag > 0 || _rsScratch.mag > 0 || padDash || padPrimary || padSecondary || padL3 || padR3);
             if (hasPadInput) {
                 InputState.activeDevice = 'gamepad';
                 _mouseAimActive = false;
@@ -542,7 +662,7 @@
         InputState.mouseIdleTimer = _mouseIdleTimer;
         InputState.mouseDown = _mouseDown;
 
-        if (!pad || (!hasPadInput && (hasKbmMove || kbmDash || kbmSecondary))) {
+        if (!pad || (!hasPadInput && (hasKbmMove || kbmDash || kbmSecondary || _keys.dropLeft || _keys.dropRight))) {
             if (!pad) {
                 InputState.activeDevice = 'kbm';
             } else if (_lastKbmActivityTime > 0) {
@@ -638,17 +758,75 @@
         InputState.rtJustPressed = Boolean((rtNow && !_prevRtPressed) || _rtTapLatched);
         _prevRtPressed = rtNow;
         _rtTapLatched = false;
-        const rsbNow = Boolean(pad && _isButtonPressed(pad, 11)); // RSB / R3 -> Spawn Mini Mine near player
-        InputState.rsbPressed = rsbNow;
-        InputState.rsbJustPressed = Boolean(rsbNow && !_prevRsbPressed);
-        _prevRsbPressed = rsbNow;
+        const ltNow = Boolean(pad && padLt);
+        InputState.ltPressed = ltNow;
+        InputState.ltJustPressed = Boolean((ltNow && !_prevLtPressed) || _ltTapLatched);
+        _prevLtPressed = ltNow;
+        _ltTapLatched = false;
+        const rbNow = Boolean(pad && padRb);
+        InputState.rbPressed = rbNow;
+        InputState.rbJustPressed = Boolean(rbNow && !_prevRbPressed);
+        _prevRbPressed = rbNow;
+        const l3Now = Boolean(pad && padL3);
+        InputState.l3Pressed = l3Now;
+        InputState.l3JustPressed = Boolean(l3Now && !_prevL3Pressed);
+        _prevL3Pressed = l3Now;
+        const r3Now = Boolean(pad && padR3);
+        InputState.r3Pressed = r3Now;
+        InputState.r3JustPressed = Boolean(r3Now && !_prevR3Pressed);
+        _prevR3Pressed = r3Now;
+        // Preserve rsb* aliases pointing at R3 (button 11)
+        InputState.rsbPressed = r3Now;
+        InputState.rsbJustPressed = InputState.r3JustPressed;
+        _prevRsbPressed = r3Now;
         InputState.lbPressed = Boolean(pad && padLb);
         const lmbNow = (_mouseButtonsMask & 0x01) !== 0;
         InputState.lmbPressed = lmbNow;
         InputState.lmbJustPressed = Boolean(_lmbTapLatched);
         _lmbTapLatched = false;
+        const rmbNow = (_mouseButtonsMask & 0x02) !== 0;
+        InputState.rmbPressed = rmbNow;
+        InputState.rmbJustPressed = Boolean(_rmbTapLatched);
+        _rmbTapLatched = false;
         InputState.mouse4Pressed = (_mouseButtonsMask & 0x08) !== 0;
-        InputState.chargePressed = (InputState.activeDevice === 'gamepad' && pad) ? InputState.rtPressed : InputState.lmbPressed;
+
+        // Symmetric flipper trigger pairs (NO dash functionality on LT/RT/LMB/RMB):
+        // Left Flipper: LMB / LT, Right Flipper: RMB / RT
+        const leftFlipNow = Boolean(lmbNow || ltNow);
+        InputState.leftFlipperPressed = leftFlipNow;
+        InputState.leftFlipperJustPressed = Boolean((leftFlipNow && !_prevLeftFlipperPressed) || InputState.lmbJustPressed || InputState.ltJustPressed);
+        _prevLeftFlipperPressed = leftFlipNow;
+
+        const rightFlipNow = Boolean(rmbNow || rtNow);
+        InputState.rightFlipperPressed = rightFlipNow;
+        InputState.rightFlipperJustPressed = Boolean((rightFlipNow && !_prevRightFlipperPressed) || InputState.rmbJustPressed || InputState.rtJustPressed);
+        _prevRightFlipperPressed = rightFlipNow;
+
+        // Weapon/Shield aliases mirror symmetric pairs; actual flipper-item routing happens per equipped slot
+        const weaponNow = Boolean(leftFlipNow || rightFlipNow);
+        InputState.weaponPressed = weaponNow;
+        InputState.weaponJustPressed = Boolean((weaponNow && !_prevWeaponPressed) || InputState.leftFlipperJustPressed || InputState.rightFlipperJustPressed);
+        _prevWeaponPressed = weaponNow;
+
+        const shieldNow = Boolean(rightFlipNow || leftFlipNow);
+        InputState.shieldPressed = shieldNow;
+        InputState.shieldJustPressed = Boolean((shieldNow && !_prevShieldPressed) || InputState.rightFlipperJustPressed || InputState.leftFlipperJustPressed);
+        _prevShieldPressed = shieldNow;
+
+        const dropLeftNow = Boolean(_keys.dropLeft || l3Now);
+        InputState.dropLeftPressed = dropLeftNow;
+        InputState.dropLeftJustPressed = Boolean(dropLeftNow && !_prevDropLeftPressed);
+        _prevDropLeftPressed = dropLeftNow;
+
+        const dropRightNow = Boolean(_keys.dropRight || r3Now);
+        InputState.dropRightPressed = dropRightNow;
+        InputState.dropRightJustPressed = Boolean(dropRightNow && !_prevDropRightPressed);
+        _prevDropRightPressed = dropRightNow;
+
+        // LT has same functionality as RT, RMB has same functionality as LMB
+        InputState.chargePressed = (InputState.activeDevice === 'gamepad' && pad)
+            ? Boolean(InputState.rtPressed || InputState.ltPressed)
+            : Boolean(InputState.lmbPressed || InputState.rmbPressed);
         InputState.chargeJustPressed = Boolean(InputState.chargePressed && !_prevChargePressed);
         InputState.chargeJustReleased = Boolean(!InputState.chargePressed && _prevChargePressed);
         _prevChargePressed = InputState.chargePressed;
@@ -668,7 +846,12 @@
 
     function isMouseAimActive() {
         if (!_mouseAimActive) return false;
-        const holdingDodgeball = Boolean(typeof player !== 'undefined' && player && player.isPlayer && !player.isDead && (player.heldDodgeball || player.heldItem));
+        const hasPlayer = Boolean(typeof player !== 'undefined' && player && player.isPlayer && !player.isDead);
+        const _heldIsWeaponOnly = Boolean(hasPlayer && !player.heldDodgeball && (
+            (player.heldWeapon && !player.heldWeapon.isDead && !player.heldWeapon.isBroken)
+            || (player.heldItem && (player.heldItem.isWeapon || player.heldItem.category === 'weapon' || player.heldItem.category === 'trident' || player.heldItem.category === 'javelin'))
+        ));
+        const holdingDodgeball = Boolean(hasPlayer && (player.heldDodgeball || (player.heldItem && !_heldIsWeaponOnly)));
         if (holdingDodgeball) {
             const dbTimeout = (typeof mouseAimIdleTimeoutDodgeball !== 'undefined') ? _cfgNum(mouseAimIdleTimeoutDodgeball, MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC, 0) : MOUSE_AIM_IDLE_TIMEOUT_DODGEBALL_SEC;
             return _mouseIdleTimer < dbTimeout - 1e-9;

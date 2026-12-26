@@ -46,16 +46,230 @@ class ProjectileManager {
         const aliveWhales = this._aliveWhalesScratch;
         const aliveCount = aliveWhales.length;
 
-        for (let pIdx = 0; pIdx < this.projectiles.length; pIdx++) {
+        for (let pIdx = this.projectiles.length - 1; pIdx >= 0; pIdx--) {
             const proj = this.projectiles[pIdx];
-            if (!proj) continue;
+            if (!proj) {
+                this.projectiles.splice(pIdx, 1);
+                continue;
+            }
 
             proj.update(dt, obstacles);
 
             // Active collision sweeps for airborne or unanchored dragged harpoons
             if (proj.type === 'HARPOON' && (proj.state === 'FLYING' || proj.state === 'UNANCHORED')) {
                 this.checkHarpoonCollisions(proj, aliveWhales, aliveCount, obstacles);
+            } else if ((proj.type === 'TRIDENT' || proj.type === 'JAVELIN' || proj.isTrident || proj.isJavelin) && proj.state === 'projectile') {
+                // Milestone 5: Ballistic Trident / Javelin collision & armor penetration (NO impact FX)
+                this.checkThrownWeaponCollisions(proj, aliveWhales, aliveCount, obstacles);
             }
+        }
+    }
+
+    /**
+     * Milestone 5: Ballistic Trident / Javelin hit detection & armor penetration.
+     * Strictly NO weapon impact VFX in this milestone.
+     */
+    checkThrownWeaponCollisions(proj, aliveWhales, count, obstacles) {
+        if (!proj || proj.isDead || proj.state !== 'projectile') return;
+        const speed = Math.hypot(proj.vx || 0, proj.vy || 0);
+        if (speed <= 40) {
+            if (typeof proj.deactivate === 'function') proj.deactivate();
+            return;
+        }
+        const tipX = (proj.tipX !== undefined) ? proj.tipX : proj.x;
+        const tipY = (proj.tipY !== undefined) ? proj.tipY : proj.y;
+        const rootX = (proj.rootX !== undefined) ? proj.rootX : proj.x;
+        const rootY = (proj.rootY !== undefined) ? proj.rootY : proj.y;
+        const hitRad = Math.max(8, proj.radius || 9);
+
+        // 1. Obstacle collision sweep (tip, mid, and root so narrow pillars cannot be skipped)
+        const midX = (rootX + tipX) * 0.5;
+        const midY = (rootY + tipY) * 0.5;
+        if (obstacles && obstacles.length > 0) {
+            for (let o = 0; o < obstacles.length; o++) {
+                const obs = obstacles[o];
+                if (!obs) continue;
+                const obsR = (obs.radius || 30) + hitRad;
+                if (Math.abs(tipX - obs.x) > obsR + 48 && Math.abs(proj.x - obs.x) > obsR + 48 && Math.abs(rootX - obs.x) > obsR + 48) continue;
+                if (Math.abs(tipY - obs.y) > obsR + 48 && Math.abs(proj.y - obs.y) > obsR + 48 && Math.abs(rootY - obs.y) > obsR + 48) continue;
+                let hit = null;
+                for (let k = 0; k < 3; k++) {
+                    const sx = (k === 0) ? tipX : ((k === 1) ? midX : rootX);
+                    const sy = (k === 0) ? tipY : ((k === 1) ? midY : rootY);
+                    if (typeof obs.resolveCircleCollision === 'function') {
+                        hit = obs.resolveCircleCollision(sx, sy, hitRad);
+                    } else {
+                        const dx = sx - obs.x;
+                        const dy = sy - obs.y;
+                        const d = Math.hypot(dx, dy);
+                        if (d < obsR && d > 0.001) {
+                            hit = { nx: dx / d, ny: dy / d, overlap: obsR - d };
+                        }
+                    }
+                    if (hit) break;
+                }
+                if (hit) {
+                    proj.x += hit.nx * (hit.overlap || 4);
+                    proj.y += hit.ny * (hit.overlap || 4);
+                    proj.vx = (proj.vx || 0) * -0.25;
+                    proj.vy = (proj.vy || 0) * -0.25;
+                    if (typeof proj.deactivate === 'function') proj.deactivate();
+                    return;
+                }
+            }
+        }
+
+        // 2. Whale & Squid collision & force-gated armor penetration sweep
+        const thrower = proj.thrower || null;
+        const penThresh = proj.armorPenetrationSpeedThreshold || 650;
+        const chargeThresh = proj.armorPenetrationChargeThreshold || 0.42;
+        const penForce = Math.max(speed, proj.lastThrowSpeed || 0);
+        const dirX = (speed > 0.001) ? (proj.vx / speed) : Math.cos(proj.angle || 0);
+        const dirY = (speed > 0.001) ? (proj.vy / speed) : Math.sin(proj.angle || 0);
+        const massFavor = proj.combatMassFavor || (1.0 + (Math.max(1, proj.lastThrowerLevel || 1) - 1) * 0.04);
+        const pMinX = Math.min(rootX, tipX) - hitRad;
+        const pMaxX = Math.max(rootX, tipX) + hitRad;
+        const pMinY = Math.min(rootY, tipY) - hitRad;
+        const pMaxY = Math.max(rootY, tipY) + hitRad;
+        const abx = tipX - rootX;
+        const aby = tipY - rootY;
+        const abLenSq = abx * abx + aby * aby;
+        const sqList = (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) ? envSquids : null;
+        const totalPass = sqList ? (count + sqList.length) : count;
+
+        for (let i = 0; i < totalPass; i++) {
+            const victim = (i < count) ? aliveWhales[i] : sqList[i - count];
+            if (!victim || victim.isDead) continue;
+            if (victim === thrower && (proj.selfGraceTimer || 0) > 0) continue;
+            if (thrower && thrower.team !== 0 && thrower.team === victim.team) continue;
+            if (proj._projHitWhales && proj._projHitWhales.has(victim)) continue;
+
+            if (victim._bbMinX !== undefined) {
+                if (pMaxX < victim._bbMinX || pMinX > victim._bbMaxX || pMaxY < victim._bbMinY || pMinY > victim._bbMaxY) continue;
+            }
+
+            const nodes = (victim.isSquid && victim.mantleNodes && victim.mantleNodes.length > 0) ? victim.mantleNodes : victim.nodes;
+            if (!nodes || nodes.length === 0) continue;
+            let hitSeg = -1;
+            let hitX = tipX;
+            let hitY = tipY;
+            for (let n = 0; n < nodes.length; n++) {
+                const nd = nodes[n];
+                const r = (nd.radius || 14) + hitRad;
+                let cx = rootX;
+                let cy = rootY;
+                if (abLenSq > 0.0001) {
+                    let t = ((nd.x - rootX) * abx + (nd.y - rootY) * aby) / abLenSq;
+                    if (t < 0) t = 0;
+                    else if (t > 1) t = 1;
+                    cx = rootX + abx * t;
+                    cy = rootY + aby * t;
+                }
+                const dx = nd.x - cx;
+                const dy = nd.y - cy;
+                if (dx * dx + dy * dy <= r * r) {
+                    hitSeg = n;
+                    hitX = nd.x;
+                    hitY = nd.y;
+                    break;
+                }
+            }
+            if (hitSeg === -1) continue;
+
+            if (proj._projHitWhales) proj._projHitWhales.add(victim);
+
+            const hasArmor = Boolean(victim.hasArmor || victim.isArmored || (typeof victim.armor === 'number' && victim.armor > 0));
+            const victimShield = victim.heldShield || null;
+            const hasShield = Boolean(
+                victim.isShieldRaised && !victim.isShieldBashing
+                && victimShield && !victimShield.isBroken && !victimShield.isDead && !victimShield.isBashing
+            );
+            const hasEnoughForce = (penForce >= penThresh) || ((proj.lastThrowCharge || 0) >= chargeThresh && speed >= penThresh * 0.70);
+
+            // Milestone 6: 120 ms Shield Parry reflects projectile force & deals zero stamina damage
+            if (hasShield && victimShield && (typeof victimShield.isParryActive === 'function' ? victimShield.isParryActive() : ((victimShield.parryTimer || 0) > 0))) {
+                const _pAng = victim.angle || 0;
+                const _inDotP = ((proj.x - victim.x) * Math.cos(_pAng) + (proj.y - victim.y) * Math.sin(_pAng)) / Math.max(1, Math.hypot(proj.x - victim.x, proj.y - victim.y));
+                if (_inDotP > -0.15) {
+                    if (typeof victimShield.triggerParryGlow === 'function') victimShield.triggerParryGlow(1.0);
+                    else victimShield.parryGlowTimer = 1.0;
+                    const reflRatio = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.parryReflectRatio) ? SHIELD_CONFIG.parryReflectRatio : 0.80;
+                    proj.vx = -(proj.vx || 0) * reflRatio;
+                    proj.vy = -(proj.vy || 0) * reflRatio;
+                    proj.angle = Math.atan2(proj.vy, proj.vx);
+                    proj.lastThrower = victim;
+                    proj.selfGraceTimer = 0.25;
+                    if (proj._projHitWhales) proj._projHitWhales.clear();
+                    if (typeof GameEvents !== 'undefined') {
+                        GameEvents.emit('shield:parried', { defender: victim, attacker: thrower, shield: victimShield, reflectedForce: speed * reflRatio, x: hitX, y: hitY });
+                    }
+                    continue;
+                }
+            }
+
+            let baseDmg = (proj.baseDamage || 50) * Math.max(0.55, Math.min(2.0, speed / 780)) * massFavor;
+            let armorPenetrated = false;
+            let projBlockedByShield = false;
+            if (hasShield && victimShield && !hasEnoughForce) {
+                projBlockedByShield = true;
+                baseDmg *= (proj.shieldDamageMult || 0.55);
+                if (typeof victim.consumeStamina === 'function') {
+                    const pNorm = Math.max(0, Math.min(1, (speed - 250) / 850));
+                    const pStamMin = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.staminaDmgMin) ? SHIELD_CONFIG.staminaDmgMin.projectile : 12;
+                    const pStamMax = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.staminaDmgMax) ? SHIELD_CONFIG.staminaDmgMax.projectile : 28;
+                    victim.consumeStamina(pStamMin + (pStamMax - pStamMin) * pNorm);
+                }
+                if (typeof victimShield.applyDurabilityDamage === 'function') {
+                    victimShield.applyDurabilityDamage(baseDmg * (proj.shieldBreakMult || 0.6));
+                }
+            } else if (hasArmor) {
+                if (hasEnoughForce) {
+                    // Thrown with sufficient force: penetrates armor!
+                    armorPenetrated = true;
+                    proj.hasPenetratedArmor = true;
+                    baseDmg *= (proj.armorPenetrationDamageMult || 1.25);
+                    if (typeof victim.armor === 'number' && victim.armor > 0) {
+                        victim.armor = Math.max(0, victim.armor - (baseDmg * (proj.armorBreakMult || 0.85)));
+                    }
+                } else {
+                    baseDmg *= (proj.armorDamageMult || 0.52);
+                }
+            }
+
+            if (victim.isSquid && typeof killSquidWithTusk === 'function') {
+                killSquidWithTusk(victim, thrower);
+            } else if (typeof victim.applySegmentDamage === 'function') {
+                victim.applySegmentDamage(hitSeg, baseDmg);
+            }
+            const _shdKbMultP = projBlockedByShield ? ((typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.blockKnockbackMult) ? SHIELD_CONFIG.blockKnockbackMult : 0.40) : 1.0;
+            const kbMag = (180 + speed * 0.25) * (proj.knockbackMult || 1.0) * massFavor * _shdKbMultP;
+            victim.vx = (victim.vx || 0) + dirX * kbMag;
+            victim.vy = (victim.vy || 0) + dirY * kbMag;
+            if (typeof victim.applyCollisionTorque === 'function') {
+                victim.applyCollisionTorque(hitX, hitY, dirX * kbMag, dirY * kbMag, 2.0);
+            }
+            if (typeof victim.addDaze === 'function') {
+                victim.addDaze(14 * (proj.concussiveMult || 0.8));
+            }
+            if (typeof victim.triggerReflexBlink === 'function') victim.triggerReflexBlink(0.22);
+            if (typeof GameEvents !== 'undefined') {
+                GameEvents.emit('weapon:projectile_hit', {
+                    projectile: proj,
+                    weaponType: proj.weaponType,
+                    attacker: thrower,
+                    victim,
+                    segmentIndex: hitSeg,
+                    damageDealt: baseDmg,
+                    armorPenetrated,
+                    speed
+                });
+            }
+
+            // Deflect/slow down cleanly into world state for re-grab (NO impact FX)
+            proj.vx = (proj.vx || 0) * (armorPenetrated ? 0.18 : -0.18);
+            proj.vy = (proj.vy || 0) * (armorPenetrated ? 0.18 : -0.18);
+            if (typeof proj.deactivate === 'function') proj.deactivate();
+            return;
         }
     }
 

@@ -16,7 +16,7 @@
 
     const DEFAULT_SWIM_STRAFE_MULTI = 0.72;
     const DEFAULT_SWIM_BACKTRACK_MULTI = 0.48;
-    const DEFAULT_DASH_STRAFE_MULTI = 0.68;
+    const DEFAULT_DASH_STRAFE_MULTI = 1.0;
     const DEFAULT_DASH_BACKTRACK_MULTI = 1.0;
 
     const _intentScratch = {
@@ -46,6 +46,12 @@
     function isAdvancedControlMode() {
         // Classic movement is officially deprecated; Advanced Movement is the sole supported control scheme.
         return true;
+    }
+
+    function _isHoldingWeapon(whale) {
+        if (!whale || whale.heldDodgeball) return false;
+        const isWep = (it) => Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon' || it.category === 'trident' || it.category === 'javelin'));
+        return isWep(whale.leftFlipperItem) || isWep(whale.rightFlipperItem) || isWep(whale.heldWeapon);
     }
 
     /**
@@ -95,9 +101,9 @@
     }
 
     function getDashMultiplier(alignDot) {
-        const strafe = (typeof advDashStrafeMulti === 'number') ? advDashStrafeMulti : DEFAULT_DASH_STRAFE_MULTI;
-        const back = (typeof advDashBacktrackMulti === 'number') ? advDashBacktrackMulti : DEFAULT_DASH_BACKTRACK_MULTI;
-        return computeAlignmentMultiplier(alignDot, 1.0, strafe, back);
+        // Universal dash rework: remove all facing-relative directional speed/distance penalties.
+        void alignDot;
+        return 1.0;
     }
 
     /**
@@ -137,13 +143,16 @@
         const hasMove = moveMag > 0.001;
         const aimMag = Math.max(0, Math.min(1, inp.aimMag || 0));
         const hasAim = aimMag > 0.001;
+        const holdingWeapon = _isHoldingWeapon(whale);
         const isKbmMouseAim = Boolean(
-            !hasAim && inp.activeDevice === 'kbm'
+            !holdingWeapon && !hasAim && inp.activeDevice === 'kbm'
             && typeof InputManager !== 'undefined' && InputManager
             && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive()
             && (Boolean(whale.heldDodgeball) || inp.cursorAlpha === undefined || inp.cursorAlpha > 0.0)
         );
-        const hasTwinStickAim = Boolean(hasAim || isKbmMouseAim);
+        // When holding a weapon (and not a dodgeball), keep normal forward steering (no strafing/backtracking)
+        // so the cursor / Right Stick freely aims the weapon arm in 360 degrees independently.
+        const hasTwinStickAim = Boolean(!holdingWeapon && (hasAim || isKbmMouseAim));
 
         res.active = true;
         res.moveX = hasMove ? inp.moveX : 0;
@@ -199,13 +208,14 @@
         }
 
         const hasAim = Boolean((inp.aimMag || 0) > 0.001);
+        const holdingWeapon = _isHoldingWeapon(whale);
         const isKbmMouseAim = Boolean(
-            !hasAim && inp.activeDevice === 'kbm'
+            !holdingWeapon && !hasAim && inp.activeDevice === 'kbm'
             && typeof InputManager !== 'undefined' && InputManager
             && typeof InputManager.isMouseAimActive === 'function' && InputManager.isMouseAimActive()
             && (Boolean(whale.heldDodgeball) || inp.cursorAlpha === undefined || inp.cursorAlpha > 0.0)
         );
-        const hasTwinStickAim = Boolean(hasAim || isKbmMouseAim);
+        const hasTwinStickAim = Boolean(!holdingWeapon && (hasAim || isKbmMouseAim));
 
         const len = Math.hypot(inp.moveX, inp.moveY);
         const mx = len > 1e-6 ? inp.moveX / len : Math.cos(facing);

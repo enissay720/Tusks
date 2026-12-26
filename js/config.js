@@ -161,6 +161,8 @@ const DODGEBALL_CANCEL_DECAY_DURATION_SEC = 0.2;    // current -> 0 over 0.2s on
 const DODGEBALL_SPEEDBALL_THRESHOLD = 1400;
 const DODGEBALL_SPEEDBALL_DROP_THRESHOLD = DODGEBALL_SPEEDBALL_THRESHOLD;
 const DODGEBALL_STATIONARY_SPEED_THRESHOLD = 40; // Max speed (px/s) for a neutral ball to be considered stationary
+const DODGEBALL_WINDUP_FADE_SPEED_THRESHOLD = 220; // Max speed (px/s) for slow/stationary dodgeballs to fade while winding up
+const DODGEBALL_WINDUP_FADE_HYSTERESIS = 40; // Hysteresis band (px/s) above fade threshold to prevent alpha flicker
 const DODGEBALL_IMPULSE_FACTOR = 0.35; // Proportional impulse multiplier applied to whales on dodgeball contact
 const DODGEBALL_RETICLE_MAX_RANGE = Infinity; // Aim reticle maximum projection range (limitless)
 let dodgeballReticleEnabled = true;   // 3-line cursor-following aim reticle for dodgeball carrier
@@ -203,6 +205,8 @@ if (typeof globalThis !== 'undefined') {
     globalThis.DODGEBALL_SPEEDBALL_THRESHOLD = DODGEBALL_SPEEDBALL_THRESHOLD;
     globalThis.DODGEBALL_SPEEDBALL_DROP_THRESHOLD = DODGEBALL_SPEEDBALL_DROP_THRESHOLD;
     globalThis.DODGEBALL_STATIONARY_SPEED_THRESHOLD = DODGEBALL_STATIONARY_SPEED_THRESHOLD;
+    globalThis.DODGEBALL_WINDUP_FADE_SPEED_THRESHOLD = DODGEBALL_WINDUP_FADE_SPEED_THRESHOLD;
+    globalThis.DODGEBALL_WINDUP_FADE_HYSTERESIS = DODGEBALL_WINDUP_FADE_HYSTERESIS;
     globalThis.DODGEBALL_IMPULSE_FACTOR = DODGEBALL_IMPULSE_FACTOR;
     globalThis.DODGEBALL_RETICLE_MAX_RANGE = DODGEBALL_RETICLE_MAX_RANGE;
     globalThis.dodgeballReticleEnabled = dodgeballReticleEnabled;
@@ -309,7 +313,7 @@ let advMaxSpineBend = 0.42;
 let controlMode = 'advanced';
 let advSwimStrafeMulti = 0.72;
 let advSwimBacktrackMulti = 0.48;
-let advDashStrafeMulti = 0.68;
+let advDashStrafeMulti = 1.0;
 let advDashBacktrackMulti = 1.0;
 let controllerCursorEnabled = true;
 let leftStickArrowEnabled = true;
@@ -1459,7 +1463,7 @@ R.register('advMaxSpineBend', 'slAdvSpineBend', 0.42, 'float');
 R.register('controlMode', 'selControlMode', 'advanced', 'string');
 R.register('advSwimStrafeMulti', 'slAdvSwimStrafe', 0.72, 'float');
 R.register('advSwimBacktrackMulti', 'slAdvSwimBacktrack', 0.48, 'float');
-R.register('advDashStrafeMulti', 'slAdvDashStrafe', 0.68, 'float');
+R.register('advDashStrafeMulti', 'slAdvDashStrafe', 1.0, 'float');
 R.register('advDashBacktrackMulti', 'slAdvDashBacktrack', 1.0, 'float');
 R.register('controllerCursorEnabled', 'cbControllerCursor', true, 'bool');
 R.register('leftStickArrowEnabled', 'cbLeftStickArrow', true, 'bool');

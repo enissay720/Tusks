@@ -125,6 +125,7 @@ var AIDefault = {
         var candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(bot.x, bot.y, 260) : (typeof obstacles !== 'undefined' ? obstacles : null);
         var hasMines = (typeof navalMines !== 'undefined' && navalMines && navalMines.length > 0);
         var hasGrabbables = (typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0);
+        var isInkBlind = (typeof bot.getHeadInkEffectStrength === 'function' && bot.getHeadInkEffectStrength() > 0.15);
         var hasMs = (typeof MovementSystem !== 'undefined' && MovementSystem);
 
         var bestScore = -Infinity;
@@ -186,7 +187,7 @@ var AIDefault = {
                         if (mdx * mdx + mdy * mdy < 160 * 160) score -= mine.isArmed ? 700 : 220;
                     }
                 }
-                if (hasGrabbables) {
+                if (hasGrabbables && !isInkBlind) {
                     for (var gi = 0; gi < grabbableItems.length; gi++) {
                         var gItem = grabbableItems[gi];
                         if (!gItem || gItem.isDead || gItem.isExploded) continue;
@@ -311,6 +312,7 @@ var AIDefault = {
             for (var i = 0; i < list.length; i++) {
                 var other = list[i];
                 if (!other || other === bot || other.isDead || other.invulnTimer > 0) continue;
+                if (other.isSquid && other.isHiding) continue;
                 // Respect NPC invisibility
                 if (other.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) continue;
                 // Respect team alignment
@@ -343,6 +345,7 @@ var AIDefault = {
             for (var j = 0; j < list.length; j++) {
                 var cand = list[j];
                 if (!cand || cand === bot || cand.isDead || cand.invulnTimer > 0) continue;
+                if (cand.isSquid && cand.isHiding) continue;
                 if (cand.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) continue;
                 if (bot && bot.team !== 0 && bot.team === cand.team) continue;
                 if (bot && typeof bot.canSense === 'function' && !bot.canSense(cand)) continue;
@@ -1103,7 +1106,8 @@ var AIDefault = {
                 if (mdx * mdx + mdy * mdy < 210 * 210) return true;
             }
         }
-        if (typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0) {
+        var isInkBlind = (typeof bot.getHeadInkEffectStrength === 'function' && bot.getHeadInkEffectStrength() > 0.15);
+        if (!isInkBlind && typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0) {
             for (var gi = 0; gi < grabbableItems.length; gi++) {
                 var gItem = grabbableItems[gi];
                 if (!gItem || gItem.isDead || gItem.isExploded) continue;
@@ -1672,7 +1676,7 @@ var AIDefault = {
 
             for (let i = 0; i < pool.length; i++) {
                 const sq = pool[i];
-                if (!sq || !sq.isSquid || sq.isDead || (sq.invulnTimer > 0)) continue;
+                if (!sq || !sq.isSquid || sq.isDead || sq.isHiding || (sq.invulnTimer > 0)) continue;
                 if (sq.inkState !== 'PRIMING') continue;
                 if (sq.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) continue;
                 if (bot.team !== 0 && bot.team === sq.team) continue;

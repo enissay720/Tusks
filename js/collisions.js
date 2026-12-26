@@ -155,6 +155,7 @@ function resolveCollisions() {
         }
     }
     if (typeof resolveTuskCombatCollisions === "function") resolveTuskCombatCollisions(alive, count);
+    if (typeof resolveWeaponCombatCollisions === "function") resolveWeaponCombatCollisions(alive, count);
     // 4. Blood Particle Collisions (Spatial Query & Bounding Early-Outs)
     if (bloodyEffectEnabled && bloodCollisionsOn && bloodDroplets.length > 0) {
         for (let dIdx = 0; dIdx < bloodDroplets.length; dIdx++) {
@@ -350,9 +351,13 @@ function resolveCollisions() {
     }
 }
 
+const _INK_CLOUD_MAX_SEGMENTS = 3;
+const _inkFlipperPosScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
+const _inkShieldLineScratch = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 0, dirY: 1, normalX: 1, normalY: 0, length: 0, radius: 0, thickness: 12 };
+
 /**
- * Checks active Squid ink clouds against living whale spine segments and applies
- * per-segment ink splotches cleanly with broadphase + squared-distance pruning.
+ * Checks active Squid ink clouds against living whale spine segments and flippers
+ * and applies per-segment/flipper ink splotches with lifetime decay and a 3-segment cap per cloud.
  */
 function resolveInkCollisions(alive, count) {
     if (typeof inkParticles === 'undefined' || !inkParticles || inkParticles.length === 0) return;
@@ -360,6 +365,8 @@ function resolveInkCollisions(alive, count) {
     if ((!alive || count <= 0) && !hasGrabbables) return;
 
     const useSpatial = (count > 5 && typeof getNearbyEntities === 'function');
+    const distSegFn = (typeof distToSegment === 'function') ? distToSegment : null;
+
     for (let k = 0; k < inkParticles.length; k++) {
         const ip = inkParticles[k];
         if (!ip || ip.life <= 0 || ip.alpha <= 0.12) continue;
@@ -367,6 +374,8 @@ function resolveInkCollisions(alive, count) {
         const inkHitR = (ip.kind === 'streak') ? ((ip.radius || 8) * 0.50) : ((ip.radius || 10) * 0.82);
         if (inkHitR <= 0.1) continue;
 
+        const hasInkHelpers = (typeof ip.getInkChance === 'function' && typeof ip.hasCheckedInkTarget === 'function' && typeof ip.markInkTargetChecked === 'function');
+        const cloudCapReached = ((ip.inkedSegmentCount || 0) >= _INK_CLOUD_MAX_SEGMENTS);
         const candidates = (alive && count > 0) ? (useSpatial ? getNearbyEntities(ip.x, ip.y, inkHitR + 180) : alive) : null;
         let hitAny = false;
 
@@ -376,26 +385,122 @@ function resolveInkCollisions(alive, count) {
             if (typeof ent.applySegmentInk !== 'function') continue;
 
             if (ent._bbMinX !== undefined) {
-                if (ip.x + inkHitR < ent._bbMinX || ip.x - inkHitR > ent._bbMaxX ||
-                    ip.y + inkHitR < ent._bbMinY || ip.y - inkHitR > ent._bbMaxY) {
+                const padS = (ent.isShieldRaised && !ent.isShieldBashing) ? 80 : 0;
+                if (ip.x + inkHitR < ent._bbMinX - padS || ip.x - inkHitR > ent._bbMaxX + padS ||
+                    ip.y + inkHitR < ent._bbMinY - padS || ip.y - inkHitR > ent._bbMaxY + padS) {
                     continue;
+                }
+            }
+
+            // Milestone 6: Deflect incoming ink particles on raised (non-bashing) shields
+            if (ent.isShieldRaised && !ent.isShieldBashing && ent.heldShield
+                && !ent.heldShield.isBroken && !ent.heldShield.isDead && !ent.heldShield.isBashing) {
+                const shd = ent.heldShield;
+                const sLine = (typeof shd.getSegmentLine === 'function')
+                    ? shd.getSegmentLine(_inkShieldLineScratch)
+                    : (typeof getShieldSegmentLine === 'function' ? getShieldSegmentLine(shd, _inkShieldLineScratch) : null);
+                if (sLine && sLine.length > 0) {
+                    const shdHitR = inkHitR + (sLine.thickness || 12) * 0.85 + 6;
+                    const sMidX = (sLine.rootX + sLine.tipX) * 0.5;
+                    const sMidY = (sLine.rootY + sLine.tipY) * 0.5;
+                    const sDist = distSegFn
+                        ? distSegFn(ip.x, ip.y, sLine.rootX, sLine.rootY, sLine.tipX, sLine.tipY)
+                        : Math.hypot(ip.x - sMidX, ip.y - sMidY);
+                    if (sDist <= shdHitR) {
+                        let snx = (typeof sLine.normalX === 'number') ? sLine.normalX : Math.cos(ent.angle || 0);
+                        let sny = (typeof sLine.normalY === 'number') ? sLine.normalY : Math.sin(ent.angle || 0);
+                        if ((ip.x - ent.x) * snx + (ip.y - ent.y) * sny < 0) {
+                            snx = -snx;
+                            sny = -sny;
+                        }
+                        const vDotN = (ip.vx || 0) * snx + (ip.vy || 0) * sny;
+                        if (vDotN < 0) {
+                            ip.vx = (ip.vx || 0) - 1.85 * vDotN * snx;
+                            ip.vy = (ip.vy || 0) - 1.85 * vDotN * sny;
+                        } else {
+                            ip.vx = (ip.vx || 0) + snx * 65;
+                            ip.vy = (ip.vy || 0) + sny * 65;
+                        }
+                        ip.x += snx * 4.5;
+                        ip.y += sny * 4.5;
+                        hitAny = true;
+                        continue;
+                    }
                 }
             }
 
             const nLen = ent.nodes.length;
             let whaleHit = false;
-            for (let nIdx = 0; nIdx < nLen; nIdx++) {
-                const node = ent.nodes[nIdx];
-                const sumR = (node.radius || 14) + inkHitR;
-                const dx = ip.x - node.x;
-                if (dx > sumR || dx < -sumR) continue;
-                const dy = ip.y - node.y;
-                if (dy > sumR || dy < -sumR) continue;
+            const canInkMore = ((ip.inkedSegmentCount || 0) < _INK_CLOUD_MAX_SEGMENTS);
 
-                if (dx * dx + dy * dy <= sumR * sumR) {
-                    ent.applySegmentInk(nIdx, ip);
-                    hitAny = true;
-                    whaleHit = true;
+            if (canInkMore) {
+                for (let nIdx = 0; nIdx < nLen; nIdx++) {
+                    if ((ip.inkedSegmentCount || 0) >= _INK_CLOUD_MAX_SEGMENTS) break;
+                    const node = ent.nodes[nIdx];
+                    const sumR = (node.radius || 14) + inkHitR;
+                    const dx = ip.x - node.x;
+                    if (dx > sumR || dx < -sumR) continue;
+                    const dy = ip.y - node.y;
+                    if (dy > sumR || dy < -sumR) continue;
+
+                    if (dx * dx + dy * dy <= sumR * sumR) {
+                        whaleHit = true;
+                        if (hasInkHelpers) {
+                            if (ip.hasCheckedInkTarget(ent, nIdx)) continue;
+                            ip.markInkTargetChecked(ent, nIdx);
+                            if (Math.random() >= ip.getInkChance()) continue;
+                        }
+                        if (ent.applySegmentInk(nIdx, ip)) {
+                            ip.inkedSegmentCount = (ip.inkedSegmentCount || 0) + 1;
+                            hitAny = true;
+                        }
+                    }
+                }
+
+                // Flipper ink checks (count toward the same per-cloud 3-segment cap)
+                if ((ip.inkedSegmentCount || 0) < _INK_CLOUD_MAX_SEGMENTS &&
+                    !ent.isMothership &&
+                    typeof ent.applyFlipperInk === 'function' &&
+                    typeof getWhaleFlipperWorldPos === 'function') {
+                    const flipR = (ent.baseWidth || 28) * 0.36 + inkHitR;
+                    const flipRSq = flipR * flipR;
+                    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                        if ((ip.inkedSegmentCount || 0) >= _INK_CLOUD_MAX_SEGMENTS) break;
+                        const side = (sideIdx === 0) ? 'left' : 'right';
+                        const partId = (sideIdx === 0) ? -1 : -2;
+                        if (typeof ent.isFlipperSevered === 'function' && ent.isFlipperSevered(side)) continue;
+                        const fPos = getWhaleFlipperWorldPos(ent, side, _inkFlipperPosScratch);
+                        if (!fPos) continue;
+                        const minFX = (fPos.sockX < fPos.x ? fPos.sockX : fPos.x) - flipR;
+                        const maxFX = (fPos.sockX > fPos.x ? fPos.sockX : fPos.x) + flipR;
+                        if (ip.x < minFX || ip.x > maxFX) continue;
+                        const minFY = (fPos.sockY < fPos.y ? fPos.sockY : fPos.y) - flipR;
+                        const maxFY = (fPos.sockY > fPos.y ? fPos.sockY : fPos.y) + flipR;
+                        if (ip.y < minFY || ip.y > maxFY) continue;
+
+                        let isHitFlipper = false;
+                        if (distSegFn) {
+                            isHitFlipper = distSegFn(ip.x, ip.y, fPos.sockX, fPos.sockY, fPos.x, fPos.y) <= flipR;
+                        } else {
+                            const mx = (fPos.sockX + fPos.x) * 0.5;
+                            const my = (fPos.sockY + fPos.y) * 0.5;
+                            const fdx = ip.x - mx;
+                            const fdy = ip.y - my;
+                            isHitFlipper = (fdx * fdx + fdy * fdy <= flipRSq);
+                        }
+                        if (!isHitFlipper) continue;
+
+                        whaleHit = true;
+                        if (hasInkHelpers) {
+                            if (ip.hasCheckedInkTarget(ent, partId)) continue;
+                            ip.markInkTargetChecked(ent, partId);
+                            if (Math.random() >= ip.getInkChance()) continue;
+                        }
+                        if (ent.applyFlipperInk(side, ip)) {
+                            ip.inkedSegmentCount = (ip.inkedSegmentCount || 0) + 1;
+                            hitAny = true;
+                        }
+                    }
                 }
             }
 
@@ -433,6 +538,7 @@ function resolveInkCollisions(alive, count) {
             for (let gi = 0; gi < grabbableItems.length; gi++) {
                 const gItem = grabbableItems[gi];
                 if (!gItem || gItem.isDead || typeof gItem.applyInk !== 'function') continue;
+                if (gItem.isShield && gItem.isRaised && !gItem.isBashing) continue;
                 const sumR = (gItem.radius || 16) + inkHitR;
                 const dx = ip.x - gItem.x;
                 if (dx > sumR || dx < -sumR) continue;

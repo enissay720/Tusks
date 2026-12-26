@@ -88,6 +88,7 @@ function isWhaleFastEnoughToDamage(whale) {
 // "If a ball was fired when the bar was red, then whales cannot catch that ball and they will be dazed by that ball if it hits their tusk"
 function canWhaleCatchDodgeball(whale, ball) {
     if (!whale || whale.isDead || !ball) return false;
+    if (typeof whale.hasUsableFlipper === 'function' && !whale.hasUsableFlipper()) return false;
     if (whale.isAiDazeLocked || (whale.dazeValue || 0) >= 50) return false;
     if (ball._dropper === whale && ball._dropperGraceTimer > 0) return false;
 
@@ -626,6 +627,65 @@ function _syncEntitiesTeammateAlpha(alphaVal) {
     }
 }
 
+function _syncDodgeballsWindupAlpha(windupAlpha, stepDt, forceReset = false) {
+    if (typeof dodgeballs === 'undefined' || !dodgeballs || dodgeballs.length === 0) return;
+    const p = (typeof player !== 'undefined' && player) ? player : null;
+    const slowThresh = (typeof DODGEBALL_WINDUP_FADE_SPEED_THRESHOLD !== 'undefined') ? DODGEBALL_WINDUP_FADE_SPEED_THRESHOLD : 220;
+    const hyst = (typeof DODGEBALL_WINDUP_FADE_HYSTERESIS !== 'undefined') ? DODGEBALL_WINDUP_FADE_HYSTERESIS : 40;
+    const enterSq = slowThresh * slowThresh;
+    const exitSpd = slowThresh + Math.max(0, hyst);
+    const exitSq = exitSpd * exitSpd;
+    const dtSafe = (typeof stepDt === 'number' && stepDt > 0) ? stepDt : 0;
+    const downStep = dtSafe * (0.50 / 0.75);
+    const upStep = dtSafe * (0.50 / 0.50);
+    const clampedTarget = Math.max(0.0, Math.min(1.0, windupAlpha));
+
+    for (let i = 0; i < dodgeballs.length; i++) {
+        const b = dodgeballs[i];
+        if (!b) continue;
+        if (forceReset) {
+            b._windupSlowLatched = false;
+            b.windupAlpha = 1.0;
+            continue;
+        }
+        const cur = (typeof b.windupAlpha === 'number' && Number.isFinite(b.windupAlpha)) ? b.windupAlpha : 1.0;
+        const isHeldOrDead = Boolean(
+            b.isDead
+            || b.active === false
+            || b.state === 'CARRIED'
+            || (p && (b === p.heldDodgeball || b.carrier === p))
+        );
+
+        let target = 1.0;
+        if (isHeldOrDead) {
+            b._windupSlowLatched = false;
+            target = 1.0;
+        } else {
+            const vx = b.vx || 0;
+            const vy = b.vy || 0;
+            const spdSq = vx * vx + vy * vy;
+            const isStat = (typeof b.isStationary === 'boolean') ? b.isStationary : (spdSq <= enterSq);
+            if (b._windupSlowLatched) {
+                if (!isStat && spdSq > exitSq) b._windupSlowLatched = false;
+            } else if (isStat || spdSq <= enterSq) {
+                b._windupSlowLatched = true;
+            }
+            target = b._windupSlowLatched ? clampedTarget : 1.0;
+        }
+
+        if (dtSafe <= 0) {
+            if (Math.abs(cur - target) <= 0.0001) b.windupAlpha = target;
+            else b.windupAlpha = cur;
+        } else if (cur < target) {
+            b.windupAlpha = Math.min(target, cur + upStep);
+        } else if (cur > target) {
+            b.windupAlpha = Math.max(target, cur - downStep);
+        } else {
+            b.windupAlpha = target;
+        }
+    }
+}
+
 function getDodgeballTeammateAlpha() {
     return _dbTeammateFadeState.alpha;
 }
@@ -641,6 +701,7 @@ function resetDodgeballTeammateOpacity() {
     s.shotFadeActive = false;
     s._tickedByPlayer = false;
     _syncEntitiesTeammateAlpha(1.0);
+    _syncDodgeballsWindupAlpha(1.0, 0, true);
 }
 
 function onPlayerDodgeballShot() {
@@ -660,13 +721,14 @@ function onPlayerDodgeballShot() {
         s.duration = 0.5;
     }
     _syncEntitiesTeammateAlpha(s.alpha);
+    _syncDodgeballsWindupAlpha(s.alpha, 0, false);
 }
 
 /**
- * Update teammate opacity driven by the player's held dodgeball charge tier:
+ * Update teammate & slow/stationary dodgeball opacity driven by the player's held dodgeball charge tier:
  * - Yellow (> 0.50 .. 0.80): 30% transparent (0.70 alpha), fading in within 0.75s
  * - Red (> 0.80): 50% transparent (0.50 alpha), fading in within 0.75s
- * - Dropping back down or shooting: fades back to 1.0 opaque (0.5s when shot)
+ * - Dropping back down, shooting, canceling, or ball speeding past threshold: fades back to 1.0 opaque (0.5s)
  */
 function updateDodgeballTeammateOpacity(dt, fromPlayerUpdate = false) {
     const s = _dbTeammateFadeState;
@@ -679,14 +741,13 @@ function updateDodgeballTeammateOpacity(dt, fromPlayerUpdate = false) {
 
     const isDb = (typeof currentMode === 'undefined' || currentMode === 'DODGEBALL');
     const p = (typeof player !== 'undefined' && player) ? player : null;
-    if (!isDb || !p) {
+    const held = (p && !p.isDead && p.heldDodgeball && !p.heldDodgeball.isDead && p.heldDodgeball.state === 'CARRIED')
+        ? p.heldDodgeball
+        : null;
+    if (!p || (!isDb && !held && s.alpha >= 0.9999)) {
         resetDodgeballTeammateOpacity();
         return 1.0;
     }
-
-    const held = (!p.isDead && p.heldDodgeball && !p.heldDodgeball.isDead && p.heldDodgeball.state === 'CARRIED')
-        ? p.heldDodgeball
-        : null;
 
     let curTier = 'GREEN';
     let desiredAlpha = 1.0;
@@ -724,7 +785,8 @@ function updateDodgeballTeammateOpacity(dt, fromPlayerUpdate = false) {
         s.shotFadeActive = false;
     }
 
-    _syncEntitiesTeammateAlpha(s.alpha);
-    return s.alpha;
+    _syncEntitiesTeammateAlpha(isDb ? s.alpha : 1.0);
+    _syncDodgeballsWindupAlpha(s.alpha, stepDt, false);
+    return isDb ? s.alpha : 1.0;
 }
 

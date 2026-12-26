@@ -395,9 +395,10 @@
         resolveWhaleColor(ent) {
             if (!ent) return 0x38bdf8;
             const nowMs = Date.now();
+            const isNearMissFlash = (ent.nearMissFlashTimer !== undefined && ent.nearMissFlashTimer > 0);
             const isProtected = (ent.protectionTimer !== undefined && ent.protectionTimer > 0);
             const protEnabled = (typeof advProtectionFlashEnabled === 'undefined' || advProtectionFlashEnabled);
-            const isYellowFlash = isProtected && protEnabled && (Math.floor(nowMs / 333.33) % 2 === 0);
+            const isYellowFlash = (isNearMissFlash || (isProtected && protEnabled)) && (Math.floor(nowMs / 333.33) % 2 === 0);
             const isMenuInvuln = Boolean(ent.isPlayer && typeof isSettingsOpen === 'function' && isSettingsOpen());
             const isFlash = ((ent.invulnTimer > 0) || (ent.isPlayer && typeof cheatInvincible !== 'undefined' && cheatInvincible) || isMenuInvuln || (ent.hitGraceTimer > 0)) && (Math.floor(nowMs / 333) % 2 === 0);
 
@@ -503,6 +504,10 @@
                 tusk.anchor.set(6 / 128, 0.5);
                 const tuskDecalGfx = new PIXI.Graphics();
                 tuskDecalGfx.visible = false;
+                const tuskFlashSprite = new PIXI.Sprite(this.tuskTexture);
+                tuskFlashSprite.anchor.set(6 / 128, 0.5);
+                tuskFlashSprite.visible = false;
+                if (PIXI.BLEND_MODES && PIXI.BLEND_MODES.ADD !== undefined) tuskFlashSprite.blendMode = PIXI.BLEND_MODES.ADD;
 
                 const roboHeadFill = new PIXI.Sprite(this.roboHeadFillTextures ? this.roboHeadFillTextures[0] : null);
                 roboHeadFill.anchor.set(0.5, 0.5);
@@ -536,6 +541,11 @@
                 dashGlowSprite.visible = false;
                 if (PIXI.BLEND_MODES && PIXI.BLEND_MODES.ADD !== undefined) dashGlowSprite.blendMode = PIXI.BLEND_MODES.ADD;
 
+                const shieldParryFlashSprite = new PIXI.Sprite(this.shieldAuraTexture || this.glowDiscTexture);
+                shieldParryFlashSprite.anchor.set(0.5, 0.5);
+                shieldParryFlashSprite.visible = false;
+                if (PIXI.BLEND_MODES && PIXI.BLEND_MODES.ADD !== undefined) shieldParryFlashSprite.blendMode = PIXI.BLEND_MODES.ADD;
+
                 const dashArrow = new PIXI.Sprite(this.dashFwdTexture);
                 dashArrow.anchor.set(0.0, 0.5);
                 dashArrow.visible = false;
@@ -545,13 +555,13 @@
                     mesh, bodyFxGfx, jerseyGfx, jerseyNumSprite,
                     boosterL, boosterR, boosterFlameGfx,
                     finLFill, finLRim, finLPanel, finRFill, finRRim, finRPanel,
-                    blowhole, tusk, tuskDecalGfx, roboHeadFill, roboHeadFrame,
+                    blowhole, tusk, tuskDecalGfx, tuskFlashSprite, roboHeadFill, roboHeadFrame,
                     eyeWL, eyeWR, pupL, pupR, fxGfx, hatSprite, dashArrow
                 );
                 if (glowParent !== container) {
-                    glowParent.addChild(stalkGlowSprite, dashGlowSprite);
+                    glowParent.addChild(stalkGlowSprite, dashGlowSprite, shieldParryFlashSprite);
                 } else {
-                    container.addChild(stalkGlowSprite, dashGlowSprite);
+                    container.addChild(stalkGlowSprite, dashGlowSprite, shieldParryFlashSprite);
                 }
                 whaleLayer.addChild(container);
 
@@ -618,6 +628,7 @@
                     blowhole,
                     tusk,
                     tuskDecalGfx,
+                    tuskFlashSprite,
                     roboHeadFill,
                     roboHeadFrame,
                     eyeWL,
@@ -628,6 +639,7 @@
                     hatSprite,
                     stalkGlowSprite,
                     dashGlowSprite,
+                    shieldParryFlashSprite,
                     dashArrow,
                     shadContainer,
                     shadShader,
@@ -700,6 +712,17 @@
                 ng.stalkGlowSprite.scale.set(
                     ng.stalkGlowSprite.scale.x * total3DScale,
                     ng.stalkGlowSprite.scale.y * total3DScale
+                );
+            }
+            if (ng.glowInSharedLayer && ng.shieldParryFlashSprite && ng.shieldParryFlashSprite.visible) {
+                ng.shieldParryFlashSprite.alpha *= alpha;
+                ng.shieldParryFlashSprite.position.set(
+                    ox + ng.shieldParryFlashSprite.position.x * total3DScale,
+                    oy + ng.shieldParryFlashSprite.position.y * total3DScale
+                );
+                ng.shieldParryFlashSprite.scale.set(
+                    ng.shieldParryFlashSprite.scale.x * total3DScale,
+                    ng.shieldParryFlashSprite.scale.y * total3DScale
                 );
             }
 
@@ -822,6 +845,7 @@
             if (ng.glowInSharedLayer) {
                 if (ng.dashGlowSprite) ng.dashGlowSprite.visible = false;
                 if (ng.stalkGlowSprite) ng.stalkGlowSprite.visible = false;
+                if (ng.shieldParryFlashSprite) ng.shieldParryFlashSprite.visible = false;
             }
             if (ng.shadContainer) ng.shadContainer.visible = false;
             if (ng.shadSpritesBatched) {
@@ -842,6 +866,10 @@
                 if (ng.stalkGlowSprite) {
                     if (ng.stalkGlowSprite.parent) ng.stalkGlowSprite.parent.removeChild(ng.stalkGlowSprite);
                     if (typeof ng.stalkGlowSprite.destroy === 'function') ng.stalkGlowSprite.destroy({ children: true, texture: false, baseTexture: false });
+                }
+                if (ng.shieldParryFlashSprite) {
+                    if (ng.shieldParryFlashSprite.parent) ng.shieldParryFlashSprite.parent.removeChild(ng.shieldParryFlashSprite);
+                    if (typeof ng.shieldParryFlashSprite.destroy === 'function') ng.shieldParryFlashSprite.destroy({ children: true, texture: false, baseTexture: false });
                 }
             }
             if (ng.container) {

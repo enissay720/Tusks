@@ -343,6 +343,16 @@
             this.isBlinking = false;
             this.pupilOffsetX = Math.cos(this.angle) * 1.3;
             this.pupilOffsetY = Math.sin(this.angle) * 1.3;
+            this.hurtExprTimer = 0;
+            this.eyeExpr = 'NEUTRAL';
+            this.eyeScaleX = 1.0;
+            this.eyeScaleY = 1.0;
+            this.eyeSlant = 0.0;
+            this.eyePupilScale = 1.0;
+            this.eyePupilOffsetMul = 1.0;
+            this.eyeUpperLid = 0.0;
+            this.eyeLowerLid = 0.0;
+            this.eyeJitter = 0.0;
             this._tuskLine = { rootX: this.x, rootY: this.y, tipX: this.x, tipY: this.y, isDummy: true };
             this._oralBaseScratch = { x: this.x, y: this.y };
             this._primedTargetScratch = { x: this.x, y: this.y };
@@ -452,6 +462,13 @@
             this.isHiding = false;
             this.hideTarget = null;
             this.hideTimer = 0;
+            this.hideDigDuration = 0.55;
+            this.hideDigTimer = 0;
+            this.isHideSettled = false;
+            this.hideAnchorX = this.x;
+            this.hideAnchorY = this.y;
+            this.hideCooldown = 0;
+            this._hideSiltStage = 0;
             this.camoAlpha = 1.0;
             this.chromatophoreState = 'NEUTRAL';
 
@@ -970,6 +987,49 @@
                     this.blinkDuration = 0.14;
                 }
             }
+
+            // Smoothly animated eye expression state machine
+            const stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+            if (this.hurtExprTimer > 0) this.hurtExprTimer = Math.max(0, this.hurtExprTimer - stepDt);
+
+            let targetExpr = 'NEUTRAL';
+            if (this.hurtExprTimer > 0) {
+                targetExpr = 'HURT';
+            } else if (this.disorientTimer > 0) {
+                targetExpr = 'DAZED';
+            } else if (this.aiState === 'FLEE_BOOST' || (this.frightIntensity || 0) > 0.30 || (this.isHiding && !this.isHideSettled)) {
+                targetExpr = 'FLEEING';
+            } else if (this.inkState === 'PRIMING' || this.inkState === 'SPRAYING' || this.isShootingInk) {
+                targetExpr = 'INKING';
+            } else if (this.isDashing || this.isBoosting) {
+                targetExpr = 'DASH';
+            } else if (typeof this.isInjured === 'function' && this.isInjured()) {
+                targetExpr = 'HURT';
+            }
+            this.eyeExpr = targetExpr;
+
+            let tSx = 1.0, tSy = 1.0, tSlant = 0.0, tPup = 1.0, tOff = 1.0, tUl = 0.0, tLl = 0.0, tJit = 0.0;
+            if (targetExpr === 'INKING') {
+                tSx = 1.06; tSy = 0.78; tSlant = 0.42; tPup = 0.80; tOff = 1.05; tUl = 0.42; tLl = 0.14; tJit = 0.08;
+            } else if (targetExpr === 'FLEEING') {
+                tSx = 1.16; tSy = 1.22; tSlant = -0.30; tPup = 0.58; tOff = 1.15; tUl = 0.0; tLl = 0.04; tJit = 0.42;
+            } else if (targetExpr === 'HURT') {
+                tSx = 1.08; tSy = 0.72; tSlant = -0.52; tPup = 0.68; tOff = 0.65; tUl = 0.48; tLl = 0.38; tJit = 0.75;
+            } else if (targetExpr === 'DAZED') {
+                tSx = 1.02; tSy = 0.92; tSlant = 0.18; tPup = 0.74; tOff = 0.50; tUl = 0.15; tLl = 0.10; tJit = 0.30;
+            } else if (targetExpr === 'DASH') {
+                tSx = 1.04; tSy = 0.88; tSlant = 0.28; tPup = 0.95; tOff = 0.90; tUl = 0.22; tLl = 0.06; tJit = 0.0;
+            }
+
+            const eyeLerp = 1.0 - Math.exp(-10.5 * stepDt);
+            this.eyeScaleX = (this.eyeScaleX === undefined ? 1.0 : this.eyeScaleX) + (tSx - (this.eyeScaleX === undefined ? 1.0 : this.eyeScaleX)) * eyeLerp;
+            this.eyeScaleY = (this.eyeScaleY === undefined ? 1.0 : this.eyeScaleY) + (tSy - (this.eyeScaleY === undefined ? 1.0 : this.eyeScaleY)) * eyeLerp;
+            this.eyeSlant = (this.eyeSlant || 0) + (tSlant - (this.eyeSlant || 0)) * eyeLerp;
+            this.eyePupilScale = (this.eyePupilScale === undefined ? 1.0 : this.eyePupilScale) + (tPup - (this.eyePupilScale === undefined ? 1.0 : this.eyePupilScale)) * eyeLerp;
+            this.eyePupilOffsetMul = (this.eyePupilOffsetMul === undefined ? 1.0 : this.eyePupilOffsetMul) + (tOff - (this.eyePupilOffsetMul === undefined ? 1.0 : this.eyePupilOffsetMul)) * eyeLerp;
+            this.eyeUpperLid = (this.eyeUpperLid || 0) + (tUl - (this.eyeUpperLid || 0)) * eyeLerp;
+            this.eyeLowerLid = (this.eyeLowerLid || 0) + (tLl - (this.eyeLowerLid || 0)) * eyeLerp;
+            this.eyeJitter = (this.eyeJitter || 0) + (tJit - (this.eyeJitter || 0)) * eyeLerp;
 
             // Dynamic pupil tracking: cursor for player, grabbed prey or closest entity for non-player
             let targetX = 0;
@@ -1913,13 +1973,35 @@
             return puff;
         }
 
-        /** Enters hiding/camouflage state anchored to an obstacle or cover target. */
+        _getLevel10TuskLength() {
+            const baseLen = (typeof advBaseTuskLen === 'number' && advBaseTuskLen > 0) ? advBaseTuskLen : 41.99;
+            const perLv = (typeof advTuskPerLv === 'number' && advTuskPerLv >= 0) ? advTuskPerLv : 0.015;
+            return baseLen * 1.05 * (1.0 + 9 * perLv);
+        }
+
+        /** Enters hiding/camouflage state anchored to an obstacle or cover target with silt-digging animation. */
         enterHideState(target) {
             if (!target || this.isDead) return false;
+            if ((this.hideCooldown || 0) > 0) return false;
+            if (this.isHiding && this.hideTarget === target) return true;
             this.isHiding = true;
             this.hideTarget = target;
-            this.hideTimer = (typeof this.hideTimer === 'number' && this.hideTimer > 0) ? this.hideTimer : 0;
+            this.hideTimer = 0;
+            this.hideDigDuration = 0.55;
+            this.hideDigTimer = 0;
+            this.isHideSettled = false;
+            this.hideAnchorX = this.x;
+            this.hideAnchorY = this.y;
+            this._hideSiltStage = 1;
+            this.vx = 0;
+            this.vy = 0;
+            this.angularVel = 0;
             this.chromatophoreState = 'CAMO';
+            if (typeof spawnSiltBurst === 'function' && (typeof siltDisturbanceEnabled === 'undefined' || siltDisturbanceEnabled)) {
+                const baseAmt = (typeof siltAmount !== 'undefined') ? siltAmount : 10;
+                const digAmt = Math.max(4, Math.min(12, Math.round(baseAmt * 0.85)));
+                spawnSiltBurst(this.x, this.y, digAmt, null, Math.PI * 2, 0.85, false, 0, 0);
+            }
             return true;
         }
 
@@ -1928,6 +2010,9 @@
             this.isHiding = false;
             this.hideTarget = null;
             this.hideTimer = 0;
+            this.hideDigTimer = 0;
+            this.isHideSettled = false;
+            this._hideSiltStage = 0;
             this.camoAlpha = 1.0;
             this.chromatophoreState = 'NEUTRAL';
         }
@@ -2106,13 +2191,67 @@
                 }
             }
 
+            if (this.hideCooldown > 0) {
+                this.hideCooldown = Math.max(0, this.hideCooldown - stepDt);
+            }
+
             if (this.isHiding) {
                 if (this.isDead || this.isBoosting || this.isShootingInk || !this.hideTarget || this.hideTarget.isDead) {
                     this.exitHideState();
                 } else {
-                    this.hideTimer = (this.hideTimer || 0) + stepDt;
-                    const curCamo = (typeof this.camoAlpha === 'number') ? this.camoAlpha : 1.0;
-                    this.camoAlpha = curCamo + (0.42 - curCamo) * Math.min(1.0, stepDt * 4.5);
+                    // Check if any whale crosses the level-10 tusk-length proximity trigger to flush the squid out
+                    let flushedByWhale = null;
+                    if (typeof entities !== 'undefined' && entities && entities.length > 0) {
+                        const triggerR = this._getLevel10TuskLength();
+                        const triggerRSq = triggerR * triggerR;
+                        const hidePlayer = (!this.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled);
+                        for (let ei = 0; ei < entities.length; ei++) {
+                            const other = entities[ei];
+                            if (!other || other === this || other.isDead || other.isSquid) continue;
+                            if (hidePlayer && other.isPlayer) continue;
+                            const dx = other.x - this.x;
+                            if (dx > triggerR || dx < -triggerR) continue;
+                            const dy = other.y - this.y;
+                            if (dy > triggerR || dy < -triggerR) continue;
+                            if (dx * dx + dy * dy <= triggerRSq) {
+                                flushedByWhale = other;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (flushedByWhale) {
+                        this.exitHideState();
+                        this.hideCooldown = 3.0;
+                        this.frightIntensity = 1.0;
+                        this.aiState = 'FLEE_BOOST';
+                        this.aiTarget = flushedByWhale;
+                        this.aiDecisionTimer = 0.65;
+                        if (typeof this.dash === 'function') this.dash(1.05);
+                    } else {
+                        this.hideTimer = (this.hideTimer || 0) + stepDt;
+                        const digDur = (typeof this.hideDigDuration === 'number' && this.hideDigDuration > 0.05) ? this.hideDigDuration : 0.55;
+                        if (!this.isHideSettled) {
+                            this.hideDigTimer = (this.hideDigTimer || 0) + stepDt;
+                            if (typeof spawnSiltBurst === 'function' && (typeof siltDisturbanceEnabled === 'undefined' || siltDisturbanceEnabled)) {
+                                const baseAmt = (typeof siltAmount !== 'undefined') ? siltAmount : 10;
+                                const puffAmt = Math.max(2, Math.min(6, Math.round(baseAmt * 0.40)));
+                                if (this._hideSiltStage === 1 && this.hideDigTimer >= digDur * 0.35) {
+                                    this._hideSiltStage = 2;
+                                    spawnSiltBurst(this.x, this.y, puffAmt, null, Math.PI * 2, 0.70, false, 0, 0);
+                                } else if (this._hideSiltStage === 2 && this.hideDigTimer >= digDur * 0.70) {
+                                    this._hideSiltStage = 3;
+                                    spawnSiltBurst(this.x, this.y, puffAmt, null, Math.PI * 2, 0.60, false, 0, 0);
+                                }
+                            }
+                            if (this.hideDigTimer >= digDur) {
+                                this.isHideSettled = true;
+                            }
+                        }
+                        const targetCamo = this.isHideSettled ? 0.11 : 0.38;
+                        const curCamo = (typeof this.camoAlpha === 'number') ? this.camoAlpha : 1.0;
+                        this.camoAlpha = curCamo + (targetCamo - curCamo) * Math.min(1.0, stepDt * (this.isHideSettled ? 5.5 : 4.2));
+                    }
                 }
             } else if (typeof this.camoAlpha === 'number' && this.camoAlpha < 0.999) {
                 this.camoAlpha += (1.0 - this.camoAlpha) * Math.min(1.0, stepDt * 6.0);
@@ -2944,18 +3083,19 @@
                 } else if (isInkChanneling) {
                     // Priming / spraying ink stops swim thrust generation so existing velocity damps naturally
                 } else if (this.isHiding) {
-                    // Clinging to cover obstacle: gently pull onto shadow-side anchor and damp motion
-                    const hdx = (typeof this.aiTargetX === 'number' ? this.aiTargetX : this.x) - this.x;
-                    const hdy = (typeof this.aiTargetY === 'number' ? this.aiTargetY : this.y) - this.y;
-                    const hDist = Math.hypot(hdx, hdy);
-                    if (hDist > 4) {
-                        const pullSpd = Math.min(120, hDist * 4.0);
-                        this.vx += (hdx / hDist) * pullSpd * stepDt * 3.0;
-                        this.vy += (hdy / hDist) * pullSpd * stepDt * 3.0;
+                    // Locked in place while hiding: brief digging wriggle during burrow, completely stationary once settled
+                    this.vx = 0;
+                    this.vy = 0;
+                    this.angularVel = 0;
+                    if (typeof this.hideAnchorX === 'number' && typeof this.hideAnchorY === 'number') {
+                        this.x = this.hideAnchorX;
+                        this.y = this.hideAnchorY;
                     }
-                    const hideDamp = Math.exp(-5.0 * stepDt);
-                    this.vx *= hideDamp;
-                    this.vy *= hideDamp;
+                    if (!this.isHideSettled) {
+                        const digP = (this.hideDigTimer || 0) / Math.max(0.05, this.hideDigDuration || 0.55);
+                        const digWiggle = Math.sin(digP * Math.PI * 6.0) * (1.0 - digP) * 0.24;
+                        this.angle = normAngle((typeof this.targetAngle === 'number' ? this.targetAngle : this.angle) + digWiggle);
+                    }
                 } else if (_sqAdvMode) {
                     // Advanced Mode squid locomotion: on-demand drift; Left Stick only steers forward classically (no strafe)
                     if ((_sqInp.moveMag || 0) > 0.001) {
@@ -3149,11 +3289,13 @@
                 this.angle = normAngle(this.angle);
             }
 
-            this.x += this.vx * stepDt;
-            this.y += this.vy * stepDt;
+            if (!this.isHiding) {
+                this.x += this.vx * stepDt;
+                this.y += this.vy * stepDt;
+            }
 
             // Obstacle collisions on main body & intact mantle nodes
-            if (obsList && obsList.length > 0) {
+            if (!this.isHiding && obsList && obsList.length > 0) {
                 const cand = (typeof getNearbyObstacles === 'function')
                     ? getNearbyObstacles(this.x, this.y, this.radius + 90)
                     : obsList;

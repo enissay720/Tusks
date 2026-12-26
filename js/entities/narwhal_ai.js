@@ -82,12 +82,16 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
     const threatRadiusSq = threatRadius * threatRadius;
     const miniThreatRadius = 600;
     const miniThreatRadiusSq = miniThreatRadius * miniThreatRadius;
-    const miniDashRadius = 400;
+    const inkBlindThreshold = 0.15;
+    const headInkStrength = (typeof this.getHeadInkEffectStrength === 'function') ? this.getHeadInkEffectStrength() : 0.0;
+    const isInkBlind = headInkStrength > inkBlindThreshold;
     let fleeVx = 0;
     let fleeVy = 0;
     let armedCount = 0;
     let minDistArmed = Infinity;
     let shouldEmergencyDash = false;
+    let sawMiniMine = false;
+    let sawNavalMine = false;
 
     const bx = this.x;
     const by = this.y;
@@ -115,11 +119,13 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
                 fleeVx += dx * invD * weight;
                 fleeVy += dy * invD * weight;
                 armedCount++;
+                sawNavalMine = true;
             }
         }
     }
 
-    if (hasItems) {
+    // Inked-face whales cannot detect MiniMines at all (no fleeing or steering away)
+    if (hasItems && !isInkBlind) {
         for (let i = 0; i < grabbableItems.length; i++) {
             const item = grabbableItems[i];
             if (!item || item.isDead || item.isExploded) continue;
@@ -135,23 +141,26 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
             if (dSq < miniThreatRadiusSq) {
                 const d = Math.sqrt(dSq);
                 if (d < minDistArmed) minDistArmed = d;
-                if (d < miniDashRadius) shouldEmergencyDash = true;
+                // Swim only when scared of an armed MiniMine — never trigger dash for MiniMines
 
                 const weight = (miniThreatRadius - d) / miniThreatRadius;
                 const invD = d > 0.001 ? (1.0 / d) : 1.0;
                 fleeVx += dx * invD * weight;
                 fleeVy += dy * invD * weight;
                 armedCount++;
+                sawMiniMine = true;
             }
         }
     }
 
     if (armedCount === 0) {
         this._isEvacuatingMine = false;
+        this._isScaredOfMiniMine = false;
         return false;
     }
 
     this._isEvacuatingMine = true;
+    this._isScaredOfMiniMine = sawMiniMine;
     this.aiState = 2; // Flee state
     this.aiTarget = null;
 
@@ -170,9 +179,9 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
         this.targetAngle = Math.atan2(fleeVy, fleeVx);
     }
 
-    // Emergency omnidirectional dash escape if within dangerous blast proximity
+    // Emergency omnidirectional dash escape only for NavalMines (strictly swim-only for MiniMine fear)
     const hasCharges = this.isRobo ? ((this.fuel !== undefined ? this.fuel : this.chargeMeter * 33.3) > 5) : (this.chargeMeter >= 1.0);
-    if (shouldEmergencyDash && hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
+    if (sawNavalMine && shouldEmergencyDash && hasCharges && !this.isDashing && !this.isBoosting && this.dashWindupTimer <= 0 && this.retractWindupTimer <= 0) {
         if (typeof this.dashInDirection === 'function' && !this.isRobo) {
             this.dashInDirection(Math.cos(this.targetAngle), Math.sin(this.targetAngle));
         } else {
@@ -524,6 +533,11 @@ Narwhal.prototype.updateAI = function(dt) {
         }
     }
 
+    if (this.aiTarget && this.aiTarget.isSquid && this.aiTarget.isHiding) {
+        this.aiTarget = null;
+        this.aiState = 0;
+    }
+
     this.aiTimer -= dt;
     if (this.aiTimer <= 0) {
         this.aiTimer = 0.32 + Math.random() * 0.25;
@@ -536,7 +550,7 @@ Narwhal.prototype.updateAI = function(dt) {
             const msY = this.targetMothership.y;
             for (let i = 0; i < entities.length; i++) {
                 const other = entities[i];
-                if (other !== this && !other.isDead && other.invulnTimer <= 0 && other.team !== 3) {
+                if (other !== this && !other.isDead && other.invulnTimer <= 0 && other.team !== 3 && !(other.isSquid && other.isHiding)) {
                     const dx = other.x - msX;
                     const dy = other.y - msY;
                     if (dx > closestDistToMother || dx < -closestDistToMother || dy > closestDistToMother || dy < -closestDistToMother) continue;
@@ -576,6 +590,7 @@ Narwhal.prototype.updateAI = function(dt) {
         for (let ci = 0; ci < candidateWhales.length; ci++) {
             const other = candidateWhales[ci];
             if (other === this || other.isDead || other.invulnTimer > 0) continue;
+            if (other.isSquid && other.isHiding) continue;
             if (other.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) continue;
             if (!this.canSense(other)) continue;
             if (this.team !== 0 && this.team === other.team) continue;

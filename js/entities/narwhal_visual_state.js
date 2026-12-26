@@ -262,6 +262,25 @@
                 }
             }
         }
+        let clonedInkedFlippers = null;
+        if (victim && victim.inkedFlippers) {
+            const lf = victim.inkedFlippers.left;
+            const rf = victim.inkedFlippers.right;
+            if ((lf && lf.active) || (rf && rf.active)) {
+                clonedInkedFlippers = {
+                    left: (lf && lf.active) ? {
+                        active: true, holdTimer: lf.holdTimer, dissolveTimer: lf.dissolveTimer,
+                        variant: lf.variant || 0, seed: lf.seed || 0, angleOffset: lf.angleOffset || 0,
+                        slideDir: lf.slideDir || 1, bleedSpawned: true, bleedEmittedCount: 6
+                    } : { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: true, bleedEmittedCount: 6 },
+                    right: (rf && rf.active) ? {
+                        active: true, holdTimer: rf.holdTimer, dissolveTimer: rf.dissolveTimer,
+                        variant: rf.variant || 0, seed: rf.seed || 0, angleOffset: rf.angleOffset || 0,
+                        slideDir: rf.slideDir || 1, bleedSpawned: true, bleedEmittedCount: 6
+                    } : { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: true, bleedEmittedCount: 6 }
+                };
+            }
+        }
         const liveDaze = Math.max(0, Math.min(100, Number(victim.dazeValue) || 0));
         const deathDaze = Math.max(0, Math.min(100, Number(victim._deathDazeValue) || 0));
         const dazeAtDeath = (victim.isDead && liveDaze <= 0 && deathDaze > 0) ? deathDaze : liveDaze;
@@ -303,7 +322,27 @@
             dazeValueAtDeath: hasHead ? dazeAtDeath : 0,
             dazeEyeClosure: hasHead ? dazeCloseAtDeath : 0,
             hasDazedEyes: hasHead ? Boolean(wasDazedFaceAtDeath || dazeCloseAtDeath > 0.01) : false,
-            inkedSegments: clonedInkedSegments
+            inkedSegments: clonedInkedSegments,
+            inkedFlippers: clonedInkedFlippers,
+            damagedCutIndex: (typeof victim.damagedCutIndex === 'number' && Number.isFinite(victim.damagedCutIndex))
+                ? (victim.damagedCutIndex - Math.max(0, startNodeIndex | 0))
+                : null,
+            flippers: (victim.flippers ? {
+                left: victim.flippers.left ? {
+                    hp: (typeof victim.flippers.left.hp === 'number' && Number.isFinite(victim.flippers.left.hp)) ? victim.flippers.left.hp : 100,
+                    maxHp: (typeof victim.flippers.left.maxHp === 'number' && victim.flippers.left.maxHp > 0) ? victim.flippers.left.maxHp : 100,
+                    severed: Boolean(victim.flippers.left.severed || victim.flippers.left.hp <= 0),
+                    regrowAnim: 1.0,
+                    damageFlash: 0.0
+                } : null,
+                right: victim.flippers.right ? {
+                    hp: (typeof victim.flippers.right.hp === 'number' && Number.isFinite(victim.flippers.right.hp)) ? victim.flippers.right.hp : 100,
+                    maxHp: (typeof victim.flippers.right.maxHp === 'number' && victim.flippers.right.maxHp > 0) ? victim.flippers.right.maxHp : 100,
+                    severed: Boolean(victim.flippers.right.severed || victim.flippers.right.hp <= 0),
+                    regrowAnim: 1.0,
+                    damageFlash: 0.0
+                } : null
+            } : null)
         };
 
         if (hasHead && victim.isRobo && src.hasAngler && src.anglerNodes && src.anglerNodes.length > 0) {

@@ -648,7 +648,7 @@ function registerTests(ctx) {
 
             testAssert(dbWhale1.isRetracting === true, 'Unarmed whale: RMB executes dodge (isRetracting = true)');
             testAssert(dbWhale1.isRmbDashing === true, 'Unarmed whale: isRmbDashing flag is active');
-            testAssert(dbWhale1.protectionTimer >= 0.49, 'Unarmed whale: RMB dodge provides 0.50s protection');
+            testAssert(dbWhale1.protectionTimer === 0, 'Unarmed whale: RMB dodge does not grant protectionTimer');
             testAssert(dbWhale1.chargeMeter === 2.0, 'Unarmed whale: RMB dodge consumes 1 charge (chargeMeter 3 -> 2)');
             testAssert(dbWhale1.vx < 0, 'Unarmed whale: RMB dodge applies backward velocity impulse (vx: ' + dbWhale1.vx.toFixed(1) + ')');
 
@@ -671,7 +671,7 @@ function registerTests(ctx) {
             testAssert(dbWhaleCarrier.isRetracting === true, 'Armed whale: RMB causes dodge just like normal RMB functionality');
             testAssert(dbWhaleCarrier.heldDodgeball === heldBall21T, 'Armed whale: RMB dodge preserves ball possession (ball is NOT launched)');
             testAssert(heldBall21T.state === 'CARRIED', 'Armed whale: ball remains in CARRIED state');
-            testAssert(dbWhaleCarrier.protectionTimer >= 0.49, 'Armed whale: RMB dodge provides protection');
+            testAssert(dbWhaleCarrier.protectionTimer === 0, 'Armed whale: RMB dodge does not grant protectionTimer');
 
             // Then, LMB (dash) launches a charged ball as expected:
             heldBall21T.spinCharge = 0.25;

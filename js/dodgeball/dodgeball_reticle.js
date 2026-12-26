@@ -119,29 +119,79 @@ function computeDodgeballChargeTelemetry(rawCharge) {
     };
 }
 
+var _dbCastAimOptsScratch = {
+    obstacles: null,
+    mineralDeposits: null,
+    includeMineralDeposits: false,
+    entities: null,
+    balls: null,
+    includeBalls: true,
+    items: null,
+    includeItems: false,
+    heldBall: null,
+    heldItem: null,
+    isSpeedBall: false,
+    radius: 21.0,
+    wallInsetPad: 8.0,
+    excludeMothership: true,
+    ignoreTeammates: false,
+    tuskHalfWidthMode: false,
+    obstacleFilter: null,
+    entityFilter: null,
+    ballFilter: null,
+    itemFilter: null,
+    hitOut: null
+};
+
 /**
- * Raycasts along a straight direction to find the closest collision surface point for a dodgeball
- * against arena boundaries, solid obstacles, living whales (respecting speedball teammate bypass),
- * and stray dodgeballs (respecting speedball stray-ball bypass).
- * Optionally writes hit normal & bounce restitution scale to optHitOut (zero allocations).
+ * Shared parameterized aim/cursor raycaster (zero allocations).
+ * Checks arena boundaries, solid obstacles, optional mineral deposits, living entities
+ * (tusk segment/tip + spine body nodes or fallback circle), stray dodgeballs, and grabbable items.
+ * Always clears optHitOut.hitEntity at entry to prevent dangling entity references across frames.
  */
-function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optObstacles, optEntities, optBalls, optIsSpeedBall, optHeldBall, optBallRadius, optHitOut) {
+function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
+    const cfg = optConfig || _dbCastAimOptsScratch;
+    const hitOut = cfg.hitOut || null;
+    if (hitOut) {
+        hitOut.dist = maxDist;
+        hitOut.nx = 0;
+        hitOut.ny = 0;
+        hitOut.bounceScale = 0.85;
+        hitOut.hitType = 'NONE';
+        hitOut.hitEntity = null;
+    }
+
     let closestDist = maxDist;
     let hitNx = 0;
     let hitNy = 0;
     let hitBounceScale = 0.85;
     let hitType = 'NONE';
+    let hitEntity = null;
 
-    const isSpeedBall = Boolean(optIsSpeedBall);
-    const heldBall = optHeldBall || (shooter && shooter.heldDodgeball) || null;
-    const ballR = (typeof optBallRadius === 'number' && optBallRadius >= 0)
-        ? optBallRadius
-        : (heldBall && heldBall.radius ? heldBall.radius : (typeof DODGEBALL_BASE_RADIUS !== 'undefined' ? DODGEBALL_BASE_RADIUS : 21.0));
+    if (!Number.isFinite(maxDist) || maxDist <= 0 || !Number.isFinite(dirX) || !Number.isFinite(dirY)) {
+        return Math.max(0, maxDist || 0);
+    }
 
-    // 1. Arena Boundaries (Gymnasium court walls, accounting for ball bounce inset)
+    const isSpeedBall = Boolean(cfg.isSpeedBall);
+    const heldBall = cfg.heldBall || null;
+    const heldItem = cfg.heldItem || null;
+    const projR = (typeof cfg.radius === 'number' && cfg.radius >= 0) ? cfg.radius : 0;
+    const wallInsetPad = (typeof cfg.wallInsetPad === 'number' && cfg.wallInsetPad >= 0) ? cfg.wallInsetPad : 8;
+    const excludeMothership = (cfg.excludeMothership !== false);
+    const ignoreTeammates = Boolean(cfg.ignoreTeammates);
+    const includeMineralDeposits = Boolean(cfg.includeMineralDeposits);
+    const includeBalls = Boolean(cfg.includeBalls);
+    const includeItems = Boolean(cfg.includeItems);
+    const tuskHalfWidthMode = Boolean(cfg.tuskHalfWidthMode);
+    const obstacleFilter = (typeof cfg.obstacleFilter === 'function') ? cfg.obstacleFilter : null;
+    const entityFilter = (typeof cfg.entityFilter === 'function') ? cfg.entityFilter : null;
+    const ballFilter = (typeof cfg.ballFilter === 'function') ? cfg.ballFilter : null;
+    const itemFilter = (typeof cfg.itemFilter === 'function') ? cfg.itemFilter : null;
+
+    // 1. Arena Boundaries (accounting for projectile/item bounce inset)
     const arenaW = (typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 2090);
     const arenaH = (typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 1188);
-    const wallInset = ballR > 0 ? (ballR + 8) : 0;
+    const wallInset = projR > 0 ? (projR + wallInsetPad) : 0;
     const minWallX = wallInset;
     const maxWallX = Math.max(wallInset, arenaW - wallInset);
     const minWallY = wallInset;
@@ -150,23 +200,23 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
     if (dirX > 1e-6) {
         const t = (maxWallX - startX) / dirX;
         if (t >= 0 && t < closestDist) {
-            closestDist = t; hitNx = -1; hitNy = 0; hitBounceScale = 0.85; hitType = 'WALL';
+            closestDist = t; hitNx = -1; hitNy = 0; hitBounceScale = 0.85; hitType = 'WALL'; hitEntity = null;
         }
     } else if (dirX < -1e-6) {
         const t = (minWallX - startX) / dirX;
         if (t >= 0 && t < closestDist) {
-            closestDist = t; hitNx = 1; hitNy = 0; hitBounceScale = 0.85; hitType = 'WALL';
+            closestDist = t; hitNx = 1; hitNy = 0; hitBounceScale = 0.85; hitType = 'WALL'; hitEntity = null;
         }
     }
     if (dirY > 1e-6) {
         const t = (maxWallY - startY) / dirY;
         if (t >= 0 && t < closestDist) {
-            closestDist = t; hitNx = 0; hitNy = -1; hitBounceScale = 0.85; hitType = 'WALL';
+            closestDist = t; hitNx = 0; hitNy = -1; hitBounceScale = 0.85; hitType = 'WALL'; hitEntity = null;
         }
     } else if (dirY < -1e-6) {
         const t = (minWallY - startY) / dirY;
         if (t >= 0 && t < closestDist) {
-            closestDist = t; hitNx = 0; hitNy = 1; hitBounceScale = 0.85; hitType = 'WALL';
+            closestDist = t; hitNx = 0; hitNy = 1; hitBounceScale = 0.85; hitType = 'WALL'; hitEntity = null;
         }
     }
 
@@ -174,21 +224,22 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
     const fnRayOBB = (typeof rayIntersectOBB === 'function') ? rayIntersectOBB : (typeof _rayIntersectOBB === 'function' ? _rayIntersectOBB : null);
     const fnRaySeg = (typeof rayIntersectSegment === 'function') ? rayIntersectSegment : (typeof _rayIntersectSegment === 'function' ? _rayIntersectSegment : null);
 
-    // 2. Solid Obstacles (Boulders & Shipwreck Parts)
-    const obsList = optObstacles || ((typeof obstacles !== 'undefined' && Array.isArray(obstacles)) ? obstacles : null);
+    // 2. Solid Obstacles (and optional Mineral Deposits)
+    const obsList = cfg.obstacles || ((typeof obstacles !== 'undefined' && Array.isArray(obstacles)) ? obstacles : null);
     if (obsList && obsList.length > 0) {
         for (let i = 0; i < obsList.length; i++) {
             const obs = obsList[i];
-            if (!obs) continue;
+            if (!obs || obs.isDead) continue;
+            if (obstacleFilter && !obstacleFilter(obs, cfg)) continue;
 
             const isBox = Boolean(obs.width !== undefined && obs.height !== undefined && obs.angle !== undefined && obs.type !== 'ship_anchor' && (!obs.type || !obs.type.startsWith('boulder')));
-            const obsR = (isBox ? Math.max(obs.width, obs.height) * 0.6 : (obs.radius || 50)) + ballR;
+            const obsR = (isBox ? Math.max(obs.width, obs.height) * 0.6 : (obs.radius || 50)) + projR;
 
             if (Math.abs(obs.x - startX) > closestDist + obsR || Math.abs(obs.y - startY) > closestDist + obsR) continue;
 
             let tHit = -1;
             if (isBox && fnRayOBB) {
-                tHit = fnRayOBB(startX, startY, dirX, dirY, obs.x, obs.y, obs.angle, obs.width + ballR * 2, obs.height + ballR * 2);
+                tHit = fnRayOBB(startX, startY, dirX, dirY, obs.x, obs.y, obs.angle, obs.width + projR * 2, obs.height + projR * 2);
                 if (tHit >= 0 && tHit < closestDist) {
                     closestDist = tHit;
                     const hx = startX + dirX * tHit - obs.x;
@@ -197,8 +248,8 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                     const sinA = Math.sin(-obs.angle);
                     const lx = hx * cosA - hy * sinA;
                     const ly = hx * sinA + hy * cosA;
-                    const halfW = (obs.width * 0.5) + ballR;
-                    const halfH = (obs.height * 0.5) + ballR;
+                    const halfW = (obs.width * 0.5) + projR;
+                    const halfH = (obs.height * 0.5) + projR;
                     const lnx = (Math.abs(lx) / Math.max(1, halfW) >= Math.abs(ly) / Math.max(1, halfH)) ? (lx >= 0 ? 1 : -1) : 0;
                     const lny = (lnx === 0) ? (ly >= 0 ? 1 : -1) : 0;
                     const cosW = Math.cos(obs.angle);
@@ -207,9 +258,10 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                     hitNy = lnx * sinW + lny * cosW;
                     hitBounceScale = 0.85;
                     hitType = 'OBSTACLE';
+                    hitEntity = obs;
                 }
             } else if (fnRayCircle) {
-                tHit = fnRayCircle(startX, startY, dirX, dirY, obs.x, obs.y, (obs.radius || 50) + ballR);
+                tHit = fnRayCircle(startX, startY, dirX, dirY, obs.x, obs.y, (obs.radius || 50) + projR);
                 if (tHit >= 0 && tHit < closestDist) {
                     closestDist = tHit;
                     const hx = startX + dirX * tHit;
@@ -219,25 +271,52 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                     hitNy = (hy - obs.y) / nd;
                     hitBounceScale = 0.85;
                     hitType = 'OBSTACLE';
+                    hitEntity = obs;
                 }
             }
         }
     }
 
-    // 3. Living Whales (Tusks & Body Spine Segments)
-    // Speedballs ignore teammates; normal balls collide with both enemies and teammates.
+    if (includeMineralDeposits && fnRayCircle) {
+        const depList = cfg.mineralDeposits || ((typeof mineralDeposits !== 'undefined' && Array.isArray(mineralDeposits)) ? mineralDeposits : null);
+        if (depList && depList.length > 0) {
+            for (let i = 0; i < depList.length; i++) {
+                const dep = depList[i];
+                if (!dep || dep.isDead) continue;
+                if (obstacleFilter && !obstacleFilter(dep, cfg)) continue;
+                const depR = (dep.radius || 36) + projR;
+                if (Math.abs(dep.x - startX) > closestDist + depR || Math.abs(dep.y - startY) > closestDist + depR) continue;
+                const tDep = fnRayCircle(startX, startY, dirX, dirY, dep.x, dep.y, depR);
+                if (tDep >= 0 && tDep < closestDist) {
+                    closestDist = tDep;
+                    const hx = startX + dirX * tDep;
+                    const hy = startY + dirY * tDep;
+                    const nd = Math.hypot(hx - dep.x, hy - dep.y) || 1;
+                    hitNx = (hx - dep.x) / nd;
+                    hitNy = (hy - dep.y) / nd;
+                    hitBounceScale = 0.55;
+                    hitType = 'MINERAL_DEPOSIT';
+                    hitEntity = dep;
+                }
+            }
+        }
+    }
+
+    // 3. Living Entities (Tusks & Body Spine Segments / Fallback Circle)
     const shooterTeam = shooter ? (shooter.team || shooter.jerseyTeam || 0) : 0;
-    const whaleList = optEntities || ((typeof entities !== 'undefined' && Array.isArray(entities)) ? entities : ((typeof aliveWhales !== 'undefined' && Array.isArray(aliveWhales)) ? aliveWhales : null));
+    const whaleList = cfg.entities || ((typeof entities !== 'undefined' && Array.isArray(entities)) ? entities : ((typeof aliveWhales !== 'undefined' && Array.isArray(aliveWhales)) ? aliveWhales : null));
     if (whaleList && whaleList.length > 0) {
         for (let i = 0; i < whaleList.length; i++) {
             const other = whaleList[i];
-            if (!other || other === shooter || other.isDead || other.isMothership) continue;
+            if (!other || other === shooter || other.isDead) continue;
+            if (excludeMothership && other.isMothership) continue;
             const otherTeam = other.team || other.jerseyTeam || 0;
-            if (isSpeedBall && shooterTeam !== 0 && otherTeam === shooterTeam) continue;
+            if (ignoreTeammates && shooterTeam !== 0 && otherTeam === shooterTeam) continue;
+            if (entityFilter && !entityFilter(other, shooter, cfg)) continue;
 
-            if (Math.abs(other.x - startX) > closestDist + 240 + ballR || Math.abs(other.y - startY) > closestDist + 240 + ballR) continue;
+            if (Math.abs(other.x - startX) > closestDist + 240 + projR || Math.abs(other.y - startY) > closestDist + 240 + projR) continue;
 
-            // 3A. Whale Tusk Segment & Tip (including carried ball tip padding)
+            // 3A. Entity Tusk Segment & Tip
             if (typeof other.getTuskLine === 'function') {
                 const tusk = other.getTuskLine();
                 if (tusk && !tusk.isDummy) {
@@ -254,10 +333,17 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                             hitNx = nx; hitNy = ny;
                             hitBounceScale = 0.70;
                             hitType = 'WHALE';
+                            hitEntity = other;
                         }
                     }
                     if (fnRayCircle) {
-                        const tipRad = ballR + (other.heldDodgeball ? ((other.heldDodgeball.radius || 21) + 4) : 11);
+                        let tipRad;
+                        if (tuskHalfWidthMode) {
+                            const halfW = Math.max(3.0, (tusk.baseWidth || other.baseWidth || 26) * 0.16);
+                            tipRad = projR + Math.max(halfW + 1.5, 7.0);
+                        } else {
+                            tipRad = projR + (other.heldDodgeball ? ((other.heldDodgeball.radius || 21) + 4) : 11);
+                        }
                         const tTip = fnRayCircle(startX, startY, dirX, dirY, tusk.tipX, tusk.tipY, tipRad);
                         if (tTip >= 0 && tTip < closestDist) {
                             closestDist = tTip;
@@ -268,18 +354,19 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                             hitNy = (hy - tusk.tipY) / nd;
                             hitBounceScale = 0.70;
                             hitType = 'WHALE';
+                            hitEntity = other;
                         }
                     }
                 }
             }
 
-            // 3B. Body Spine Segments / Nodes
+            // 3B. Body Spine Segments / Nodes (or single body circle fallback)
             const nodes = other.nodes;
             if (nodes && nodes.length > 0 && fnRayCircle) {
                 for (let n = 0; n < nodes.length; n++) {
                     const node = nodes[n];
                     if (!node) continue;
-                    const nRadius = (node.radius || other.baseWidth || 14) + ballR;
+                    const nRadius = (node.radius || other.baseWidth || 14) + projR;
                     if (Math.abs(node.x - startX) > closestDist + nRadius || Math.abs(node.y - startY) > closestDist + nRadius) continue;
 
                     const tNode = fnRayCircle(startX, startY, dirX, dirY, node.x, node.y, nRadius);
@@ -292,20 +379,38 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                         hitNy = (hy - node.y) / nd;
                         hitBounceScale = 0.45;
                         hitType = 'WHALE';
+                        hitEntity = other;
+                    }
+                }
+            } else if (fnRayCircle) {
+                const entR = (other.radius || ((other.baseWidth || 26) * 0.52)) + projR;
+                if (Math.abs(other.x - startX) <= closestDist + entR && Math.abs(other.y - startY) <= closestDist + entR) {
+                    const tBody = fnRayCircle(startX, startY, dirX, dirY, other.x, other.y, entR);
+                    if (tBody >= 0 && tBody < closestDist) {
+                        closestDist = tBody;
+                        const hx = startX + dirX * tBody;
+                        const hy = startY + dirY * tBody;
+                        const nd = Math.hypot(hx - other.x, hy - other.y) || 1;
+                        hitNx = (hx - other.x) / nd;
+                        hitNy = (hy - other.y) / nd;
+                        hitBounceScale = 0.45;
+                        hitType = 'WHALE';
+                        hitEntity = other;
                     }
                 }
             }
         }
     }
 
-    // 4. Stray Dodgeballs (Ignored when charged to speedball status)
-    if (!isSpeedBall && fnRayCircle) {
-        const ballList = optBalls || ((typeof dodgeballs !== 'undefined' && Array.isArray(dodgeballs)) ? dodgeballs : null);
+    // 4. Stray Dodgeballs (ignored when charged to speedball status)
+    if (includeBalls && !isSpeedBall && fnRayCircle) {
+        const ballList = cfg.balls || ((typeof dodgeballs !== 'undefined' && Array.isArray(dodgeballs)) ? dodgeballs : null);
         if (ballList && ballList.length > 0) {
             for (let i = 0; i < ballList.length; i++) {
                 const b = ballList[i];
                 if (!b || b.isDead || b.active === false || b === heldBall || b.state === 'CARRIED') continue;
-                const combR = (b.radius || 21) + ballR;
+                if (ballFilter && !ballFilter(b, heldBall, cfg)) continue;
+                const combR = (b.radius || 21) + projR;
                 if (Math.abs(b.x - startX) > closestDist + combR || Math.abs(b.y - startY) > closestDist + combR) continue;
 
                 const tBall = fnRayCircle(startX, startY, dirX, dirY, b.x, b.y, combR);
@@ -318,20 +423,91 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
                     hitNy = (hy - b.y) / nd;
                     hitBounceScale = 0.75;
                     hitType = 'BALL';
+                    hitEntity = b;
                 }
             }
         }
     }
 
-    if (optHitOut) {
-        optHitOut.dist = closestDist;
-        optHitOut.nx = hitNx;
-        optHitOut.ny = hitNy;
-        optHitOut.bounceScale = hitBounceScale;
-        optHitOut.hitType = hitType;
+    // 5. Grabbable / Throwable Items (fast-moving items bypass stationary items)
+    if (includeItems && fnRayCircle) {
+        const itemList = cfg.items || ((typeof grabbableItems !== 'undefined' && Array.isArray(grabbableItems)) ? grabbableItems : null);
+        if (itemList && itemList.length > 0) {
+            for (let i = 0; i < itemList.length; i++) {
+                const it = itemList[i];
+                if (!it || it.isDead || it === heldItem) continue;
+                const itCarried = (typeof it.isCarried === 'function') ? it.isCarried() : (it.state === 'carried' || Boolean(it.carrier));
+                if (itCarried) continue;
+                if (isSpeedBall && (typeof it.isStationary === 'function' ? it.isStationary() : false)) continue;
+                if (itemFilter && !itemFilter(it, heldItem, cfg)) continue;
+                const combR = (it.radius || 16) + projR;
+                if (Math.abs(it.x - startX) > closestDist + combR || Math.abs(it.y - startY) > closestDist + combR) continue;
+
+                const tIt = fnRayCircle(startX, startY, dirX, dirY, it.x, it.y, combR);
+                if (tIt >= 0 && tIt < closestDist) {
+                    closestDist = tIt;
+                    const hx = startX + dirX * tIt;
+                    const hy = startY + dirY * tIt;
+                    const nd = Math.hypot(hx - it.x, hy - it.y) || 1;
+                    hitNx = (hx - it.x) / nd;
+                    hitNy = (hy - it.y) / nd;
+                    hitBounceScale = 0.55;
+                    hitType = 'ITEM';
+                    hitEntity = it;
+                }
+            }
+        }
+    }
+
+    if (hitOut) {
+        hitOut.dist = closestDist;
+        hitOut.nx = hitNx;
+        hitOut.ny = hitNy;
+        hitOut.bounceScale = hitBounceScale;
+        hitOut.hitType = hitType;
+        hitOut.hitEntity = hitEntity;
     }
 
     return closestDist;
+}
+
+/**
+ * Raycasts along a straight direction to find the closest collision surface point for a dodgeball
+ * against arena boundaries, solid obstacles, living whales (respecting speedball teammate bypass),
+ * and stray dodgeballs (respecting speedball stray-ball bypass).
+ * Optionally writes hit normal & bounce restitution scale to optHitOut (zero allocations).
+ */
+function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optObstacles, optEntities, optBalls, optIsSpeedBall, optHeldBall, optBallRadius, optHitOut) {
+    const isSpeedBall = Boolean(optIsSpeedBall);
+    const heldBall = optHeldBall || (shooter && shooter.heldDodgeball) || null;
+    const ballR = (typeof optBallRadius === 'number' && optBallRadius >= 0)
+        ? optBallRadius
+        : (heldBall && heldBall.radius ? heldBall.radius : (typeof DODGEBALL_BASE_RADIUS !== 'undefined' ? DODGEBALL_BASE_RADIUS : 21.0));
+
+    const opts = _dbCastAimOptsScratch;
+    opts.obstacles = optObstacles || null;
+    opts.mineralDeposits = null;
+    opts.includeMineralDeposits = false;
+    opts.entities = optEntities || null;
+    opts.balls = optBalls || null;
+    opts.includeBalls = true;
+    opts.items = null;
+    opts.includeItems = false;
+    opts.heldBall = heldBall;
+    opts.heldItem = null;
+    opts.isSpeedBall = isSpeedBall;
+    opts.radius = ballR;
+    opts.wallInsetPad = 8.0;
+    opts.excludeMothership = true;
+    opts.ignoreTeammates = isSpeedBall;
+    opts.tuskHalfWidthMode = false;
+    opts.obstacleFilter = null;
+    opts.entityFilter = null;
+    opts.ballFilter = null;
+    opts.itemFilter = null;
+    opts.hitOut = optHitOut || null;
+
+    return castAimRay(startX, startY, dirX, dirY, maxDist, shooter, opts);
 }
 
 /**
@@ -341,7 +517,7 @@ function castDodgeballAimRay(startX, startY, dirX, dirY, maxDist, shooter, optOb
  *   3) ball airborne ground-touchdown distance (405.5 px/s cutoff, zero bounce).
  * Samples halved screen-space dashed line segments (zero allocations).
  */
-function _sampleDodgeballTrajectoryDashes(startX, startY, aimAngle, charge, reticleWorldX, reticleWorldY, reticleRadiusWorld, shooter, ball, camX, camY, zoom, dashX1Out, dashY1Out, dashX2Out, dashY2Out) {
+function _sampleDodgeballTrajectoryDashes(startX, startY, aimAngle, charge, reticleWorldX, reticleWorldY, reticleRadiusWorld, shooter, ball, camX, camY, zoom, dashX1Out, dashY1Out, dashX2Out, dashY2Out, optClampToCursorDist) {
     const telem = computeDodgeballChargeTelemetry(charge);
     const ballR = (ball && ball.radius) ? ball.radius : (typeof DODGEBALL_BASE_RADIUS !== 'undefined' ? DODGEBALL_BASE_RADIUS : 21.0);
 
@@ -359,6 +535,17 @@ function _sampleDodgeballTrajectoryDashes(startX, startY, aimAngle, charge, reti
                 maxDesiredRange = tReticle;
             }
         }
+        // In controller mode, never let the striped trajectory line overshoot past the console cursor
+        // even when rockAngle wobble or turn lag makes the ray miss the cursor circle laterally.
+        if (optClampToCursorDist) {
+            const projDist = (reticleWorldX - startX) * dirX + (reticleWorldY - startY) * dirY;
+            const cursorEdgeDist = Math.max(0, projDist - reticleRadiusWorld);
+            if (cursorEdgeDist < maxDesiredRange) {
+                maxDesiredRange = cursorEdgeDist;
+            }
+        }
+    } else if (optClampToCursorDist) {
+        maxDesiredRange = 0;
     }
 
     _dbRayHitScratch.hitType = 'NONE';
@@ -375,11 +562,13 @@ function _sampleDodgeballTrajectoryDashes(startX, startY, aimAngle, charge, reti
     const clampedDist = Math.max(0, Math.min(maxDesiredRange, tHit));
     const endWorldX = startX + dirX * clampedDist;
     const endWorldY = startY + dirY * clampedDist;
-    const endScreenX = (endWorldX - camX) * zoom;
-    const endScreenY = (endWorldY - camY) * zoom;
+    const useVt = (typeof _dbHasViewTransform !== 'undefined' && _dbHasViewTransform);
+    const vtScale = useVt ? _dbViewScale : zoom;
+    const endScreenX = useVt ? (endWorldX * vtScale + _dbViewX) : ((endWorldX - camX) * zoom);
+    const endScreenY = useVt ? (endWorldY * vtScale + _dbViewY) : ((endWorldY - camY) * zoom);
 
-    const ax = (startX - camX) * zoom;
-    const ay = (startY - camY) * zoom;
+    const ax = useVt ? (startX * vtScale + _dbViewX) : ((startX - camX) * zoom);
+    const ay = useVt ? (startY * vtScale + _dbViewY) : ((startY - camY) * zoom);
     const dx = endScreenX - ax;
     const dy = endScreenY - ay;
     const segLen = Math.hypot(dx, dy);
@@ -519,7 +708,8 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
 
     // Advance reticle snap-back & fade timer deterministically from animElapsed (zero allocation).
     let retDt = 0.0;
-    if (shooter._dbAdvReticlePrevElapsed !== undefined && animElapsed >= shooter._dbAdvReticlePrevElapsed) {
+    const isSameElapsed = (shooter._dbAdvReticlePrevElapsed !== undefined && animElapsed === shooter._dbAdvReticlePrevElapsed);
+    if (shooter._dbAdvReticlePrevElapsed !== undefined && animElapsed > shooter._dbAdvReticlePrevElapsed) {
         retDt = Math.min(0.1, animElapsed - shooter._dbAdvReticlePrevElapsed);
     }
     shooter._dbAdvReticlePrevElapsed = animElapsed;
@@ -552,11 +742,42 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
     const clampMaxY = Math.max(clampMinY, viewH - clampMargin);
 
     if (_useAdvStickAim) {
-        const aimDistWorld = Math.max(120, (telem.flightRange || 340) * Math.min(1.0, _advInp.aimMag || 0.75));
-        const aimOffX = Math.cos(stickAimAngle) * aimDistWorld * safeZoom;
-        const aimOffY = Math.sin(stickAimAngle) * aimDistWorld * safeZoom;
-        retScreenX = startScreenX + aimOffX;
-        retScreenY = startScreenY + aimOffY;
+        const stickRange = _isAdvGamepad
+            ? (computeDodgeballChargeTelemetry(0.0).flightRange || 340)
+            : (telem.flightRange || 340);
+        let aimDistWorld = Math.max(120, stickRange * Math.min(1.0, _advInp.aimMag || 0.75));
+        if (_isAdvGamepad && aimDistWorld > 1e-3) {
+            aimDistWorld *= 0.80;
+            const sDirX = Math.cos(stickAimAngle);
+            const sDirY = Math.sin(stickAimAngle);
+            _dbRayHitScratch.hitType = 'NONE';
+            _dbRayHitScratch.hitEntity = null;
+            const clippedDist = castDodgeballAimRay(
+                startX, startY, sDirX, sDirY, aimDistWorld,
+                shooter, null, null, null,
+                telem.isSpeedBall, heldBall, heldBall.radius,
+                _dbRayHitScratch
+            );
+            const targetDist = Math.max(0, Math.min(aimDistWorld, clippedDist));
+            if (!shooter._dbAdvReticleHasSmoothedDist || targetDist <= shooter._dbAdvReticleSmoothedDist) {
+                shooter._dbAdvReticleSmoothedDist = targetDist;
+                shooter._dbAdvReticleHasSmoothedDist = true;
+                aimDistWorld = targetDist;
+            } else {
+                const extendAlpha = (!isSameElapsed && retDt > 0) ? (1.0 - Math.exp(-retDt * 4.0)) : 0.0;
+                shooter._dbAdvReticleSmoothedDist = Math.min(targetDist, shooter._dbAdvReticleSmoothedDist + (targetDist - shooter._dbAdvReticleSmoothedDist) * extendAlpha);
+                aimDistWorld = shooter._dbAdvReticleSmoothedDist;
+            }
+            retScreenX = (startX + sDirX * aimDistWorld - camX) * safeZoom;
+            retScreenY = (startY + sDirY * aimDistWorld - camY) * safeZoom;
+        } else {
+            shooter._dbAdvReticleHasSmoothedDist = false;
+            shooter._dbAdvReticleSmoothedDist = 0.0;
+            const aimOffX = Math.cos(stickAimAngle) * aimDistWorld * safeZoom;
+            const aimOffY = Math.sin(stickAimAngle) * aimDistWorld * safeZoom;
+            retScreenX = startScreenX + aimOffX;
+            retScreenY = startScreenY + aimOffY;
+        }
         if (shouldClampController) {
             if (retScreenX < clampMinX) retScreenX = clampMinX;
             else if (retScreenX > clampMaxX) retScreenX = clampMaxX;
@@ -568,11 +789,13 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
         shooter._dbAdvReticleBlend = 1.0;
         reticleOpacity = 0.90;
     } else if (_useAdvSnapFade) {
+        shooter._dbAdvReticleHasSmoothedDist = false;
+        shooter._dbAdvReticleSmoothedDist = 0.0;
         // Right stick released (or no active mouse aim in Advanced Mode):
         // snap reticle smoothly back into the player and fade away instead of freezing at the mouse cursor.
         const fadeDur = 0.18;
         const prevBlend = (shooter._dbAdvReticleBlend !== undefined) ? shooter._dbAdvReticleBlend : 0.0;
-        const step = (retDt > 0) ? (retDt / fadeDur) : (1.0 / 12.0);
+        const step = isSameElapsed ? 0.0 : ((retDt > 0) ? (retDt / fadeDur) : (1.0 / 12.0));
         const nextBlend = Math.max(0.0, prevBlend - step);
         shooter._dbAdvReticleBlend = nextBlend;
         const snapEase = nextBlend * nextBlend;
@@ -592,6 +815,8 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
             jy = 0.0;
         }
     } else {
+        shooter._dbAdvReticleHasSmoothedDist = false;
+        shooter._dbAdvReticleSmoothedDist = 0.0;
         shooter._dbAdvReticleLastDx = mouse.x - playerScreenX;
         shooter._dbAdvReticleLastDy = mouse.y - playerScreenY;
         shooter._dbAdvReticleBlend = 1.0;
@@ -606,10 +831,28 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
         else if (finalCy > clampMaxY) finalCy = clampMaxY;
     }
 
-    // Use un-jiggled reticle position for trajectory clipping so the line never wiggles
-    const reticleWorldX = camX + retScreenX / safeZoom;
-    const reticleWorldY = camY + retScreenY / safeZoom;
-    const reticleRadiusWorld = reticleRadiusPx / safeZoom;
+    // Use un-jiggled reticle position for trajectory clipping so the line never wiggles.
+    // In controller mode, lock clipping strictly to the live console item-held cursor state & outer ring edge.
+    const useVt = (typeof _dbHasViewTransform !== 'undefined' && _dbHasViewTransform);
+    const vtScale = Math.max(0.01, useVt ? _dbViewScale : safeZoom);
+    const ctrlOverlayState = (_isAdvGamepad
+        && typeof rendererPixi !== 'undefined' && rendererPixi
+        && rendererPixi.overlayManager && rendererPixi.overlayManager._ctrlIndScratch)
+        ? rendererPixi.overlayManager._ctrlIndScratch
+        : null;
+    const hasLiveCtrlCursor = Boolean(_isAdvGamepad && ctrlOverlayState);
+    const clipScreenX = (hasLiveCtrlCursor && ctrlOverlayState.cursorVisible) ? ctrlOverlayState.cursorX : retScreenX;
+    const clipScreenY = (hasLiveCtrlCursor && ctrlOverlayState.cursorVisible) ? ctrlOverlayState.cursorY : retScreenY;
+    const splitSpreadPx = (hasLiveCtrlCursor && ctrlOverlayState.cursorSplitActive) ? (ctrlOverlayState.cursorSplitSpread || 0.0) : 0.0;
+    const effectiveClipRadiusPx = _isAdvGamepad
+        ? ((hasLiveCtrlCursor && !ctrlOverlayState.cursorVisible) ? 0.0 : (12.4 + splitSpreadPx + 1.2))
+        : reticleRadiusPx;
+    const reticleWorldX = useVt ? ((clipScreenX - _dbViewX) / vtScale) : (camX + clipScreenX / safeZoom);
+    const reticleWorldY = useVt ? ((clipScreenY - _dbViewY) / vtScale) : (camY + clipScreenY / safeZoom);
+    const reticleRadiusWorld = effectiveClipRadiusPx / vtScale;
+    const trajAlphaOut = _isAdvGamepad
+        ? (0.80 * (hasLiveCtrlCursor ? (ctrlOverlayState.cursorVisible ? Math.min(1.0, (ctrlOverlayState.cursorAlpha || 0) / 0.92) : 0.0) : Math.min(1.0, reticleOpacity / 0.90)))
+        : 0.80;
 
     const sampled = _sampleDodgeballTrajectoryDashes(
         startX, startY,
@@ -618,12 +861,14 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
         reticleWorldX, reticleWorldY, reticleRadiusWorld,
         shooter, heldBall,
         camX, camY, zoom,
-        _dbDashX1, _dbDashY1, _dbDashX2, _dbDashY2
+        _dbDashX1, _dbDashY1, _dbDashX2, _dbDashY2,
+        _isAdvGamepad
     );
 
     return {
         isHeld: true,
         hideSystemCursor: !isModalBlocking,
+        useItemHeldCursor: _isAdvGamepad,
         cx: finalCx,
         cy: finalCy,
         rawMouseX: retScreenX,
@@ -660,7 +905,7 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
         dashX2: _dbDashX2,
         dashY2: _dbDashY2,
         dashCount: sampled.dashCount,
-        trajectoryOpacity: 0.80,
+        trajectoryOpacity: trajAlphaOut,
         opacity: reticleOpacity
     };
 }
@@ -780,7 +1025,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
             }
         }
 
-        if (alpha > 0.001) {
+        if (alpha > 0.001 && !ret.useItemHeldCursor) {
             const spin = ret.spinAngle || 0;
             const sp0 = PixiUtils.acquirePooledSprite(pool, texPack.arc);
             if (sp0) {
@@ -825,7 +1070,8 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
     }
 
     // 2. Rotating 2-Curved-Arc Cursor Reticle at (ret.cx, ret.cy) with thin black outline
-    if (alpha <= 0.001) return;
+    // Suppressed in controller mode where the split 4-quadrant item-held console cursor renders in its place.
+    if (alpha <= 0.001 || ret.useItemHeldCursor) return;
     const cx = ret.cx;
     const cy = ret.cy;
     const radius = 16.5;
@@ -914,7 +1160,7 @@ const _dbExports = {
     DODGEBALL_COOL_COLORS, DODGEBALL_WARM_COLORS, COOL_COLORS, WARM_COLORS,
     DODGEBALL_CHARGE_HOLD_DURATION, isCoolColor, isWarmColor,
     getDodgeballReticleState, renderPixiDodgeballReticle,
-    castDodgeballAimRay, computeDodgeballChargeTelemetry,
+    castAimRay, castDodgeballAimRay, computeDodgeballChargeTelemetry,
     syncDodgeballSystemCursor, syncHeldItemCursorVariant,
     DODGEBALL_COUNTDOWN_RATE, DODGEBALL_RETICLE_MAX_RANGE,
     dodgeballEliminatedTeam1, dodgeballEliminatedTeam2,

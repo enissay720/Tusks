@@ -21,5 +21,7 @@ runUnitFixesModules([
     require('./unit/squid_creature.test.js'),
     require('./unit/tusk_combat_fx_and_physics.test.js'),
     require('./unit/daze_continuum.test.js'),
-    require('./unit/advanced_ai_rework.test.js')
+    require('./unit/advanced_ai_rework.test.js'),
+    require('./unit/segment_flipper_health_regrowth.test.js'),
+    require('./unit/universal_stamina_dash.test.js')
 ]);

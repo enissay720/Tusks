@@ -267,7 +267,6 @@ function applyProjectileDamage(victim, harpoon, cutIndex, hitIndex, hitUb, isFat
         victim.damagedCutIndex = (victim.damagedCutIndex !== null && victim.damagedCutIndex !== undefined)
             ? Math.min(victim.damagedCutIndex, cutIndex)
             : cutIndex;
-        victim.isHealing = 1;
         victim.bleedTimer = (typeof bloodDurationSetting !== 'undefined') ? bloodDurationSetting : 3.5;
         victim.harpoonThrashTimer = 2.0;
         victim.harpoonThrashElapsed = 0;

@@ -1835,11 +1835,12 @@
                     if (titleEl) {
                         let deployName = 'Random FFA Enemy (T0)';
                         const pType = (typeof placementEntityType !== 'undefined') ? placementEntityType : '';
-                        const isPropType = (pType === 'mineral' || pType === 'mine' || pType === 'dodgeball' || pType === 'mini_mine'
-                            || Boolean(typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && GRABBABLE_ITEM_TYPES[pType]));
+                        const gItemDef = (typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && GRABBABLE_ITEM_TYPES[pType]) ? GRABBABLE_ITEM_TYPES[pType] : null;
+                        const isPropType = (pType === 'mineral' || pType === 'mine' || pType === 'dodgeball' || pType === 'mini_mine' || Boolean(gItemDef));
                         if (pType === 'mineral') deployName = 'Mineral Deposit (15 HP)';
                         else if (pType === 'mine') deployName = 'Naval Mine (Explosive • 8 Prongs)';
                         else if (pType === 'mini_mine') deployName = 'Mini Mine (Throwable Item • 0.7s Fuse)';
+                        else if (gItemDef) deployName = `${gItemDef.label}${gItemDef.description ? ' (' + gItemDef.description + ')' : ''}`;
                         else if (pType === 'mothership') deployName = 'Mothership Boss (T3, Non-Mission)';
                         else if (pType === 'robowhale') deployName = 'Robowhale (Tier 1)';
                         else if (pType === 'robowhale_t2') deployName = 'Tier 2 Robowhale [Lv 10, 2 HP]';
@@ -2285,6 +2286,12 @@
 
             // 3. Custom in-game mouse cursor (Advanced Movement Mode, gameplay only)
             // Smoothly fade out whenever another reticle (dodgeball, harpoon, or controller melee ring) is displayed.
+            const isGamepadActive = Boolean(inp.activeDevice === 'gamepad' && inp.connected);
+            const isControllerDodgeball = Boolean(
+                p.heldDodgeball
+                && isGamepadActive
+                && (typeof dodgeballReticleEnabled === 'undefined' || dodgeballReticleEnabled)
+            );
             const hasDodgeballReticle = Boolean(
                 p.heldDodgeball
                 && (typeof dodgeballReticleEnabled === 'undefined' || dodgeballReticleEnabled)
@@ -2323,19 +2330,34 @@
             const customCursorEn = (typeof customMouseCursorEnabled === 'undefined') ? true : Boolean(customMouseCursorEnabled);
             const clickDarkenFac = (typeof mouseClickDarkenFactor === 'number' && Number.isFinite(mouseClickDarkenFactor)) ? mouseClickDarkenFactor : 0.80;
 
-            const holdingGrabbableItem = Boolean(p.heldItem || (typeof globalThis !== 'undefined' && globalThis._heldItemCursorVariantActive && p.heldItem));
+            const holdingGrabbableItem = Boolean(p.heldItem && !p.heldItem.isDead);
+            const cursorEnabled = (typeof controllerCursorEnabled === 'undefined') ? true : Boolean(controllerCursorEnabled);
+            const useSplitItemCursor = Boolean(holdingGrabbableItem || (isControllerDodgeball && cursorEnabled));
             res.mouseCursorHeldItem = holdingGrabbableItem;
             // Animate split 4-quadrant console cursor:
-            // - While holding: shows exact 4-quadrant ring, spreading radially outward with item charge (0..1)
+            // - While holding a grabbable item or dodgeball (controller mode): shows 4-quadrant ring, spreading radially with charge (0..1)
             // - On throw/release: quickly snaps all 4 quadrants back together (0.20s) to reform the normal console cursor
+            // - On switching controller -> KBM while holding a dodgeball: clears immediately with no ghost split cursor
             const MAX_CHARGE_SPREAD_PX = 12.0;
             const CLOSE_ANIM_SEC = 0.20;
-            if (holdingGrabbableItem) {
-                const rawItemCharge = (p.heldItem && typeof p.heldItem.spinCharge === 'number')
-                    ? p.heldItem.spinCharge
-                    : (p.heldItemCharge || 0.0);
-                const maxItemCharge = (p.heldItem && typeof p.heldItem.getMaxCharge === 'function')
-                    ? (p.heldItem.getMaxCharge() || 1.0)
+            if (!isGamepadActive && this._heldItemCursorWasDodgeball && !holdingGrabbableItem) {
+                this._heldItemCursorActive = false;
+                this._heldItemCursorClosing = false;
+                this._heldItemCursorCloseElapsed = 0.0;
+                this._heldItemCursorSpread = 0.0;
+                this._heldItemCursorWasDodgeball = false;
+                this._ctrlCursorAlpha = 0.0;
+                res.cursorSplitActive = false;
+                res.cursorSplitSpread = 0.0;
+                res.cursorSplitCloseProgress = 0.0;
+            }
+            if (useSplitItemCursor) {
+                const chargeSource = holdingGrabbableItem ? p.heldItem : p.heldDodgeball;
+                const rawItemCharge = (chargeSource && typeof chargeSource.spinCharge === 'number')
+                    ? chargeSource.spinCharge
+                    : (holdingGrabbableItem ? (p.heldItemCharge || 0.0) : 0.0);
+                const maxItemCharge = (chargeSource && typeof chargeSource.getMaxCharge === 'function')
+                    ? (chargeSource.getMaxCharge() || 1.0)
                     : 1.0;
                 const clampedCharge = Math.max(0.0, Math.min(1.0, maxItemCharge > 0 ? (rawItemCharge / maxItemCharge) : rawItemCharge));
                 const targetSpread = clampedCharge * MAX_CHARGE_SPREAD_PX;
@@ -2348,12 +2370,14 @@
                     const smoothRate = Math.min(1.0, dt * 16.0);
                     this._heldItemCursorSpread += (targetSpread - this._heldItemCursorSpread) * smoothRate;
                 }
+                this._heldItemCursorWasDodgeball = Boolean(isControllerDodgeball && !holdingGrabbableItem);
                 res.cursorSplitActive = true;
                 res.cursorSplitSpread = this._heldItemCursorSpread;
                 res.cursorSplitCloseProgress = 0.0;
             } else if (this._heldItemCursorActive) {
                 // Rising edge of release/throw: launch snappy snap-together animation
                 this._heldItemCursorActive = false;
+                this._heldItemCursorWasDodgeball = false;
                 this._heldItemCursorClosing = true;
                 this._heldItemCursorCloseElapsed = 0.0;
                 this._heldItemCursorCloseStart = this._heldItemCursorSpread || 0.0;
@@ -2404,7 +2428,6 @@
                 ? optScreenY
                 : ((p.y - camY) * zoom + safeViewH * 0.5 * (1.0 - zoom));
 
-            const cursorEnabled = (typeof controllerCursorEnabled === 'undefined') ? true : Boolean(controllerCursorEnabled);
             const arrowEnabled = (typeof leftStickArrowEnabled === 'undefined') ? true : Boolean(leftStickArrowEnabled);
 
             // Track RT press rising edge to darken melee cursor for 0.25s
@@ -2421,22 +2444,103 @@
             // Match exact reference image light-grey console cursor tint (darkened on press)
             res.cursorTint = isDarkened ? 0x525252 : 0xd4d4d4;
 
-            // 1. Hollow-ring melee controller cursor (hidden while holding dodgeball, harpoon whale, or squid)
-            const isMeleeOnly = Boolean(!p.heldDodgeball && !p.isHarpoonWhale && !p.isSquid);
+            // 1. Hollow-ring melee / split item-held controller cursor
+            // Shown for melee, held grabbable items, and dodgeballs in controller mode (replacing the 2-arc dodgeball reticle).
+            const isMeleeOrSplitTarget = Boolean((!p.heldDodgeball && !p.isHarpoonWhale && !p.isSquid) || isControllerDodgeball);
             const hasStickAim = Boolean(inp.activeDevice === 'gamepad' && (inp.aimMag || 0) > 0.001);
-            if (cursorEnabled && isMeleeOnly && hasStickAim) {
-                const aimDistWorld = 105 + 115 * Math.min(1.0, inp.aimMag);
-                this._ctrlCursorLastDx = Math.cos(inp.aimAngle) * aimDistWorld * zoom;
-                this._ctrlCursorLastDy = Math.sin(inp.aimAngle) * aimDistWorld * zoom;
+            if (!this._ctrlClipHitScratch) {
+                this._ctrlClipHitScratch = { dist: 0, nx: 0, ny: 0, bounceScale: 0.85, hitType: 'NONE', hitEntity: null };
+            }
+            if (cursorEnabled && isMeleeOrSplitTarget && hasStickAim) {
+                const aimDirX = Math.cos(inp.aimAngle);
+                const aimDirY = Math.sin(inp.aimAngle);
+                let aimDxWorld = 0;
+                let aimDyWorld = 0;
+                let didClip = false;
+                const HELD_ITEM_RANGE_SCALE = 0.80;
+                const RANGE_EXTEND_RATE = 4.0;
+                if (isControllerDodgeball && typeof castDodgeballAimRay === 'function') {
+                    const tusk = (typeof p.getTuskLine === 'function') ? p.getTuskLine() : null;
+                    const startX = tusk ? tusk.tipX : (p.x + Math.cos(p.angle || 0) * (p.baseWidth || 28));
+                    const startY = tusk ? tusk.tipY : (p.y + Math.sin(p.angle || 0) * (p.baseWidth || 28));
+                    const rawDbCharge = p.heldDodgeball.spinCharge || 0;
+                    const telem = (typeof computeDodgeballChargeTelemetry === 'function')
+                        ? computeDodgeballChargeTelemetry(rawDbCharge)
+                        : null;
+                    const baseRange = (typeof computeDodgeballChargeTelemetry === 'function')
+                        ? computeDodgeballChargeTelemetry(0.0).flightRange
+                        : 340;
+                    const maxDist = Math.max(120, (baseRange || 340) * Math.min(1.0, inp.aimMag || 0.75)) * HELD_ITEM_RANGE_SCALE;
+                    const clippedDist = castDodgeballAimRay(
+                        startX, startY, aimDirX, aimDirY, maxDist,
+                        p, null, null, null,
+                        Boolean(telem && telem.isSpeedBall), p.heldDodgeball, p.heldDodgeball.radius,
+                        this._ctrlClipHitScratch
+                    );
+                    this._ctrlClipHitScratch.hitEntity = null;
+                    const targetDist = Math.max(0, Math.min(maxDist, clippedDist));
+                    let finalDist = targetDist;
+                    if (!this._ctrlCursorHasSmoothedDist || (this._ctrlCursorAlpha || 0) <= 0.005 || targetDist <= this._ctrlCursorSmoothedDist) {
+                        this._ctrlCursorSmoothedDist = targetDist;
+                        this._ctrlCursorHasSmoothedDist = true;
+                        finalDist = targetDist;
+                    } else {
+                        const extendAlpha = (dt > 0) ? (1.0 - Math.exp(-dt * RANGE_EXTEND_RATE)) : 0.0;
+                        this._ctrlCursorSmoothedDist = Math.min(targetDist, this._ctrlCursorSmoothedDist + (targetDist - this._ctrlCursorSmoothedDist) * extendAlpha);
+                        finalDist = this._ctrlCursorSmoothedDist;
+                    }
+                    aimDxWorld = (startX + aimDirX * finalDist) - p.x;
+                    aimDyWorld = (startY + aimDirY * finalDist) - p.y;
+                    didClip = true;
+                } else if (holdingGrabbableItem && typeof castGrabbableItemAimRay === 'function') {
+                    const tusk = (typeof p.getTuskLine === 'function') ? p.getTuskLine() : null;
+                    const startX = tusk ? tusk.tipX : (p.x + Math.cos(p.angle || 0) * (p.baseWidth || 28));
+                    const startY = tusk ? tusk.tipY : (p.y + Math.sin(p.angle || 0) * (p.baseWidth || 28));
+                    const maxDist = (105 + 115 * Math.min(1.0, inp.aimMag)) * 1.20;
+                    const clippedDist = castGrabbableItemAimRay(
+                        startX, startY, aimDirX, aimDirY, maxDist,
+                        p, p.heldItem,
+                        this._ctrlClipHitScratch
+                    );
+                    this._ctrlClipHitScratch.hitEntity = null;
+                    const finalDist = Math.max(0, Math.min(maxDist, clippedDist));
+                    this._ctrlCursorHasSmoothedDist = false;
+                    this._ctrlCursorSmoothedDist = 0.0;
+                    aimDxWorld = (startX + aimDirX * finalDist) - p.x;
+                    aimDyWorld = (startY + aimDirY * finalDist) - p.y;
+                    didClip = true;
+                }
+                if (!didClip) {
+                    this._ctrlCursorHasSmoothedDist = false;
+                    this._ctrlCursorSmoothedDist = 0.0;
+                    const aimDistWorld = 105 + 115 * Math.min(1.0, inp.aimMag);
+                    aimDxWorld = aimDirX * aimDistWorld;
+                    aimDyWorld = aimDirY * aimDistWorld;
+                }
+                this._ctrlCursorLastDx = aimDxWorld * zoom;
+                this._ctrlCursorLastDy = aimDyWorld * zoom;
                 this._ctrlCursorAlpha = Math.min(1.0, (this._ctrlCursorAlpha || 0) + dt / 0.08);
             } else {
+                this._ctrlCursorHasSmoothedDist = false;
+                this._ctrlCursorSmoothedDist = 0.0;
                 this._ctrlCursorAlpha = Math.max(0.0, (this._ctrlCursorAlpha || 0) - dt / 0.16);
             }
-            if (cursorEnabled && isMeleeOnly && this._ctrlCursorAlpha > 0.005) {
+            if (cursorEnabled && isMeleeOrSplitTarget && this._ctrlCursorAlpha > 0.005) {
                 const ease = this._ctrlCursorAlpha * this._ctrlCursorAlpha;
+                let cx = pScreenX + (this._ctrlCursorLastDx || 0) * ease;
+                let cy = pScreenY + (this._ctrlCursorLastDy || 0) * ease;
+                if ((isControllerDodgeball || holdingGrabbableItem) && safeViewW > 0 && safeViewH > 0) {
+                    const margin = 16.5;
+                    const minX = Math.min(margin, safeViewW * 0.5);
+                    const maxX = Math.max(minX, safeViewW - margin);
+                    const minY = Math.min(margin, safeViewH * 0.5);
+                    const maxY = Math.max(minY, safeViewH - margin);
+                    if (cx < minX) cx = minX; else if (cx > maxX) cx = maxX;
+                    if (cy < minY) cy = minY; else if (cy > maxY) cy = maxY;
+                }
                 res.cursorVisible = true;
-                res.cursorX = pScreenX + (this._ctrlCursorLastDx || 0) * ease;
-                res.cursorY = pScreenY + (this._ctrlCursorLastDy || 0) * ease;
+                res.cursorX = cx;
+                res.cursorY = cy;
                 res.cursorAlpha = 0.92 * this._ctrlCursorAlpha;
             }
 
@@ -2673,9 +2777,9 @@
          * Renders the hollow-ring melee controller cursor, classic Left Stick arrow,
          * and "Controller detected!" DOM popup using pure PixiJS WebGL pooled sprites.
          */
-        renderControllerIndicators(graphics, camera, width, height, dtOverride, optScreenX, optScreenY, optZoom) {
+        renderControllerIndicators(graphics, camera, width, height, dtOverride, optScreenX, optScreenY, optZoom, optPrecomputedState) {
             this.updateControllerDetectedPopup(camera, width, height);
-            const st = this.computeControllerIndicatorState(camera, width, height, null, dtOverride, optScreenX, optScreenY, optZoom);
+            const st = optPrecomputedState || this.computeControllerIndicatorState(camera, width, height, null, dtOverride, optScreenX, optScreenY, optZoom);
             const hideSys = Boolean(st.mouseCursorHideSystem);
             if (typeof globalThis !== 'undefined') {
                 globalThis._advCustomCursorActive = hideSys;

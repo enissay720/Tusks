@@ -51,7 +51,7 @@
     "controlMode": "advanced",
     "advSwimStrafeMulti": 0.72,
     "advSwimBacktrackMulti": 0.48,
-    "advDashStrafeMulti": 0.68,
+    "advDashStrafeMulti": 1.0,
     "advDashBacktrackMulti": 1.0,
     "controllerCursorEnabled": true,
     "leftStickArrowEnabled": true,

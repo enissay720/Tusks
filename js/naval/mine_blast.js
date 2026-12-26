@@ -8,6 +8,7 @@
         const m = factory();
         root.getCapsulePoints = m.getCapsulePoints;
         root.checkObstacleShielding = m.checkObstacleShielding;
+        root.checkRaisedShieldBlastBlock = m.checkRaisedShieldBlastBlock;
         root.severWhaleFromBlast = m.severWhaleFromBlast;
         root.NavalExplosionFX = m.NavalExplosionFX;
         root.executeNavalMineBlast = m.executeNavalMineBlast;
@@ -409,6 +410,24 @@
         }
     }
 
+    /**
+     * Checks whether a living target has a raised, non-bashing shield positioned between
+     * the blast origin (blastX, blastY) and the bearer.
+     */
+    function checkRaisedShieldBlastBlock(blastX, blastY, target) {
+        if (!target || target.isDead || !target.isShieldRaised || target.isShieldBashing) return null;
+        const shd = target.heldShield || null;
+        if (!shd || shd.isBroken || shd.isDead || shd.isBashing) return null;
+        const dx = blastX - target.x;
+        const dy = blastY - target.y;
+        const dLen = Math.hypot(dx, dy);
+        if (dLen < 0.001) return null;
+        const nx = (typeof shd.normalX === 'number' && Number.isFinite(shd.normalX)) ? shd.normalX : Math.cos(target.angle || 0);
+        const ny = (typeof shd.normalY === 'number' && Number.isFinite(shd.normalY)) ? shd.normalY : Math.sin(target.angle || 0);
+        const dot = (dx / dLen) * nx + (dy / dLen) * ny;
+        return (dot > 0.25) ? shd : null;
+    }
+
     function executeNavalMineBlast(x, y, opts = {}) {
         const powerScale = (typeof opts.powerScale === 'number' && Number.isFinite(opts.powerScale)) ? Math.max(0.05, opts.powerScale) : 1.0;
         const baseRadius = (typeof NAVAL_MINE_BLAST_RADIUS !== 'undefined') ? NAVAL_MINE_BLAST_RADIUS : 680;
@@ -509,29 +528,91 @@
             }
         }
 
-        // 5. Blast Force, Harm, Segment Severing & Daze Radius Physics
+        // 5. Blast Force, Dynamic Per-Segment HP Damage, Severing & Daze Radius Physics
+        const segDmgMin = 12 * powerScale;
+        const segDmgMax = 180 * powerScale;
+        const segDmgGamma = 1.25;
         if (typeof entities !== 'undefined' && entities) {
             for (let i = 0; i < entities.length; i++) {
                 const target = entities[i];
                 if (!target || target.isDead) continue;
 
                 const d = Math.hypot(target.x - x, target.y - y);
-                if (d > dazeRadius) continue;
+                const maxBodyPad = (target.nodes && target.nodes.length > 0)
+                    ? Math.min(360, target.nodes.length * (target.segmentDist || 12) + 40)
+                    : 0;
+                if (d > dazeRadius + maxBodyPad) continue;
 
                 const isImmuneThrower = Boolean(noKillEntity && target === noKillEntity);
                 const isImmuneTeammate = Boolean(throwerTeam !== 0 && (target.team || 0) === throwerTeam);
                 const isImmune = isImmuneThrower || isImmuneTeammate;
                 const isShielded = checkObstacleShielding(x, y, target.x, target.y);
+                const raisedBlockShield = (!isShielded && !isImmune) ? checkRaisedShieldBlastBlock(x, y, target) : null;
+                const shieldCfg = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG) ? SHIELD_CONFIG : null;
+                const blastShieldForceMult = (shieldCfg && shieldCfg.blastForceMult > 0) ? shieldCfg.blastForceMult : 0.30;
+                const blastShieldDazeMult = (shieldCfg && shieldCfg.blastDazeMult > 0) ? shieldCfg.blastDazeMult : 0.25;
+                const blastShieldStamBase = (shieldCfg && shieldCfg.blastStaminaBase > 0) ? shieldCfg.blastStaminaBase : 26.0;
+                const isShieldBlastParry = Boolean(
+                    raisedBlockShield && (typeof raisedBlockShield.isParryActive === 'function'
+                        ? raisedBlockShield.isParryActive()
+                        : ((raisedBlockShield.parryTimer || 0) > 0))
+                );
 
                 // Outer daze ring (beyond blastRadius, inside dazeRadius)
                 if (d > blastRadius) {
-                    if (!isShielded && !isImmune && maxDaze > 0) {
-                        const dazeFalloff = Math.max(0, 1.0 - (d / dazeRadius));
-                        const dazeAmt = Math.round(maxDaze * dazeFalloff);
-                        if (dazeAmt > 0) {
-                            if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
-                            else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
+                    if (d <= dazeRadius && !isShielded && !isImmune && maxDaze > 0) {
+                        if (isShieldBlastParry) {
+                            if (typeof raisedBlockShield.triggerParryGlow === 'function') raisedBlockShield.triggerParryGlow(1.0);
+                            else raisedBlockShield.parryGlowTimer = 1.0;
+                        } else {
+                            const dazeFalloff = Math.max(0, 1.0 - (d / dazeRadius));
+                            const dazeScale = raisedBlockShield ? blastShieldDazeMult : 1.0;
+                            const dazeAmt = Math.round(maxDaze * dazeFalloff * dazeScale);
+                            if (dazeAmt > 0) {
+                                if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
+                                else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
+                            }
                         }
+                    }
+                    // Allow whales whose tail segments extend inside blastRadius to still receive partial segment damage
+                    if (isImmune || isShieldBlastParry || target.isSquid || !target.nodes || target.nodes.length === 0) {
+                        continue;
+                    }
+                    if (raisedBlockShield && !target.isStaminaExhausted) {
+                        continue;
+                    }
+                    let tailDepletedIdx = -1;
+                    let tailHitAny = false;
+                    for (let n = 0; n < target.nodes.length; n++) {
+                        const node = target.nodes[n];
+                        if (!node) continue;
+                        const dSeg = Math.hypot(node.x - x, node.y - y);
+                        if (dSeg > blastRadius) continue;
+                        if (checkObstacleShielding(x, y, node.x, node.y)) continue;
+                        const pSeg = Math.max(0, Math.min(1, 1.0 - (dSeg / blastRadius)));
+                        const dmgSeg = segDmgMin + (segDmgMax - segDmgMin) * Math.pow(pSeg, segDmgGamma);
+                        let depleted = false;
+                        if (typeof target.applySegmentDamage === 'function') {
+                            const res = target.applySegmentDamage(n, dmgSeg);
+                            depleted = Boolean(res && res.depleted);
+                        } else {
+                            const maxHp = (typeof node.maxHp === 'number' && node.maxHp > 0) ? node.maxHp : 100;
+                            node.maxHp = maxHp;
+                            const prevHp = (typeof node.hp === 'number' && Number.isFinite(node.hp)) ? node.hp : maxHp;
+                            node.hp = Math.max(0, prevHp - dmgSeg);
+                            node.damageFlash = 1.0;
+                            depleted = (node.hp <= 0);
+                        }
+                        tailHitAny = true;
+                        if (depleted && tailDepletedIdx === -1) {
+                            tailDepletedIdx = n;
+                        }
+                    }
+                    if (tailHitAny && tailDepletedIdx !== -1) {
+                        const tailNode = target.nodes[tailDepletedIdx];
+                        const tailAng = Math.atan2((tailNode ? tailNode.y : target.y) - y, (tailNode ? tailNode.x : target.x) - x);
+                        const tailForce = 650 * powerScale;
+                        severWhaleFromBlast(target, tailDepletedIdx, tailAng, tailForce);
                     }
                     continue;
                 }
@@ -539,9 +620,27 @@
                 const distRatio = d / blastRadius;
                 const blastAngle = Math.atan2(target.y - y, target.x - x);
 
-                const forceMag = isShielded
+                let forceMag = isShielded
                     ? (420 * powerScale * (1.0 - distRatio) * 0.18)
                     : (1650 * powerScale * (1.0 - distRatio));
+
+                if (raisedBlockShield) {
+                    if (isShieldBlastParry) {
+                        if (typeof raisedBlockShield.triggerParryGlow === 'function') raisedBlockShield.triggerParryGlow(1.0);
+                        else raisedBlockShield.parryGlowTimer = 1.0;
+                        forceMag *= 0.15;
+                        if (typeof GameEvents !== 'undefined') {
+                            GameEvents.emit('shield:parried', { defender: target, attacker: null, shield: raisedBlockShield, source: 'blast', x, y });
+                        }
+                    } else {
+                        const blastStam = blastShieldStamBase * powerScale * Math.max(0.35, 1.0 - distRatio * 0.65);
+                        if (typeof target.consumeStamina === 'function') target.consumeStamina(blastStam);
+                        forceMag *= blastShieldForceMult;
+                        if (typeof GameEvents !== 'undefined') {
+                            GameEvents.emit('shield:blocked', { defender: target, attacker: null, shield: raisedBlockShield, kind: 'blast', staminaDamage: blastStam, x, y });
+                        }
+                    }
+                }
 
                 if (!isImmune) {
                     target.vx += Math.cos(blastAngle) * forceMag;
@@ -554,21 +653,78 @@
                     }
                 }
 
-                if (isShielded || isImmune) continue;
+                if (isImmune || isShieldBlastParry) continue;
 
-                if (distRatio < 0.28) {
-                    severWhaleFromBlast(target, 2, blastAngle, forceMag);
-                } else if (distRatio < 0.65) {
-                    const cutIdx = Math.max(3, Math.floor((target.nodes ? target.nodes.length : 6) * 0.52));
-                    severWhaleFromBlast(target, cutIdx, blastAngle, forceMag);
-                } else {
-                    if (target.nodes && target.nodes.length > 6 && Math.random() < 0.40) {
-                        severWhaleFromBlast(target, target.nodes.length - 1, blastAngle, forceMag * 0.6);
+                // Directional raised shield mitigates explosion harm & prevents severing unless exhausted at epicenter
+                if (raisedBlockShield && !(distRatio < 0.28 && target.isStaminaExhausted)) {
+                    const mitDaze = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius) * blastShieldDazeMult));
+                    if (typeof target.addDazeHit === 'function') target.addDazeHit(mitDaze);
+                    else if (typeof target.addDaze === 'function') target.addDaze(mitDaze * 0.80);
+                    continue;
+                }
+
+                // Squids keep existing mantle/lethal blast handling
+                if (target.isSquid) {
+                    if (isShielded) continue;
+                    if (distRatio < 0.28) {
+                        severWhaleFromBlast(target, 2, blastAngle, forceMag);
+                    } else if (distRatio < 0.65) {
+                        const cutIdx = Math.max(3, Math.floor((target.nodes ? target.nodes.length : 6) * 0.52));
+                        severWhaleFromBlast(target, cutIdx, blastAngle, forceMag);
                     } else {
+                        if (target.nodes && target.nodes.length > 6 && Math.random() < 0.40) {
+                            severWhaleFromBlast(target, target.nodes.length - 1, blastAngle, forceMag * 0.6);
+                        } else {
+                            const dazeAmt = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius)));
+                            if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
+                            else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
+                        }
+                    }
+                    continue;
+                }
+
+                // Dynamic per-segment HP damage (100 HP baseline) — sever ONLY when a segment drops to <= 0 HP
+                if (target.nodes && target.nodes.length > 0) {
+                    let earliestDepletedIdx = -1;
+                    let anyUnshieldedSegHit = false;
+                    for (let n = 0; n < target.nodes.length; n++) {
+                        const node = target.nodes[n];
+                        if (!node) continue;
+                        const dSeg = Math.hypot(node.x - x, node.y - y);
+                        if (dSeg > blastRadius) continue;
+                        if (checkObstacleShielding(x, y, node.x, node.y)) continue;
+
+                        anyUnshieldedSegHit = true;
+                        const pSeg = Math.max(0, Math.min(1, 1.0 - (dSeg / blastRadius)));
+                        const dmgSeg = segDmgMin + (segDmgMax - segDmgMin) * Math.pow(pSeg, segDmgGamma);
+                        let depleted = false;
+                        if (typeof target.applySegmentDamage === 'function') {
+                            const res = target.applySegmentDamage(n, dmgSeg);
+                            depleted = Boolean(res && res.depleted);
+                        } else {
+                            const maxHp = (typeof node.maxHp === 'number' && node.maxHp > 0) ? node.maxHp : 100;
+                            node.maxHp = maxHp;
+                            const prevHp = (typeof node.hp === 'number' && Number.isFinite(node.hp)) ? node.hp : maxHp;
+                            node.hp = Math.max(0, prevHp - dmgSeg);
+                            node.damageFlash = 1.0;
+                            depleted = (node.hp <= 0);
+                        }
+                        if (depleted && earliestDepletedIdx === -1) {
+                            earliestDepletedIdx = n;
+                        }
+                    }
+
+                    if (earliestDepletedIdx !== -1) {
+                        severWhaleFromBlast(target, earliestDepletedIdx, blastAngle, forceMag);
+                    } else if (anyUnshieldedSegHit && maxDaze > 0) {
                         const dazeAmt = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius)));
                         if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
                         else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
                     }
+                } else if (!isShielded && maxDaze > 0) {
+                    const dazeAmt = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius)));
+                    if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
+                    else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
                 }
             }
         }
@@ -702,6 +858,84 @@
             }
         }
 
+        // 8b. Explosive Knockback Impulse on All Active MiniMines (stationary, rolling, thrown, or armed)
+        if (typeof grabbableItems !== 'undefined' && grabbableItems && grabbableItems.length > 0) {
+            for (let m = 0; m < grabbableItems.length; m++) {
+                const item = grabbableItems[m];
+                if (!item || item.isDead || item.isExploded) continue;
+                if (item.typeId !== 'mini_mine') continue;
+                if (typeof item.isCarried === 'function' && item.isCarried()) continue;
+
+                const mdx = item.x - x;
+                if (mdx > blastRadius || mdx < -blastRadius) continue;
+                const mdy = item.y - y;
+                if (mdy > blastRadius || mdy < -blastRadius) continue;
+                const dist = Math.hypot(mdx, mdy);
+                if (dist > blastRadius) continue;
+
+                const isShielded = checkObstacleShielding(x, y, item.x, item.y);
+                const proximity = Math.max(0, Math.min(1, 1.0 - (dist / blastRadius)));
+                const invD = dist > 0.001 ? (1.0 / dist) : 1.0;
+                const ux = dist > 0.001 ? (mdx * invD) : 1.0;
+                const uy = dist > 0.001 ? (mdy * invD) : 0.0;
+                const jBlast = isShielded ? (360 * powerScale * 0.25) : (1450 * powerScale);
+                const impulse = jBlast * proximity;
+
+                item.vx = (item.vx || 0) + ux * impulse;
+                item.vy = (item.vy || 0) + uy * impulse;
+                if (item.state === 'idle_world' && impulse > 28) {
+                    item.state = 'projectile';
+                    item.elevation = Math.max(item.elevation || 0, 0.24 * proximity);
+                    item.angularVel = (item.angularVel || 0) + (Math.random() - 0.5) * 8.0 * proximity;
+                } else {
+                    item.angularVel = (item.angularVel || 0) + (Math.random() - 0.5) * 6.0 * proximity;
+                }
+            }
+        }
+
+        // 9. Blast Wake Deflection on Foliage (Kelp & Sea Grass)
+        if ((typeof foliageEnabled === 'undefined' || (foliageEnabled && foliageKelpEnabled)) && typeof envKelp !== 'undefined' && envKelp && envKelp.length > 0) {
+            const effectR = blastRadius + 180 * powerScale;
+            for (let k = 0; k < envKelp.length; k++) {
+                const kelp = envKelp[k];
+                if (!kelp || !kelp.nodes || kelp.nodes.length < 2) continue;
+                const kdx = kelp.x - x;
+                const kdy = kelp.y - y;
+                const dist = Math.hypot(kdx, kdy);
+                if (dist > effectR) continue;
+                const distRatio = dist / effectR;
+                const force = 650 * powerScale * (1.0 - distRatio);
+                const blastAngle = Math.atan2(kdy, kdx);
+                const kx = Math.cos(blastAngle) * force;
+                const ky = Math.sin(blastAngle) * force;
+                for (let n = 1; n < kelp.nodes.length; n++) {
+                    const ratio = n / kelp.nodes.length;
+                    kelp.nodes[n].vx = (kelp.nodes[n].vx || 0) + kx * ratio * 1.6;
+                    kelp.nodes[n].vy = (kelp.nodes[n].vy || 0) + ky * ratio * 1.6;
+                }
+            }
+        }
+
+        if ((typeof foliageEnabled === 'undefined' || (foliageEnabled && foliageGrassEnabled)) && typeof envGrass !== 'undefined' && envGrass && envGrass.length > 0) {
+            for (let g = 0; g < envGrass.length; g++) {
+                const grass = envGrass[g];
+                if (!grass || !grass.blades) continue;
+                const gdx = grass.x - x;
+                const gdy = grass.y - y;
+                const dist = Math.hypot(gdx, gdy);
+                if (dist > blastRadius) continue;
+                const distRatio = dist / blastRadius;
+                const force = 42 * powerScale * (1.0 - distRatio);
+                const blastAngle = Math.atan2(gdy, gdx);
+                const gx = Math.cos(blastAngle) * force;
+                const gy = Math.sin(blastAngle) * force;
+                for (let b = 0; b < grass.blades.length; b++) {
+                    grass.blades[b].dispX = (grass.blades[b].dispX || 0) + gx * (0.8 + Math.random() * 0.4);
+                    grass.blades[b].dispY = (grass.blades[b].dispY || 0) + gy * (0.8 + Math.random() * 0.4);
+                }
+            }
+        }
+
         return { blastRadius, powerScale };
     }
 
@@ -712,5 +946,5 @@
         const b = Math.round(b1 + (b2 - b1) * t);
         return `rgb(${r}, ${g}, ${b})`;
     }
-    return { getCapsulePoints, checkObstacleShielding, severWhaleFromBlast, executeNavalMineBlast, NavalExplosionFX, lerpRgbColor };
+    return { getCapsulePoints, checkObstacleShielding, checkRaisedShieldBlastBlock, severWhaleFromBlast, executeNavalMineBlast, NavalExplosionFX, lerpRgbColor };
 }));

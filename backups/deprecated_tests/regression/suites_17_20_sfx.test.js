@@ -372,7 +372,7 @@ function registerSuites(ctx) {
       testWhale.retract();
 
       const rmbDashTriggeredAudio = dashSfxCalled;
-      const rmbHasProtectionTimer = (testWhale.protectionTimer >= 0.50);
+      const rmbHasNoProtectionTimer = (testWhale.protectionTimer === 0);
       const rmbSpawnedStartSilt = (siltParticles.length > 0);
 
       // During retract update: flank and wake cavitation bubbles
@@ -497,7 +497,7 @@ function registerSuites(ctx) {
         bubble50PctSpawnActive,
         bubbleZeroChanceMutes,
         rmbDashTriggeredAudio,
-        rmbHasProtectionTimer,
+        rmbHasNoProtectionTimer,
         rmbSpawnedStartSilt,
         rmbSpawnedBubbles,
         rmbHasPostDashStream,
@@ -519,7 +519,7 @@ function registerSuites(ctx) {
     assert(suite18Tests.electricZeroChanceMutes && suite18Tests.electricFullChanceFiresAll && suite18Tests.electricBypassFires, 'Electric SFX chance gate can be configured from 0% to 100% or bypassed for tests');
     assert(suite18Tests.defaultBubbleVol && suite18Tests.defaultBubbleChance, 'Bubble SFX defaults to 50% quieter (0.50) and 50% trigger chance');
     assert(suite18Tests.bubble50PctSpawnActive && suite18Tests.bubbleZeroChanceMutes, 'Bubble particle creation and popping respects 50% chance gating');
-    assert(suite18Tests.defaultRmbProtect && suite18Tests.rmbHasProtectionTimer, 'RMB dash grants protection timer (0.50s default)');
+    assert(suite18Tests.defaultRmbProtect && suite18Tests.rmbHasNoProtectionTimer, 'RMB dash no longer grants invincibility/protectionTimer (default rmbProtectionDuration preserved for shields)');
     assert(suite18Tests.rmbDashTriggeredAudio && suite18Tests.rmbSpawnedStartSilt, 'RMB dash creates same start visual silt burst and dash audio surge as LMB dash');
     assert(suite18Tests.rmbSpawnedBubbles, 'RMB dash creates active flank and wake cavitation bubbles along reverse movement path');
     assert(suite18Tests.rmbSpawnedEndSilt && suite18Tests.rmbHasPostDashStream, 'RMB dash finish creates end silt puff and post-dash blowhole stream');

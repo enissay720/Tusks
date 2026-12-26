@@ -1,5 +1,48 @@
 // Narwhal Dash, Retract, Sensing, Kills & Death
 const _dashVecScratch = { dirX: 1, dirY: 0, alignDot: 1, multi: 1 };
+const _tuskStrikeResultScratch = {
+    strikeType: 'clash',
+    damageDealt: 0,
+    unitDamage: 0,
+    hitCount: 0,
+    earliestDepletedIdx: -1,
+    leftFlipperHit: false,
+    rightFlipperHit: false,
+    leftFlipperSevered: false,
+    rightFlipperSevered: false
+};
+
+// Milestone 3: Tusks inherit Sword base properties WITHOUT sword buffs (no turn/length/power bonus)
+// and are weak against armor, shields, and dedicated weapons.
+Narwhal.TUSK_DASH_PARRY_DURATION = 0.12;   // 120 ms tusk dash parry window
+Narwhal.TUSK_IMPALE_STICK_DURATION = 0.16; // brief impalement stick duration (s)
+Narwhal.TUSK_WEAPON_PROFILE = {
+    archetype: 'SWORD',
+    inheritsBuffs: false,
+    turnBonus: 0,
+    lengthBonus: 0,
+    powerBonus: 0,
+    weakAgainst: { armor: true, shield: true, dedicatedWeapon: true },
+    armorDamageMult: 0.65,
+    shieldDamageMult: 0.55,
+    weaponDamageMult: 0.70,
+    stabBaseDamage: 50,
+    slashBaseDamage: 24,
+    slashMaxDamage: 65,
+    slashMinSpeed: 220,
+    slashMaxSpeed: 760,
+    clashDamageRatio: 0.50,
+    clashMinDamage: 6,
+    clashMaxDamage: 20,
+    clashStaminaLossMin: 12,
+    clashStaminaLossMax: 34,
+    parryStaminaLoss: 28,
+    parryWindowSec: 0.12,
+    impaleSpeedThreshold: 220,     // forward speed along tusk required to penetrate/impale body
+    minValidStrikeSpeed: 75,       // passive touching below this speed deals zero damage
+    highVelocityCounterSpeed: 380, // bypasses 80 ms counter-hit buffer when struck back this fast
+    counterHitBufferSec: 0.08      // 80 ms buffer blocking non-high-velocity return hits
+};
 
 Narwhal.prototype.throwHeldDodgeball = function() {
     if (!this.heldDodgeball) return false;
@@ -53,12 +96,19 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
             this.retractWindupTimer = 0;
             this.dashSettleTimer = 0;
             this.retractSettleTimer = 0;
+            if (typeof this.startTuskDashParry === 'function') {
+                this.startTuskDashParry(Narwhal.TUSK_DASH_PARRY_DURATION);
+            }
 
             if (!(this.isPlayer && cheatInfiniteDashes)) {
                 this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 100) - 20);
                 this.chargeMeter = (this.fuel / (this.maxFuel || 100)) * this.maxCharges;
+                this._staminaDrainedThisTick = true;
+                this.stamina = (this.fuel / (this.maxFuel || 100)) * (this.staminaMax || 100);
                 if (this.fuel <= 0) {
                     this.fuel = 0;
+                    this.stamina = 0;
+                    this.isStaminaExhausted = true;
                     this.boostLockoutTimer = 2.0;
                     this.isBoosting = false;
                     this.isDashing = false;
@@ -92,7 +142,8 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
     }
 
     const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
-    if (hasCharges && !this.isDashing && !this.isRetracting && !this.isDead && (this.isPlayer || !this.isAiDazeLocked)) {
+    const staminaOk = (typeof this.canUseStaminaAbility === 'function') ? this.canUseStaminaAbility() : true;
+    if (hasCharges && staminaOk && !this.isDashing && !this.isRetracting && !this.isDead && (this.isPlayer || !this.isAiDazeLocked)) {
         if (!(this.isPlayer && cheatInfiniteDashes)) {
             const availableCharges = Math.floor(this.chargeMeter);
             if (availableCharges <= 1) {
@@ -100,20 +151,22 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
             } else {
                 this.chargeMeter = availableCharges - 1.0;
             }
+            if (typeof this.consumeStamina === 'function') {
+                this.consumeStamina(34);
+            }
         }
         const isAdvPlayer = Boolean(this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
         let dashDirX = Math.cos(this.angle);
         let dashDirY = Math.sin(this.angle);
         let dashAlignDot = 1.0;
-        let dashAlignMulti = 1.0;
         if (isAdvPlayer) {
             const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
             const dv = MovementSystem.getDashVector(this, inp, _dashVecScratch);
             dashDirX = dv.dirX;
             dashDirY = dv.dirY;
             dashAlignDot = dv.alignDot;
-            dashAlignMulti = dv.multi;
         }
+        const dashAlignMulti = 1.0;
         const isAdvReverseDash = Boolean(isAdvPlayer && dashAlignDot < -0.25);
 
         this.dashWindupTimer = 0;
@@ -138,8 +191,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
             this.isRetracting = true;
             this.isRmbDashing = true;
             this.retractTimer = advDashDuration;
-            const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
-            this.protectionTimer = Math.max(this.protectionTimer || 0, protDur);
+            // Dash rework: dashes/dodges no longer grant invincibility or protectionTimer.
             this.fastRechargePool = 1.0;
             this.rmbDashBufferTimer = (typeof rmbDashBufferDuration !== 'undefined' ? rmbDashBufferDuration : 0.50) * bufferMulti;
             if (this.isPlayer) {
@@ -154,6 +206,9 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
         } else {
             this.isDashing = true;
             this.dashTimer = advDashDuration;
+            if (typeof this.startTuskDashParry === 'function') {
+                this.startTuskDashParry(Narwhal.TUSK_DASH_PARRY_DURATION);
+            }
             // 0.50s buffer after LMB that prevents RMB reverse dash (AI bots have 15% longer buffer)
             this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
             if (this.isPlayer) {
@@ -206,15 +261,17 @@ Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) 
     const alignDot = (hasMs && typeof MovementSystem.computeAlignmentDot === 'function')
         ? MovementSystem.computeAlignmentDot(nx, ny, this.angle || 0)
         : (nx * Math.cos(this.angle || 0) + ny * Math.sin(this.angle || 0));
-    const dashMulti = (hasMs && typeof MovementSystem.getDashMultiplier === 'function')
-        ? MovementSystem.getDashMultiplier(alignDot)
-        : 1.0;
+    const dashMulti = 1.0;
 
     const hasCharges = (this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes) || (this.chargeMeter >= 1.0);
-    if (!hasCharges || this.isDashing || this.isRetracting) return false;
+    const staminaOk = (typeof this.canUseStaminaAbility === 'function') ? this.canUseStaminaAbility() : true;
+    if (!hasCharges || !staminaOk || this.isDashing || this.isRetracting) return false;
     if (!(this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) {
         const availableCharges = Math.floor(this.chargeMeter);
         this.chargeMeter = (availableCharges <= 1) ? 0.0 : (availableCharges - 1.0);
+        if (typeof this.consumeStamina === 'function') {
+            this.consumeStamina(34);
+        }
     }
 
     this.dashWindupTimer = 0;
@@ -233,8 +290,7 @@ Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) 
         this.isRetracting = true;
         this.isRmbDashing = true;
         this.retractTimer = (typeof advDashDuration !== 'undefined' ? advDashDuration : 0.35);
-        const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
-        this.protectionTimer = Math.max(this.protectionTimer || 0, protDur);
+        // Dash rework: dashes/dodges no longer grant invincibility or protectionTimer.
         this.fastRechargePool = 1.0;
         this.rmbDashBufferTimer = (typeof rmbDashBufferDuration !== 'undefined' ? rmbDashBufferDuration : 0.50) * bufferMulti;
         const projV = (this.vx || 0) * nx + (this.vy || 0) * ny;
@@ -246,6 +302,9 @@ Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) 
         this.isDashing = true;
         this.dashTimer = (typeof advDashDuration !== 'undefined' ? advDashDuration : 0.35);
         this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
+        if (typeof this.startTuskDashParry === 'function') {
+            this.startTuskDashParry(Narwhal.TUSK_DASH_PARRY_DURATION);
+        }
     }
 
     const healingPenalty = (typeof this.getDynamicHealingMultiplier === 'function') ? this.getDynamicHealingMultiplier() : 1.0;
@@ -257,6 +316,391 @@ Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) 
     this.vy = (this.vy || 0) + ny * dashImpulse;
     return true;
 }
+
+/**
+ * Returns tusk effectiveness multiplier against a target.
+ * Tusks inherit Sword base properties WITHOUT turning/length/power buffs,
+ * and are weak against armor, shields, and dedicated weapons.
+ */
+Narwhal.prototype.getTuskDamageMultiplier = function(victim, opts) {
+    const profile = Narwhal.TUSK_WEAPON_PROFILE;
+    if (!victim) return 1.0;
+    let mult = 1.0;
+    const vsArmor = Boolean((opts && opts.vsArmor) || victim.hasArmor || victim.isArmored || (typeof victim.armor === 'number' && victim.armor > 0));
+    const vsShield = Boolean((opts && opts.vsShield) || victim.isShielded || victim.hasActiveShield || victim.isRoboProtecting);
+    const vsWeapon = Boolean((opts && opts.vsWeapon) || victim.heldWeapon || (victim.heldItem && victim.heldItem.isWeapon));
+    if (vsArmor) mult *= profile.armorDamageMult;
+    if (vsShield) mult *= profile.shieldDamageMult;
+    if (vsWeapon) mult *= profile.weaponDamageMult;
+    return mult;
+};
+
+/**
+ * Milestone 5 — Weapon Handling Multipliers & Proportions
+ * - Sword: +10% turning bonus (1.10x), zero mobility penalty, high rotational force, minimal stamina cost.
+ * - Axe: slight turning penalty (0.92x) and slight mobility penalty (0.93x), moderate stamina cost.
+ * - Mace / Flail: heavy and slow (0.84x turning, 0.82x mobility), immense stamina cost.
+ * - Bare tusks: inherit NO sword buffs (1.0x turn, 1.0x mobility, 1.0x rotational force).
+ */
+Narwhal.prototype.getBodyLength = function() {
+    if (this.nodes && this.nodes.length >= 2) {
+        let sum = 0;
+        for (let i = 0; i < this.nodes.length - 1; i++) {
+            const a = this.nodes[i];
+            const b = this.nodes[i + 1];
+            if (a && b) sum += Math.hypot(b.x - a.x, b.y - a.y);
+        }
+        if (sum > 10) return sum;
+    }
+    const segCount = Math.max(2, Number(this.maxTargetSegments) || (typeof advBaseSegments !== 'undefined' ? advBaseSegments : 11));
+    const segDist = Math.max(4, Number(this.segmentDist) || (typeof advSegmentSpacing !== 'undefined' ? advSegmentSpacing : 12));
+    return (segCount - 1) * segDist;
+};
+
+Narwhal.prototype.getActiveWeapon = function() {
+    if (this.heldWeapon && !this.heldWeapon.isDead && !this.heldWeapon.isBroken) {
+        return this.heldWeapon;
+    }
+    const slot = (typeof this.getEquippedWeaponSlot === 'function') ? this.getEquippedWeaponSlot() : null;
+    if (slot && typeof this.getFlipperItem === 'function') {
+        const it = this.getFlipperItem(slot);
+        if (it && !it.isDead && !it.isBroken) return it;
+    }
+    return null;
+};
+
+Narwhal.prototype._getSingleWeaponTurnMult = function(w) {
+    if (!w || w.isDead || w.isBroken) return 1.0;
+    if (typeof w.turnMultiplier === 'number' && Number.isFinite(w.turnMultiplier)) {
+        return w.turnMultiplier;
+    }
+    if (w.isSword || w.weaponType === 'sword') return 1.10;
+    if (w.isMace || w.isFlail || w.weaponType === 'mace' || w.weaponType === 'flail') return 0.84;
+    if (w.isTrident || w.weaponType === 'trident') return 0.95;
+    if (w.isJavelin || w.weaponType === 'javelin') return 0.98;
+    return 1.0;
+};
+
+Narwhal.prototype._getSingleWeaponMobilityMult = function(w) {
+    if (!w || w.isDead || w.isBroken) return 1.0;
+    if (typeof w.mobilityMultiplier === 'number' && Number.isFinite(w.mobilityMultiplier)) {
+        return w.mobilityMultiplier;
+    }
+    if (w.isSword || w.weaponType === 'sword') return 0.96;
+    if (w.isAxe || w.weaponType === 'axe') return 0.91;
+    if (w.isMace || w.isFlail || w.weaponType === 'mace' || w.weaponType === 'flail') return 0.82;
+    if (w.isTrident || w.weaponType === 'trident') return 0.94;
+    if (w.isJavelin || w.weaponType === 'javelin') return 0.96;
+    return 1.0;
+};
+
+Narwhal.prototype.getHeldWeaponMass = function() {
+    let total = 0;
+    const lItem = this.leftFlipperItem || null;
+    const rItem = this.rightFlipperItem || null;
+    if (lItem || rItem) {
+        if (lItem && !lItem.isDead && !lItem.isBroken) {
+            total += Math.max(0, Number(lItem.effectiveMass || lItem.baseMass) || 0);
+        }
+        if (rItem && rItem !== lItem && !rItem.isDead && !rItem.isBroken) {
+            total += Math.max(0, Number(rItem.effectiveMass || rItem.baseMass) || 0);
+        }
+        return total;
+    }
+    const w = this.getActiveWeapon();
+    if (w) return Math.max(0, Number(w.effectiveMass || w.baseMass) || 0);
+    if (this.heldItem && !this.heldItem.isDead) {
+        return Math.max(0, Number(this.heldItem.effectiveMass || this.heldItem.baseMass) || 0);
+    }
+    return 0;
+};
+
+Narwhal.prototype.getWeaponTurnMultiplier = function() {
+    const lItem = this.leftFlipperItem || null;
+    const rItem = this.rightFlipperItem || null;
+    if (lItem || rItem) {
+        let mult = 1.0;
+        if (lItem && (lItem.isWeapon || lItem.category === 'weapon' || lItem.category === 'trident' || lItem.category === 'javelin')) {
+            mult *= this._getSingleWeaponTurnMult(lItem);
+        }
+        if (rItem && rItem !== lItem && (rItem.isWeapon || rItem.category === 'weapon' || rItem.category === 'trident' || rItem.category === 'javelin')) {
+            mult *= this._getSingleWeaponTurnMult(rItem);
+        }
+        return Math.max(0.55, Math.min(1.25, mult));
+    }
+    return this._getSingleWeaponTurnMult(this.getActiveWeapon());
+};
+
+Narwhal.prototype.getWeaponMobilityMultiplier = function() {
+    const lItem = this.leftFlipperItem || null;
+    const rItem = this.rightFlipperItem || null;
+    if (lItem || rItem) {
+        let mult = 1.0;
+        if (lItem && (lItem.isWeapon || lItem.category === 'weapon' || lItem.category === 'trident' || lItem.category === 'javelin')) {
+            mult *= this._getSingleWeaponMobilityMult(lItem);
+        }
+        if (rItem && rItem !== lItem && (rItem.isWeapon || rItem.category === 'weapon' || rItem.category === 'trident' || rItem.category === 'javelin')) {
+            mult *= this._getSingleWeaponMobilityMult(rItem);
+        }
+        return Math.max(0.55, Math.min(1.0, mult));
+    }
+    return this._getSingleWeaponMobilityMult(this.getActiveWeapon());
+};
+
+Narwhal.prototype.getWeaponRotationalForceMultiplier = function() {
+    const w = this.getActiveWeapon();
+    if (!w) return 1.0;
+    if (typeof w.rotationalForceMult === 'number' && Number.isFinite(w.rotationalForceMult)) {
+        return w.rotationalForceMult;
+    }
+    if (w.isSword || w.weaponType === 'sword') return 1.55;
+    if (w.isAxe || w.weaponType === 'axe') return 1.15;
+    if (w.isMace || w.isFlail || w.weaponType === 'mace' || w.weaponType === 'flail') return 0.75;
+    return 1.0;
+};
+
+Narwhal.prototype.getWeaponStaminaCost = function(actionType = 'perSec') {
+    const w = this.getActiveWeapon();
+    if (!w) return 0.0;
+    if (actionType === 'strike') return Number(w.strikeStaminaCost) || 0.0;
+    if (actionType === 'clash') return Number(w.clashStaminaCost) || 0.0;
+    if (actionType === 'throw') return Number(w.throwStaminaCost) || 0.0;
+    return Number(w.staminaCostPerSec) || 0.0;
+};
+
+Narwhal.prototype.getActiveWeaponLine = function(outObj) {
+    const w = this.getActiveWeapon();
+    if (!w) return null;
+    if (typeof w.getSegmentLine === 'function') {
+        return w.getSegmentLine(outObj);
+    }
+    if (typeof getWeaponSegmentLine === 'function') {
+        return getWeaponSegmentLine(w, outObj);
+    }
+    return null;
+};
+
+/**
+ * Velocity-scaled slash damage (no turning/length/power buff).
+ */
+Narwhal.prototype.computeTuskSlashDamage = function(strikeSpeed) {
+    const profile = Narwhal.TUSK_WEAPON_PROFILE;
+    const spd = (typeof strikeSpeed === 'number' && Number.isFinite(strikeSpeed)) ? Math.max(0, strikeSpeed) : 0;
+    const gSpeed = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+    const minSpd = profile.slashMinSpeed * gSpeed;
+    const maxSpd = Math.max(minSpd + 1, profile.slashMaxSpeed * gSpeed);
+    const ratio = Math.max(0, Math.min(1, (spd - minSpd) / (maxSpd - minSpd)));
+    return profile.slashBaseDamage + (profile.slashMaxDamage - profile.slashBaseDamage) * ratio;
+};
+
+/**
+ * Clash damage: strictly lower than slash damage at the same velocity.
+ */
+Narwhal.prototype.computeTuskClashDamage = function(strikeSpeed) {
+    const profile = Narwhal.TUSK_WEAPON_PROFILE;
+    const slashDmg = this.computeTuskSlashDamage(strikeSpeed);
+    const scaled = slashDmg * profile.clashDamageRatio;
+    const clamped = Math.max(profile.clashMinDamage, Math.min(profile.clashMaxDamage, scaled));
+    return Math.min(clamped, Math.max(1, slashDmg - 1));
+};
+
+/**
+ * Classifies a tusk-to-body contact into 'stab' (impale/penetrate), 'slash' (slice), 'clash' (minor/grazing),
+ * or `null` (passive touch — collides solidly without dealing damage).
+ * Only a direct strike reaching the impaling velocity threshold classifies as 'stab' and penetrates.
+ */
+Narwhal.prototype.classifyTuskStrike = function(dirAX, dirAY, segDirX, segDirY, totalImpactSpeed, tipLinearSpeed, hasMomentum, strikeAngle, minAngleRad) {
+    const profile = Narwhal.TUSK_WEAPON_PROFILE;
+    const segLen = Math.hypot(segDirX, segDirY);
+    const sNx = segLen > 0.001 ? segDirX / segLen : 1;
+    const sNy = segLen > 0.001 ? segDirY / segLen : 0;
+    const absDot = Math.abs(dirAX * sNx + dirAY * sNy); // 0 = perpendicular (90 deg), 1 = parallel
+
+    const fwdSpeed = (this.vx || 0) * dirAX + (this.vy || 0) * dirAY;
+    const rotVel = Math.abs(this.angularVelocity || 0);
+    // Keep rotational whip classification consistent with selectTuskCombatFXType without adding any damage bonus
+    const isRotWhip = (rotVel >= 2.7);
+    const isDashStrike = Boolean(this.isDashing || this.isRmbDashing);
+    const isRotSwing = (rotVel >= 1.2);
+    const gSpeed = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+    const thresh = Math.max(1, (typeof sliceSpeedThresholdSetting !== 'undefined' ? sliceSpeedThresholdSetting : 220) * gSpeed);
+    const minValidSpd = (profile.minValidStrikeSpeed || 75) * gSpeed;
+    const impaleThresh = Math.max(thresh * 0.85, (profile.impaleSpeedThreshold || 220) * gSpeed);
+
+    // Passive touching (no dash, no swing, below minimum active speed) deals NO damage
+    if (!isDashStrike && !isRotSwing && totalImpactSpeed < minValidSpd && tipLinearSpeed < minValidSpd) {
+        return null;
+    }
+
+    // Parallel scrapes (< minAngleRad) cannot impale or slice cleanly; active ones register as minor 'clash'
+    if (strikeAngle < minAngleRad) {
+        return 'clash';
+    }
+
+    // Direct perpendicular/steep thrust reaching the impaling velocity threshold -> 'stab' (penetrates & sticks!)
+    if (absDot <= 0.55 && !isRotWhip && fwdSpeed >= impaleThresh) {
+        return 'stab';
+    }
+
+    // Sweeping/rotational or angled high-speed strike -> 'slash' (solid body collision, non-penetrating)
+    if (hasMomentum && (isRotWhip || tipLinearSpeed >= thresh * 0.65 || totalImpactSpeed >= thresh * 0.75 || isDashStrike)) {
+        return 'slash';
+    }
+
+    // Remaining active contact (including a steep thrust below the impaling threshold) -> minor 'clash' (solid collision, no penetration)
+    return 'clash';
+};
+
+/**
+ * Routes a classified tusk strike ('stab' | 'slash' | 'clash') into victim segment/flipper HP.
+ * - 'stab': 50 damage to the 2 segments adjacent to the strike point, spreading outward via
+ *           reverse quadratic falloff: base / (1 + k * k) -> 50, 25, 10, 5, 2.94, ...
+ * - 'slash': velocity-scaled damage applied to EVERY segment (and flipper) hit by the slash.
+ * - 'clash': lower damage (< slash) applied to ANY segment (and flipper) contacted.
+ * Returns a reused scratch object (zero allocations).
+ */
+Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIndices, hitNodeCount, primarySegIdx, hitLeftFlipper, hitRightFlipper, strikeSpeed, opts) {
+    const out = _tuskStrikeResultScratch;
+    out.strikeType = strikeType;
+    out.damageDealt = 0;
+    out.unitDamage = 0;
+    out.hitCount = 0;
+    out.earliestDepletedIdx = -1;
+    out.leftFlipperHit = false;
+    out.rightFlipperHit = false;
+    out.leftFlipperSevered = false;
+    out.rightFlipperSevered = false;
+
+    if (!victim || victim.isDead || !victim.nodes || victim.nodes.length === 0) return out;
+    if (typeof victim.applySegmentDamage !== 'function') return out;
+
+    const totalNodes = victim.nodes.length;
+    const profile = Narwhal.TUSK_WEAPON_PROFILE;
+    const mult = this.getTuskDamageMultiplier(victim, opts);
+    const canCheck = (typeof this.canHitTuskSegment === 'function');
+    const canRecord = (typeof this.recordTuskSegmentHit === 'function');
+
+    // Respect active whole-victim hurt cooldown AND per-pair post-hit lock across ALL strike modes
+    // so a whale can never take back-to-back segment strikes or machine-gun damage audio.
+    if ((victim.tuskHurtCooldown || 0) > 0) {
+        return out;
+    }
+    if (canCheck && !this.canHitTuskSegment(victim, -1)) {
+        return out;
+    }
+
+    if (strikeType === 'stab') {
+        if (canRecord) {
+            // Longer than stick duration (0.16s) so an overlapping tusk never infinitely re-stabs
+            this.recordTuskSegmentHit(victim, -1, 0.55);
+        }
+        victim.tuskHurtCooldown = Math.max(victim.tuskHurtCooldown || 0, 0.45);
+        const baseStab = profile.stabBaseDamage * mult;
+        out.unitDamage = baseStab;
+
+        // Two segments adjacent to the strike point
+        let leftIdx = Math.max(0, Math.min(totalNodes - 1, primarySegIdx | 0));
+        let rightIdx = leftIdx + 1;
+        if (rightIdx >= totalNodes) {
+            rightIdx = totalNodes - 1;
+            leftIdx = Math.max(0, rightIdx - 1);
+        }
+
+        // Reverse quadratic falloff outward along the spine: 50 / (1 + k^2) -> 50, 25, 10, 5, ...
+        for (let k = 0; ; k++) {
+            const idxL = leftIdx - k;
+            const idxR = rightIdx + k;
+            const hasL = idxL >= 0;
+            const hasR = idxR < totalNodes && idxR !== idxL;
+            if (!hasL && !hasR) break;
+
+            const ringDmg = baseStab / (1 + k * k);
+            if (ringDmg < 0.25) break;
+
+            if (hasL) {
+                const resL = victim.applySegmentDamage(idxL, ringDmg);
+                out.damageDealt += ringDmg;
+                out.hitCount++;
+                if (resL && resL.depleted) {
+                    if (out.earliestDepletedIdx === -1 || idxL < out.earliestDepletedIdx) {
+                        out.earliestDepletedIdx = idxL;
+                    }
+                }
+            }
+            if (hasR) {
+                const resR = victim.applySegmentDamage(idxR, ringDmg);
+                out.damageDealt += ringDmg;
+                out.hitCount++;
+                if (resR && resR.depleted) {
+                    if (out.earliestDepletedIdx === -1 || idxR < out.earliestDepletedIdx) {
+                        out.earliestDepletedIdx = idxR;
+                    }
+                }
+            }
+        }
+
+        if (hitLeftFlipper && typeof victim.applyFlipperDamage === 'function' && (!canCheck || this.canHitTuskSegment(victim, -10))) {
+            if (canRecord) this.recordTuskSegmentHit(victim, -10, 0.28);
+            const fRes = victim.applyFlipperDamage('left', baseStab);
+            out.leftFlipperHit = true;
+            out.leftFlipperSevered = Boolean(fRes && fRes.severed);
+            out.damageDealt += baseStab;
+        }
+        if (hitRightFlipper && typeof victim.applyFlipperDamage === 'function' && (!canCheck || this.canHitTuskSegment(victim, -11))) {
+            if (canRecord) this.recordTuskSegmentHit(victim, -11, 0.28);
+            const fRes = victim.applyFlipperDamage('right', baseStab);
+            out.rightFlipperHit = true;
+            out.rightFlipperSevered = Boolean(fRes && fRes.severed);
+            out.damageDealt += baseStab;
+        }
+        return out;
+    }
+
+    // 'slash' (velocity-scaled) or 'clash' (strictly lower than slash) — damages every contacted segment
+    const isSlash = (strikeType === 'slash');
+    const unitDmg = (isSlash ? this.computeTuskSlashDamage(strikeSpeed) : this.computeTuskClashDamage(strikeSpeed)) * mult;
+    const segCd = isSlash ? 0.45 : 0.45;
+    out.unitDamage = unitDmg;
+
+    for (let i = 0; i < hitNodeCount; i++) {
+        const segIdx = hitNodeIndices[i];
+        if (segIdx < 0 || segIdx >= totalNodes) continue;
+        if (canCheck && !this.canHitTuskSegment(victim, segIdx)) continue;
+        if (canRecord) this.recordTuskSegmentHit(victim, segIdx, segCd);
+        const res = victim.applySegmentDamage(segIdx, unitDmg);
+        out.damageDealt += unitDmg;
+        out.hitCount++;
+        if (res && res.depleted) {
+            if (out.earliestDepletedIdx === -1 || segIdx < out.earliestDepletedIdx) {
+                out.earliestDepletedIdx = segIdx;
+            }
+        }
+    }
+
+    if (hitLeftFlipper && typeof victim.applyFlipperDamage === 'function' && (!canCheck || this.canHitTuskSegment(victim, -10))) {
+        if (canRecord) this.recordTuskSegmentHit(victim, -10, segCd);
+        const fRes = victim.applyFlipperDamage('left', unitDmg);
+        out.leftFlipperHit = true;
+        out.leftFlipperSevered = Boolean(fRes && fRes.severed);
+        out.damageDealt += unitDmg;
+    }
+    if (hitRightFlipper && typeof victim.applyFlipperDamage === 'function' && (!canCheck || this.canHitTuskSegment(victim, -11))) {
+        if (canRecord) this.recordTuskSegmentHit(victim, -11, segCd);
+        const fRes = victim.applyFlipperDamage('right', unitDmg);
+        out.rightFlipperHit = true;
+        out.rightFlipperSevered = Boolean(fRes && fRes.severed);
+        out.damageDealt += unitDmg;
+    }
+
+    // Lock the whole (attacker, victim) pair and grant brief victim-side hurt cooldown
+    // so sweeping across adjacent segments cannot trigger back-to-back hits or sound spam.
+    if (out.hitCount > 0 || out.leftFlipperHit || out.rightFlipperHit) {
+        if (canRecord) this.recordTuskSegmentHit(victim, -1, segCd);
+        victim.tuskHurtCooldown = Math.max(victim.tuskHurtCooldown || 0, isSlash ? 0.35 : 0.30);
+    }
+
+    return out;
+};
 
 Narwhal.prototype.emitStateSound = function(state, opts = {}) {
     if (typeof sfx === 'undefined' || !sfx || typeof sfx.playFactionStateSound !== 'function') return;
@@ -413,7 +857,8 @@ Narwhal.prototype.retract = function() {
     if (this.isRobo) {
         if (this.isPlayer) {
             const hasFuel = (typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes) || (this.fuel !== undefined ? this.fuel > 0 : true);
-            if (hasFuel && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+            const staminaOk = (typeof this.canUseStaminaAbility === 'function') ? this.canUseStaminaAbility() : true;
+            if (hasFuel && staminaOk && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
                 this.isRoboProtecting = true;
                 this.isRetroBoosting = false;
                 this.isRetracting = false;
@@ -426,8 +871,12 @@ Narwhal.prototype.retract = function() {
                 if (!(typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) {
                     this.fuel = Math.max(0, this.fuel - 10);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
+                    this._staminaDrainedThisTick = true;
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
                     if (this.fuel <= 0) {
                         this.fuel = 0;
+                        this.stamina = 0;
+                        this.isStaminaExhausted = true;
                         this.boostLockoutTimer = 2.0;
                         this.protectionTimer = 0;
                         this.isRoboProtecting = false;
@@ -439,7 +888,8 @@ Narwhal.prototype.retract = function() {
         }
 
         const hasFuel = (this.fuel !== undefined ? this.fuel > 5 : this.chargeMeter >= 0.15);
-        if (hasFuel && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
+        const staminaOk = (typeof this.canUseStaminaAbility === 'function') ? this.canUseStaminaAbility() : true;
+        if (hasFuel && staminaOk && !this.isDead && (this.isPlayer || !this.isAiDazeLocked) && (!this.boostLockoutTimer || this.boostLockoutTimer <= 0)) {
             this.isRetroBoosting = true;
             this.isRetracting = true;
             this.boostBurnTimer = 0.50;
@@ -447,7 +897,7 @@ Narwhal.prototype.retract = function() {
             this.dashWindupTimer = 0;
             this.retractSettleTimer = 0;
             this.dashSettleTimer = 0;
-            this.protectionTimer = Math.max(this.protectionTimer || 0, (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50);
+            // Dash rework: retro-boost dashes no longer grant invincibility or protectionTimer.
 
             this.vx = 0;
             this.vy = 0;
@@ -457,8 +907,12 @@ Narwhal.prototype.retract = function() {
 
             this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 70) - 20);
             this.chargeMeter = (this.fuel / (this.maxFuel || 70)) * this.maxCharges;
+            this._staminaDrainedThisTick = true;
+            this.stamina = (this.fuel / (this.maxFuel || 70)) * (this.staminaMax || 100);
             if (this.fuel <= 0) {
                 this.fuel = 0;
+                this.stamina = 0;
+                this.isStaminaExhausted = true;
                 this.boostLockoutTimer = 2.0;
                 this.isRetroBoosting = false;
                 this.isRetracting = false;
@@ -466,7 +920,7 @@ Narwhal.prototype.retract = function() {
             }
 
             const healingPenalty = this.getDynamicHealingMultiplier();
-            const retroImpulse = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * 0.35 * this.speedMulti * globalBaseSpeed * healingPenalty;
+            const retroImpulse = (typeof roboBoostThrust !== 'undefined' ? roboBoostThrust : 1008) * 0.42 * this.speedMulti * globalBaseSpeed * healingPenalty;
             this.vx -= Math.cos(this.angle) * retroImpulse;
             this.vy -= Math.sin(this.angle) * retroImpulse;
 
@@ -477,13 +931,17 @@ Narwhal.prototype.retract = function() {
     }
 
     const hasCharges = (this.isPlayer && cheatInfiniteDashes) || this.chargeMeter >= 1.0;
-    if (hasCharges && !this.isRetracting && !this.isDead && (this.isPlayer || !this.isAiDazeLocked)) {
+    const staminaOk = (typeof this.canUseStaminaAbility === 'function') ? this.canUseStaminaAbility() : true;
+    if (hasCharges && staminaOk && !this.isRetracting && !this.isDead && (this.isPlayer || !this.isAiDazeLocked)) {
         if (!(this.isPlayer && cheatInfiniteDashes)) {
             const availableCharges = Math.floor(this.chargeMeter);
             if (availableCharges <= 1) {
                 this.chargeMeter = 0.0;
             } else {
                 this.chargeMeter = availableCharges - 1.0;
+            }
+            if (typeof this.consumeStamina === 'function') {
+                this.consumeStamina(34);
             }
         }
         this.isRetracting = true;
@@ -495,9 +953,7 @@ Narwhal.prototype.retract = function() {
         this.dashSettleTimer = 0;
         if (typeof this.clearDashTelegraph === 'function') this.clearDashTelegraph();
 
-        // RMB dash gives 0.50 seconds of protection
-        const protDur = (typeof rmbProtectionDuration !== 'undefined') ? rmbProtectionDuration : 0.50;
-        this.protectionTimer = Math.max(this.protectionTimer || 0, protDur);
+        // Dash rework: RMB reverse dashes/dodges no longer grant invincibility or protectionTimer.
 
         // Zero existing speed and momentum so backwards velocity is not counteracted by current forwards velocity
         this.vx = 0;
@@ -540,6 +996,7 @@ Narwhal.prototype.retract = function() {
 Narwhal.prototype.canSense = function(target) {
     if (this.isInked) return false;
     if (!target || target.isDead || target.invulnTimer > 0) return false;
+    if (target.isSquid && target.isHiding) return false;
     if (target.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) return false;
     const d = dist(this.x, this.y, target.x, target.y);
     if (d > advVisionDist) return false;
@@ -587,6 +1044,10 @@ Narwhal.prototype.addKill = function() {
 Narwhal.prototype.die = function() {
     if (this.isDead) return;
     this.isDead = true;
+    this.tuskParryTimer = 0;
+    if (typeof this.clearTuskImpalement === 'function') {
+        this.clearTuskImpalement();
+    }
 
     if (typeof recordDodgeballElimination === 'function') {
         recordDodgeballElimination(this);
@@ -613,6 +1074,10 @@ Narwhal.prototype.die = function() {
     }
     this.isDodgeballCharging = false;
     this.dodgeballBarFade = 0.0;
+    if (typeof this.dropFlipperItem === 'function') {
+        if (this.leftFlipperItem) this.dropFlipperItem('left', (this.vx || 0) * 0.55, (this.vy || 0) * 0.55);
+        if (this.rightFlipperItem) this.dropFlipperItem('right', (this.vx || 0) * 0.55, (this.vy || 0) * 0.55);
+    }
     if (this.heldItem) {
         const droppedItem = this.heldItem;
         if (typeof droppedItem.drop === 'function') {
@@ -623,6 +1088,11 @@ Narwhal.prototype.die = function() {
         this.heldItemCharge = 0.0;
         this._heldItemInputSource = null;
     }
+    if (typeof this.setActiveEquipmentAction === 'function') {
+        this.setActiveEquipmentAction(null);
+    }
+    this.isShieldBashing = false;
+    this.shieldBashTimer = 0.0;
     this.lastThrownDodgeball = null;
 
     this.retainedDeathXp = Math.round(this.getTotalXpGained() * 0.60);
