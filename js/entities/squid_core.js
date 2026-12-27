@@ -24,6 +24,7 @@
     }
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
+    function _sqFallbackNormAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
     // Natural squid species-inspired coloration palettes
     const SQUID_PALETTES = [
@@ -788,7 +789,7 @@
 
         getDashBlurMultiplier() {
             if (typeof dashBlurEffectEnabled !== 'undefined' && !dashBlurEffectEnabled) return 0;
-            const curSpeed = Math.hypot(this.vx, this.vy);
+            const curSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             const prof = this._computeLocomotionProfile();
             const baseThreshold = Math.max(180, (prof.targetAvgSpeed || 165) * 1.18);
             if (this.isBoosting && !this.isReorienting) {
@@ -1078,7 +1079,7 @@
             if (hasTarget) {
                 const dx = targetX - this.x;
                 const dy = targetY - this.y;
-                const d = Math.hypot(dx, dy);
+                const d = Math.sqrt(dx * dx + dy * dy);
                 if (d > 1.0) {
                     const maxShift = 1.85 * Math.max(0.85, this.scale || 1.0);
                     const shift = Math.min(maxShift, d * 0.04);
@@ -1410,7 +1411,7 @@
 
                     const dx = baseX - tx;
                     const dy = baseY - ty;
-                    const dist = Math.hypot(dx, dy);
+                    const dist = Math.sqrt(dx * dx + dy * dy);
                     const pullSpd = (360 + gs.elapsed * 240) * this.scale * SQUID_EAT_ANIM_SPEED_SCALE;
                     const step = Math.min(dist, pullSpd * dt);
                     const nx = dist > 0.0001 ? dx / dist : 0;
@@ -1436,7 +1437,7 @@
                             const curr = target.spine[s];
                             const sdx = curr.x - prev.x;
                             const sdy = curr.y - prev.y;
-                            const sd = Math.hypot(sdx, sdy) || 1;
+                            const sd = Math.sqrt(sdx * sdx + sdy * sdy) || 1;
                             const wiggle = Math.sin(target.tailPhase - s * 0.9) * 2.5;
                             curr.x = prev.x + (sdx / sd) * spacing + (-sdy / sd) * wiggle * 0.25;
                             curr.y = prev.y + (sdy / sd) * spacing + (sdx / sd) * wiggle * 0.25;
@@ -1451,7 +1452,7 @@
 
                     gs.targetX = tx;
                     gs.targetY = ty;
-                    const remainDist = Math.hypot(baseX - tx, baseY - ty);
+                    const remainDist = Math.sqrt((baseX - tx) * (baseX - tx) + (baseY - ty) * (baseY - ty));
                     const touchDist = this.radius * 0.72 + (target.radius || 9) * 0.55;
                     if (remainDist <= touchDist || gs.elapsed >= 0.45) {
                         this._killGrabbedFaunaAtBase(target, gs.kind, baseX, baseY);
@@ -1545,7 +1546,7 @@
                     // Strict oral-facing gate: reject prey when mantle side faces the prey
                     const hdx = fx - this.x;
                     const hdy = fy - this.y;
-                    const hDist = Math.hypot(hdx, hdy);
+                    const hDist = Math.sqrt(hdx * hdx + hdy * hdy);
                     const dotOral = (hDist > 0.0001) ? ((oralCos * hdx + oralSin * hdy) / hDist) : (this._flippedForDash ? -1 : 1);
                     if (dotOral < SQUID_ORAL_FACING_THRESHOLD) continue;
 
@@ -1579,7 +1580,7 @@
                     // Strict oral-facing gate: reject prey when mantle side faces the prey
                     const hdx = c.x - this.x;
                     const hdy = c.y - this.y;
-                    const hDist = Math.hypot(hdx, hdy);
+                    const hDist = Math.sqrt(hdx * hdx + hdy * hdy);
                     const dotOral = (hDist > 0.0001) ? ((oralCos * hdx + oralSin * hdy) / hDist) : (this._flippedForDash ? -1 : 1);
                     if (dotOral < SQUID_ORAL_FACING_THRESHOLD) continue;
 
@@ -2359,18 +2360,16 @@
          * and dynamic asymmetric turning articulation.
          * Arms and tentacles explicitly do NOT collide with each other.
          */
-        _updateLimbChain(limb, dt, d60, arenaBound, activeObstacles) {
+        _updateLimbChain(limb, dt, d60, arenaBound, activeObstacles, preDamp = null) {
             const segs = limb.segments;
             const len = segs.length;
             if (len === 0) return;
 
-            const damp = Math.pow((this.isBoosting && !this.isReorienting) ? 0.84 : 0.90, d60);
+            const damp = (preDamp !== null) ? preDamp : Math.pow((this.isBoosting && !this.isReorienting) ? 0.84 : 0.90, d60);
             const isLocomoting = Boolean(this.isPlayer || this.locomotionEnabled || this.isBoosting || this.isReorienting);
             const isBoostJetting = Boolean(this.isBoosting && !this.isReorienting);
             const sideSign = limb.mountAngle < -0.05 ? -1 : (limb.mountAngle > 0.05 ? 1 : 0);
-            const normAngle = (typeof normalizeAngle === 'function')
-                ? normalizeAngle
-                : (a) => Math.atan2(Math.sin(a), Math.cos(a));
+            const normAngle = (typeof normalizeAngle === 'function') ? normalizeAngle : _sqFallbackNormAngle;
 
             let dynamicMountOff = 0;
             let dynamicCurlOff = 0;
@@ -2679,11 +2678,9 @@
                     seg.y += (idealY - seg.y) * Math.min(0.75, jetAssist);
                 }
 
-                // Obstacle deflection for limb segments (never limb-to-limb!)
+                // Obstacle deflection for limb segments (uses pre-queried per-squid candidates; never limb-to-limb!)
                 if (activeObstacles && activeObstacles.length > 0) {
-                    const cand = (typeof getNearbyObstacles === 'function')
-                        ? getNearbyObstacles(seg.x, seg.y, seg.radius + 40)
-                        : activeObstacles;
+                    const cand = activeObstacles;
                     for (let o = 0; o < cand.length; o++) {
                         const obs = cand[o];
                         if (obs && typeof obs.resolveCircleCollision === 'function') {
@@ -2699,7 +2696,7 @@
                 // Distance constraint back to previous segment / oral root
                 const dx = seg.x - prevX;
                 const dy = seg.y - prevY;
-                const d = Math.hypot(dx, dy);
+                const d = Math.sqrt(dx * dx + dy * dy);
                 if (d > 0.0001) {
                     const invD = 1.0 / d;
                     const corrX = prevX + dx * invD * seg.segLen;
@@ -3140,7 +3137,7 @@
                 // Speed cap parity (no speed limit while actively boosting)
                 if (!(this.isBoosting && !this.isReorienting)) {
                     const baseSpeedCap = ((typeof advSpeedCap !== 'undefined') ? advSpeedCap : 680) * this.speedMulti * prof.gSpeed * dazedMoveMulti * this.getArmMobilityMultiplier();
-                    const postSpd = Math.hypot(this.vx, this.vy);
+                    const postSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                     if (postSpd > baseSpeedCap) {
                         const invS = baseSpeedCap / postSpd;
                         this.vx *= invS;
@@ -3158,7 +3155,7 @@
                     stepDt > 0.0001 && !this.isDead
                 ) {
                     const angularSpeed = turnAngleDelta / stepDt;
-                    const curSpeed = Math.hypot(this.vx, this.vy);
+                    const curSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                     const turnThresh = (typeof siltTurnThreshold !== 'undefined') ? siltTurnThreshold : 3.6;
                     if (angularSpeed >= turnThresh && (curSpeed > 45 * this.scale || this.isReorienting)) {
                         this.siltTurnAccum = (this.siltTurnAccum || 0) + stepDt;
@@ -3328,10 +3325,19 @@
 
             // Arena boundary bounce
             const pad = this.isPlayer ? (this.baseWidth + 10) : 75;
-            if (this.x < pad) { this.x = pad; this.vx = Math.abs(this.vx) * 0.6; }
-            else if (this.x > maxBoundX - pad) { this.x = maxBoundX - pad; this.vx = -Math.abs(this.vx) * 0.6; }
-            if (this.y < pad) { this.y = pad; this.vy = Math.abs(this.vy) * 0.6; }
-            else if (this.y > maxBoundY - pad) { this.y = maxBoundY - pad; this.vy = -Math.abs(this.vy) * 0.6; }
+            if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+                if (clampPointToCircularArena(this.x, this.y, this.vx, this.vy, pad, 0.6, maxBoundX, maxBoundY)) {
+                    this.x = _circularArenaHitScratch.x;
+                    this.y = _circularArenaHitScratch.y;
+                    this.vx = _circularArenaHitScratch.vx;
+                    this.vy = _circularArenaHitScratch.vy;
+                }
+            } else {
+                if (this.x < pad) { this.x = pad; this.vx = Math.abs(this.vx) * 0.6; }
+                else if (this.x > maxBoundX - pad) { this.x = maxBoundX - pad; this.vx = -Math.abs(this.vx) * 0.6; }
+                if (this.y < pad) { this.y = pad; this.vy = Math.abs(this.vy) * 0.6; }
+                else if (this.y > maxBoundY - pad) { this.y = maxBoundY - pad; this.vy = -Math.abs(this.vy) * 0.6; }
+            }
 
             // Solve mantle chain (4 severable portions)
             this._updateMantlePhysics(stepDt, d60);
@@ -3342,11 +3348,15 @@
             // Solve 5 arms (5 segments each) & 2 tentacles (7 segments each)
             // Note: Arms and tentacles do NOT collide with each other.
             const limbBound = Math.max(maxBoundX, maxBoundY);
+            const limbDamp = Math.pow((this.isBoosting && !this.isReorienting) ? 0.84 : 0.90, d60);
+            const limbObsCand = (obsList && obsList.length > 0 && typeof getNearbyObstacles === 'function')
+                ? getNearbyObstacles(this.x, this.y, 260 * (this.scale || 1) + 80)
+                : obsList;
             for (let a = 0; a < this.arms.length; a++) {
-                this._updateLimbChain(this.arms[a], stepDt, d60, limbBound, obsList);
+                this._updateLimbChain(this.arms[a], stepDt, d60, limbBound, limbObsCand, limbDamp);
             }
             for (let t = 0; t < this.tentacles.length; t++) {
-                this._updateLimbChain(this.tentacles[t], stepDt, d60, limbBound, obsList);
+                this._updateLimbChain(this.tentacles[t], stepDt, d60, limbBound, limbObsCand, limbDamp);
             }
 
             this._syncEyePositions();
@@ -3360,7 +3370,7 @@
             this.updateBoundingBox();
 
             if (this.isPlayer && !this.isDead && typeof sfx !== 'undefined' && sfx) {
-                const postDragSpeed = Math.hypot(this.vx, this.vy);
+                const postDragSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                 const baseCruise = (typeof advCruiseSpeed !== 'undefined') ? advCruiseSpeed : 250;
                 if (typeof sfx.updateAmbientMotion === 'function') {
                     sfx.updateAmbientMotion(postDragSpeed / baseCruise);

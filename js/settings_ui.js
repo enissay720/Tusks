@@ -494,6 +494,32 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <button type="button" id="btnSpawnNoAI" aria-pressed="false" class="px-2.5 py-1 rounded-md border border-gray-300 bg-white text-[10px] font-extrabold text-gray-700 uppercase tracking-wide whitespace-nowrap hover:bg-gray-100 transition cursor-pointer">No AI</button>
 </div>
 </div>
+<div id="spawnWhaleLoadoutWrap" class="pt-1.5 space-y-2 border-t border-emerald-200/80">
+<div class="flex items-center gap-4 text-[11px] font-bold text-gray-700">
+<label class="flex items-center gap-1.5 cursor-pointer select-none">
+<input type="checkbox" id="chkSpawnWhaleTusk" checked class="cursor-pointer accent-emerald-600">
+<span>Tusk</span>
+</label>
+<label class="flex items-center gap-1.5 cursor-pointer select-none">
+<input type="checkbox" id="chkSpawnWhaleArmored" class="cursor-pointer accent-emerald-600">
+<span>Armored</span>
+</label>
+</div>
+<div class="grid grid-cols-2 gap-2">
+<div class="space-y-0.5">
+<label for="selSpawnLeftFlipper" class="text-gray-700 font-bold block text-[10px]">Left Flipper</label>
+<select id="selSpawnLeftFlipper" class="w-full bg-white border border-gray-300 rounded-lg p-1.5 text-[11px] font-bold text-gray-800 cursor-pointer shadow-sm">
+<option value="none">None</option>
+</select>
+</div>
+<div class="space-y-0.5">
+<label for="selSpawnRightFlipper" class="text-gray-700 font-bold block text-[10px]">Right Flipper</label>
+<select id="selSpawnRightFlipper" class="w-full bg-white border border-gray-300 rounded-lg p-1.5 text-[11px] font-bold text-gray-800 cursor-pointer shadow-sm">
+<option value="none">None</option>
+</select>
+</div>
+</div>
+</div>
 <button id="btnSpawnEntity" class="stone-btn-moss w-full py-2.5 px-3 text-xs flex items-center justify-center gap-1.5">
 <span>Activate Placement Mode</span>
 </button>
@@ -513,6 +539,7 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <option value="trident">Trident (Throwable grabbable projectile; high-force throw may penetrate armor)</option>
 <option value="javelin">Javelin (Throwable grabbable projectile; high-force throw may penetrate armor)</option>
 <option value="shield">Shield (60% whale length, stamina-backed block, ink deflection, bash disarm &amp; 120ms parry)</option>
+<option value="armor_clump">Armor Clump (Equips 0-100 HP forged armor onto every body segment and both flippers)</option>
 </select>
 </div>
 <button id="btnSpawnItem" class="stone-btn-moss w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5">

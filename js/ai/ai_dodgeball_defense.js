@@ -78,7 +78,7 @@
         const fwdBackOsc = Math.sin(bot._dbEvadePhase * 0.85) * 0.28 + midPull;
         dirX += courtFwdX * fwdBackOsc;
 
-        const mag = Math.hypot(dirX, dirY) || 1;
+        const mag = Math.sqrt(dirX * dirX + dirY * dirY) || 1;
         dirX /= mag;
         dirY /= mag;
 
@@ -104,7 +104,7 @@
 
         if (speedScale < 1.0 && speedScale >= 0.85 && !bot.isDashing) {
             const maxSlowSpd = 175;
-            const spd = Math.hypot(bot.vx || 0, bot.vy || 0);
+            const spd = Math.sqrt((bot.vx || 0) * (bot.vx || 0) + (bot.vy || 0) * (bot.vy || 0));
             if (spd > maxSlowSpd) {
                 const damp = maxSlowSpd / spd;
                 bot.vx = bot.vx + (bot.vx * damp - bot.vx) * Math.min(1.0, 6.0 * dt);
@@ -156,13 +156,13 @@
 
                 const bvx = b.vx || 0;
                 const bvy = b.vy || 0;
-                const bSpd = Math.hypot(bvx, bvy);
+                const bSpd = Math.sqrt(bvx * bvx + bvy * bvy);
                 if (bSpd < 100) continue;
 
                 // Broadphase distance check against head
                 const dxHead = head.x - b.x;
                 const dyHead = head.y - b.y;
-                const distHead = Math.hypot(dxHead, dyHead);
+                const distHead = Math.sqrt(dxHead * dxHead + dyHead * dyHead);
                 if (distHead > 1050) continue;
 
                 // Range cutoff check: fired balls turn neutral upon ground touchdown (~405.5 px/s cutoff)
@@ -196,7 +196,7 @@
                             if (cpa < bestNodeCpa) {
                                 bestNodeCpa = cpa;
                                 bestNodeClosing = closing;
-                                bestNodeDist = Math.hypot(node.x - b.x, node.y - b.y);
+                                bestNodeDist = Math.sqrt((node.x - b.x) * (node.x - b.x) + (node.y - b.y) * (node.y - b.y));
                             }
                         }
                     }
@@ -327,10 +327,10 @@
         executeTuskCatch: function(bot, ball, dt) {
             const bvx = ball.vx || 0;
             const bvy = ball.vy || 0;
-            const bSpd = Math.hypot(bvx, bvy);
+            const bSpd = Math.sqrt(bvx * bvx + bvy * bvy);
             const dx = ball.x - bot.x;
             const dy = ball.y - bot.y;
-            const dist = Math.hypot(dx, dy);
+            const dist = Math.sqrt(dx * dx + dy * dy);
 
             // Predict short lookahead so tusk tip tracks moving projectile cleanly
             const leadT = bSpd > 50 ? Math.min(0.14, dist / bSpd * 0.35) : 0.0;
@@ -354,7 +354,7 @@
                 const closestOnRayY = ball.y + uy * proj;
                 const latErrX = closestOnRayX - tuskTipX;
                 const latErrY = closestOnRayY - tuskTipY;
-                const latErr = Math.hypot(latErrX, latErrY);
+                const latErr = Math.sqrt(latErrX * latErrX + latErrY * latErrY);
                 if (latErr > 4 && latErr < 95) {
                     const stepForce = Math.min(260, latErr * 4.5) * dt;
                     bot.vx += (latErrX / latErr) * stepForce;
@@ -391,7 +391,7 @@
 
                 const bvx = b.vx || 0;
                 const bvy = b.vy || 0;
-                const bSpd = Math.hypot(bvx, bvy);
+                const bSpd = Math.sqrt(bvx * bvx + bvy * bvy);
                 if (bSpd < 60 || bSpd > maxCatchSpd) continue;
 
                 // Stay on home court side (allow only balls close to centerline heading onto home side)
@@ -402,7 +402,7 @@
                     if (!isHomeLeft && b.x < cx - crossPad) continue;
                 }
 
-                const dist = Math.hypot(b.x - bot.x, b.y - bot.y);
+                const dist = Math.sqrt((b.x - bot.x) * (b.x - bot.x) + (b.y - bot.y) * (b.y - bot.y));
                 if (dist > 460) continue;
 
                 const ux = bvx / bSpd;
@@ -455,8 +455,8 @@
             const arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 1188));
             const bvx = ball.vx || 0;
             const bvy = ball.vy || 0;
-            const bSpd = Math.hypot(bvx, bvy);
-            const dist = Math.hypot(ball.x - bot.x, ball.y - bot.y);
+            const bSpd = Math.sqrt(bvx * bvx + bvy * bvy);
+            const dist = Math.sqrt((ball.x - bot.x) * (ball.x - bot.x) + (ball.y - bot.y) * (ball.y - bot.y));
 
             const leadT = bSpd > 80 ? Math.min(0.24, (dist / Math.max(320, bSpd + 220)) * 0.70) : 0.0;
             let predX = ball.x + bvx * leadT;
@@ -506,7 +506,7 @@
 
             const bvx = ball.vx || 1;
             const bvy = ball.vy || 0;
-            const bSpd = Math.hypot(bvx, bvy);
+            const bSpd = Math.sqrt(bvx * bvx + bvy * bvy);
             const ballHeading = Math.atan2(bvy, bvx);
 
             // Two perpendicular escape vectors relative to ball velocity
@@ -539,7 +539,7 @@
                 if (this.getWallClearance(p2x, p2y, arenaW, arenaH) < 160) dist2 -= 450;
             }
 
-            const d = threat ? threat.distance : Math.hypot(bot.x - ball.x, bot.y - ball.y);
+            const d = threat ? threat.distance : Math.sqrt((bot.x - ball.x) * (bot.x - ball.x) + (bot.y - ball.y) * (bot.y - ball.y));
             const tti = threat ? threat.timeToImpact : (bSpd > 0 ? d / bSpd : 1.0);
 
             // Bonus toward whichever perpendicular matches the bot's current body offset from the shot line
@@ -646,7 +646,7 @@
 
                 const dx = bot.x - enemy.x;
                 const dy = bot.y - enemy.y;
-                const dist = Math.hypot(dx, dy);
+                const dist = Math.sqrt(dx * dx + dy * dy);
                 if (dist < 50 || dist > 980) continue;
 
                 const aimAngle = enemy.angle;
@@ -726,7 +726,7 @@
 
                 const dx = bot.x - enemy.x;
                 const dy = bot.y - enemy.y;
-                const dist = Math.hypot(dx, dy);
+                const dist = Math.sqrt(dx * dx + dy * dy);
                 if (dist < 40 || dist > maxRange) continue;
 
                 const ux = dx / dist;
@@ -793,7 +793,7 @@
 
                 const dx = bot.x - ally.x;
                 const dy = bot.y - ally.y;
-                const d = Math.hypot(dx, dy);
+                const d = Math.sqrt(dx * dx + dy * dy);
 
                 if (d > 0 && d < sepDist) {
                     const force = (sepDist - d) / sepDist;

@@ -66,6 +66,9 @@
         root.ShieldItem = m.ShieldItem;
         root.spawnShield = m.spawnShield;
         root.getShieldSegmentLine = m.getShieldSegmentLine;
+        root.ARMOR_CLUMP_CONFIG = m.ARMOR_CLUMP_CONFIG;
+        root.ArmorClumpItem = m.ArmorClumpItem;
+        root.spawnArmorClump = m.spawnArmorClump;
     }
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
@@ -151,8 +154,8 @@
         if (rightFree && !leftFree) return 'right';
         const leftPos = getWhaleFlipperWorldPos(whale, 'left', _leftFlipperScratch);
         const rightPos = getWhaleFlipperWorldPos(whale, 'right', _rightFlipperScratch);
-        const dLeft = Math.hypot(item.x - leftPos.x, item.y - leftPos.y);
-        const dRight = Math.hypot(item.x - rightPos.x, item.y - rightPos.y);
+        const dLeft = Math.sqrt((item.x - leftPos.x) * (item.x - leftPos.x) + (item.y - leftPos.y) * (item.y - leftPos.y));
+        const dRight = Math.sqrt((item.x - rightPos.x) * (item.x - rightPos.x) + (item.y - rightPos.y) * (item.y - rightPos.y));
         return (dLeft <= dRight) ? 'left' : 'right';
     }
     const BASE_MINI_MINE_FUSE_SEC = 0.7;
@@ -367,7 +370,7 @@
         if (typeof whale.getTuskLine === 'function') {
             const tl = whale.getTuskLine();
             if (tl) {
-                const len = Math.hypot(tl.tipX - tl.baseX, tl.tipY - tl.baseY);
+                const len = Math.sqrt((tl.tipX - tl.baseX) * (tl.tipX - tl.baseX) + (tl.tipY - tl.baseY) * (tl.tipY - tl.baseY));
                 if (len > 10) return len;
             }
         }
@@ -421,7 +424,7 @@
             const nextNode = whale.nodes[Math.min(count - 1, nodeIdx + 1)];
             const bodyDx = headNode.x - fNode.x;
             const bodyDy = headNode.y - fNode.y;
-            const bodyDist = Math.hypot(bodyDx, bodyDy);
+            const bodyDist = Math.sqrt(bodyDx * bodyDx + bodyDy * bodyDy);
             bodyAng = bodyDist > 0.001
                 ? Math.atan2(bodyDy, bodyDx)
                 : ((prevNode !== nextNode) ? Math.atan2(prevNode.y - nextNode.y, prevNode.x - nextNode.x) : (whale.angle || 0));
@@ -462,7 +465,7 @@
             const hasStick = Number.isFinite(inp.aimX) && Number.isFinite(inp.aimY) && (inp.aimMag || 0) > 0.05;
             const aimX = hasStick ? inp.aimX : Math.cos(whale ? (whale.angle || 0) : 0);
             const aimY = hasStick ? inp.aimY : Math.sin(whale ? (whale.angle || 0) : 0);
-            const aimLen = Math.hypot(aimX, aimY) || 1;
+            const aimLen = Math.sqrt(aimX * aimX + aimY * aimY) || 1;
             const aimDist = getGrabRangeForWhale(whale) * 0.72;
             out.x = (whale ? whale.x : 0) + (aimX / aimLen) * aimDist;
             out.y = (whale ? whale.y : 0) + (aimY / aimLen) * aimDist;
@@ -583,7 +586,7 @@
      */
     function selectGrabbableCandidate(whale, itemsList, inpOverride) {
         if (!whale || whale.isDead || whale.heldDodgeball) return null;
-        if (getFreeFlipperSide(whale) === null) return null;
+        const hasFreeFlipper = (getFreeFlipperSide(whale) !== null);
         const list = itemsList || _getItemsArray();
         if (!list || list.length === 0) return null;
 
@@ -602,23 +605,25 @@
         for (let i = 0; i < list.length; i++) {
             const item = list[i];
             if (!isGrabbableGroundObject(item)) continue;
+            // Armor clumps equip directly onto the body, even when both flippers are occupied
+            if (!hasFreeFlipper && !item.isArmorClump) continue;
 
             const dx = item.x - whale.x;
             const dy = item.y - whale.y;
             const itemR = item.radius || MINI_MINE_BASE_RADIUS;
             const effRange = maxCenterDist + itemR;
             if (dx > effRange || dx < -effRange || dy > effRange || dy < -effRange) continue;
-            const distToWhale = Math.hypot(dx, dy);
+            const distToWhale = Math.sqrt(dx * dx + dy * dy);
             if (distToWhale > effRange) continue;
 
             if (isGamepad) {
                 const hasStick = inp && Number.isFinite(inp.aimX) && (inp.aimMag || 0) > 0.05;
                 const aimX = hasStick ? inp.aimX : Math.cos(whale.angle || 0);
                 const aimY = hasStick ? inp.aimY : Math.sin(whale.angle || 0);
-                const aimLen = Math.hypot(aimX, aimY) || 1;
+                const aimLen = Math.sqrt(aimX * aimX + aimY * aimY) || 1;
                 const dLen = distToWhale || 1;
                 const alignDot = (dx * (aimX / aimLen) + dy * (aimY / aimLen)) / dLen;
-                const aimDist = cur.valid ? Math.hypot(item.x - cur.x, item.y - cur.y) : distToWhale;
+                const aimDist = cur.valid ? Math.sqrt((item.x - cur.x) * (item.x - cur.x) + (item.y - cur.y) * (item.y - cur.y)) : distToWhale;
                 const score = aimDist * 0.65 + (1.0 - alignDot) * 120.0;
                 if (score < bestScore) {
                     bestScore = score;
@@ -626,7 +631,7 @@
                 }
             } else {
                 if (!cur.valid) continue;
-                const cursorDist = Math.hypot(item.x - cur.x, item.y - cur.y);
+                const cursorDist = Math.sqrt((item.x - cur.x) * (item.x - cur.x) + (item.y - cur.y) * (item.y - cur.y));
                 const vicinityRadius = Math.max(125, (item.radius || 16) * 5.5);
                 if (cursorDist > vicinityRadius) continue;
                 if (cursorDist < bestScore) {
@@ -654,7 +659,7 @@
             isVerletOnly: true,
             setIgnoredEntity(ent) { this.ignoredEntity = ent || null; },
             resetChain(ax, ay, dx = 0.6, dy = 0.8, sLen = segLen) {
-                const len = Math.hypot(dx, dy) || 1;
+                const len = Math.sqrt(dx * dx + dy * dy) || 1;
                 const ux = dx / len, uy = dy / len;
                 for (let i = 0; i < this.nodes.length; i++) {
                     const n = this.nodes[i];
@@ -687,7 +692,7 @@
                     for (let i = 0; i < nLen - 1; i++) {
                         const a = nArr[i], b = nArr[i + 1];
                         const ddx = b.x - a.x, ddy = b.y - a.y;
-                        const d = Math.hypot(ddx, ddy) || 0.0001;
+                        const d = Math.sqrt(ddx * ddx + ddy * ddy) || 0.0001;
                         const diff = (d - sLen) / d;
                         if (i === 0) {
                             b.x -= ddx * diff;
@@ -713,7 +718,7 @@
                             if (dx > hitR || dx < -hitR) continue;
                             const dy = n.y - ent.y;
                             if (dy > hitR || dy < -hitR) continue;
-                            const d = Math.hypot(dx, dy);
+                            const d = Math.sqrt(dx * dx + dy * dy);
                             if (d > 0.001 && d < hitR) {
                                 const push = (hitR - d) / d;
                                 n.x += dx * push;
@@ -741,7 +746,7 @@
                             if (dx > hitR || dx < -hitR) continue;
                             const dy = n.y - obs.y;
                             if (dy > hitR || dy < -hitR) continue;
-                            const d = Math.hypot(dx, dy);
+                            const d = Math.sqrt(dx * dx + dy * dy);
                             if (d > 0.001 && d < hitR) {
                                 const push = (hitR - d) / d;
                                 n.x += dx * push;
@@ -841,6 +846,11 @@
                 bleedEmittedCount: 0
             };
             this.isInked = false;
+            this.wearSeed = Math.random();
+            this.wearProfile = (typeof createEquipmentWearProfile === 'function')
+                ? createEquipmentWearProfile(this.maxDurability || 100, this.wearSeed)
+                : { maxDurability: this.maxDurability || 100, durability: this.durability !== undefined ? this.durability : 100, wearRatio: 0, scratchCount: 0, dentCount: 0, crackLevel: 0, seed: this.wearSeed, inkSlot: this.inkSlot };
+            if (this.wearProfile) this.wearProfile.inkSlot = this.inkSlot;
 
             // Zero-allocation dodgeball-parity motion-blur & trail ring buffer
             this._trailX = new Float32Array(_ITEM_HELD_TRAIL_SLOTS);
@@ -850,6 +860,43 @@
             this._trailHead = 0;
             this._trailEmitAccum = 0.0;
             this._trailActive = false;
+        }
+
+        getWearRatio() {
+            const maxD = (typeof this.maxDurability === 'number' && this.maxDurability > 0) ? this.maxDurability : 0;
+            if (maxD <= 0) return 0;
+            const curD = (typeof this.durability === 'number' && Number.isFinite(this.durability)) ? this.durability : maxD;
+            return Math.max(0, Math.min(1, 1 - curD / maxD));
+        }
+
+        _syncWearProfile() {
+            const maxD = (typeof this.maxDurability === 'number' && this.maxDurability > 0) ? this.maxDurability : 100;
+            const curD = (typeof this.durability === 'number' && Number.isFinite(this.durability)) ? this.durability : maxD;
+            if (typeof syncEquipmentWearProfile === 'function' && this.wearProfile) {
+                syncEquipmentWearProfile(this.wearProfile, curD, maxD);
+            } else if (this.wearProfile) {
+                const wear = Math.max(0, Math.min(1, 1 - curD / maxD));
+                this.wearProfile.maxDurability = maxD;
+                this.wearProfile.durability = curD;
+                this.wearProfile.wearRatio = wear;
+                this.wearProfile.scratchCount = wear > 0.12 ? Math.min(5, Math.floor((wear - 0.12) * 7) + 1) : 0;
+                this.wearProfile.dentCount = wear > 0.35 ? Math.min(3, Math.floor((wear - 0.35) * 5) + 1) : 0;
+                this.wearProfile.crackLevel = wear > 0.60 ? (wear > 0.82 ? 2 : 1) : 0;
+            }
+        }
+
+        _emitShatterSparks(count = 14) {
+            if (typeof particles === 'undefined' || !particles) return;
+            const spawnFn = (typeof getPooledSpark === 'function')
+                ? getPooledSpark
+                : (typeof Spark === 'function' ? (sx, sy, vx, vy, c) => new Spark(sx, sy, vx, vy, c) : null);
+            if (!spawnFn) return;
+            for (let i = 0; i < count; i++) {
+                const ang = Math.random() * Math.PI * 2;
+                const spd = 85 + Math.random() * 210;
+                const col = (i % 3 === 0) ? '#f8fafc' : ((i % 3 === 1) ? '#94a3b8' : '#cbd5e1');
+                particles.push(spawnFn(this.x, this.y, Math.cos(ang) * spd, Math.sin(ang) * spd, col));
+            }
         }
 
         applyInk(inkParticle) {
@@ -959,7 +1006,7 @@
                     if (ages[k] < _ITEM_HELD_TRAIL_MAX_LIFE) anyAlive = true;
                 }
             }
-            const spd = Math.hypot(this.vx || 0, this.vy || 0);
+            const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
             const shouldEmit = Boolean(
                 (this.state === 'projectile' && spd > 220) ||
                 (this.isCarried() && (this.spinCharge || 0) > 0.50 && (this.isChargingHeld || this.isCancelDecaying))
@@ -988,7 +1035,7 @@
         getElevation() {
             if (this.isCarried()) return 0.38;
             if (this.state === 'projectile') {
-                const spd = Math.hypot(this.vx || 0, this.vy || 0);
+                const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
                 if (spd < 15) return 0.0;
                 const norm = Math.max(0, Math.min(1.0, (spd - 15) / 1200));
                 return norm * norm * (3.0 - 2.0 * norm);
@@ -997,7 +1044,7 @@
         }
         getShadowElevation() {
             if (this.isCarried() || this.state === 'projectile') return this.getElevation();
-            const spd = Math.hypot(this.vx || 0, this.vy || 0);
+            const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
             if (spd < 15) return 0.0;
             const norm = Math.max(0, Math.min(1.0, (spd - 15) / 950));
             return (norm * norm * (3.0 - 2.0 * norm)) * 0.72;
@@ -1028,11 +1075,11 @@
             if (this.isCarried() || this.state === 'projectile') return false;
             if (this.state !== 'idle_world') return false;
             const threshold = (typeof DODGEBALL_STATIONARY_SPEED_THRESHOLD !== 'undefined') ? DODGEBALL_STATIONARY_SPEED_THRESHOLD : 40;
-            return Math.hypot(this.vx || 0, this.vy || 0) <= threshold;
+            return Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0)) <= threshold;
         }
         isFastMoving() {
             if (this.isCarried()) return false;
-            const spd = Math.hypot(this.vx || 0, this.vy || 0);
+            const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
             return (this.state === 'projectile' && spd >= 240) || spd >= 420;
         }
 
@@ -1089,8 +1136,8 @@
             } else {
                 const leftPos = getWhaleFlipperWorldPos(whale, 'left', _leftFlipperScratch);
                 const rightPos = getWhaleFlipperWorldPos(whale, 'right', _rightFlipperScratch);
-                const dLeft = Math.hypot(this.x - leftPos.x, this.y - leftPos.y);
-                const dRight = Math.hypot(this.x - rightPos.x, this.y - rightPos.y);
+                const dLeft = Math.sqrt((this.x - leftPos.x) * (this.x - leftPos.x) + (this.y - leftPos.y) * (this.y - leftPos.y));
+                const dRight = Math.sqrt((this.x - rightPos.x) * (this.x - rightPos.x) + (this.y - rightPos.y) * (this.y - rightPos.y));
                 chosenFlipper = (dLeft <= dRight) ? 'left' : 'right';
             }
 
@@ -1440,7 +1487,7 @@
                         if (dx > oRad || dx < -oRad) continue;
                         const dy = this.y - obj.y;
                         if (dy > oRad || dy < -oRad) continue;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d >= oRad) continue;
                         nx = (d > 0.001) ? (dx / d) : 1;
                         ny = (d > 0.001) ? (dy / d) : 0;
@@ -1450,7 +1497,7 @@
                     this.y += ny * overlap;
                     const vn = this.vx * nx + this.vy * ny;
                     if (vn < 0) {
-                        const obsImpactSpd = Math.hypot(this.vx, this.vy);
+                        const obsImpactSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                         const bounce = 1.0 + restitution;
                         this.vx -= bounce * vn * nx;
                         this.vy -= bounce * vn * ny;
@@ -1490,7 +1537,7 @@
             const selfIsMiniMine = (this.typeId === 'mini_mine');
             const selfFast = this.isFastMoving();
             const selfStat = this.isStationary();
-            const selfSpd = selfIsMiniMine ? Math.hypot(this.vx || 0, this.vy || 0) : 0;
+            const selfSpd = selfIsMiniMine ? Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0)) : 0;
             for (let j = 0; j < list.length; j++) {
                 const other = list[j];
                 if (!other || other === this || other.isDead || other.isCarried()) continue;
@@ -1503,7 +1550,7 @@
                         ? (!this.isCarried() && selfSpd >= MINI_MINE_YELLOW_SPEED_THRESHOLD)
                         : selfFast;
                     const otherYellow = otherIsMiniMine
-                        ? (!(typeof other.isCarried === 'function' && other.isCarried()) && Math.hypot(other.vx || 0, other.vy || 0) >= MINI_MINE_YELLOW_SPEED_THRESHOLD)
+                        ? (!(typeof other.isCarried === 'function' && other.isCarried()) && Math.sqrt((other.vx || 0) * (other.vx || 0) + (other.vy || 0) * (other.vy || 0)) >= MINI_MINE_YELLOW_SPEED_THRESHOLD)
                         : ((typeof other.isFastMoving === 'function') ? other.isFastMoving() : false);
                     if ((selfYellow && otherStat) || (otherYellow && selfStat)) continue;
                 } else {
@@ -1516,7 +1563,7 @@
                 if (dx > minDist || dx < -minDist) continue;
                 const dy = this.y - other.y;
                 if (dy > minDist || dy < -minDist) continue;
-                const d = Math.hypot(dx, dy);
+                const d = Math.sqrt(dx * dx + dy * dy);
                 if (d < minDist) {
                     const nx = (d > 0.001) ? (dx / d) : 1;
                     const ny = (d > 0.001) ? (dy / d) : 0;
@@ -1559,7 +1606,7 @@
                             if (dx > minDist || dx < -minDist) continue;
                             const dy = this.y - node.y;
                             if (dy > minDist || dy < -minDist) continue;
-                            const d = Math.hypot(dx, dy);
+                            const d = Math.sqrt(dx * dx + dy * dy);
                             if (d < minDist) {
                                 const nx = (d > 0.001) ? (dx / d) : Math.cos(ent.angle || 0);
                                 const ny = (d > 0.001) ? (dy / d) : Math.sin(ent.angle || 0);
@@ -1580,7 +1627,7 @@
                                 }
                                 const vt = rvx * (-ny) + rvy * nx;
                                 this.angularVel += vt * 0.003 * (dt || 0.016) * 60;
-                                const spd = Math.hypot(this.vx, this.vy);
+                                const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                                 if (spd > 560) {
                                     const inv = 560 / spd;
                                     this.vx *= inv;
@@ -1595,7 +1642,7 @@
                         if (dx > minDist || dx < -minDist) continue;
                         const dy = this.y - ent.y;
                         if (dy > minDist || dy < -minDist) continue;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d < minDist) {
                             const nx = (d > 0.001) ? (dx / d) : Math.cos(ent.angle || 0);
                             const ny = (d > 0.001) ? (dy / d) : Math.sin(ent.angle || 0);
@@ -1628,7 +1675,7 @@
                 return;
             }
             const elev = (typeof this.getElevation === 'function') ? this.getElevation() : (this.elevation || 0);
-            const curSpd = Math.hypot(this.vx || 0, this.vy || 0);
+            const curSpd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
             const siltOn = (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled);
 
             if (elev < 0.26 && curSpd > 28) {
@@ -1683,9 +1730,9 @@
 
                 const dSeg = (typeof distToSegment === 'function')
                     ? distToSegment(this.x, this.y, rX, rY, tusk.tipX, tusk.tipY)
-                    : Math.hypot(this.x - tusk.tipX, this.y - tusk.tipY);
+                    : Math.sqrt((this.x - tusk.tipX) * (this.x - tusk.tipX) + (this.y - tusk.tipY) * (this.y - tusk.tipY));
                 const tipReach = Math.max(halfW + 1.5, 7.0);
-                const dTip = Math.hypot(this.x - tusk.tipX, this.y - tusk.tipY);
+                const dTip = Math.sqrt((this.x - tusk.tipX) * (this.x - tusk.tipX) + (this.y - tusk.tipY) * (this.y - tusk.tipY));
                 if (dSeg >= hitR && dTip >= itemR + tipReach) continue;
 
                 // Closest point on tusk segment for accurate contact normal & scrape origin
@@ -1702,7 +1749,7 @@
                 const cpy = rY + sdy * tSeg;
                 const ox = this.x - cpx;
                 const oy = this.y - cpy;
-                const od = Math.hypot(ox, oy);
+                const od = Math.sqrt(ox * ox + oy * oy);
                 const nx = (od > 0.001) ? (ox / od) : Math.cos(ent.angle || 0);
                 const ny = (od > 0.001) ? (oy / od) : Math.sin(ent.angle || 0);
 
@@ -1716,13 +1763,13 @@
 
                 const preVx = this.vx || 0;
                 const preVy = this.vy || 0;
-                const incSpd = Math.hypot(preVx, preVy);
+                const incSpd = Math.sqrt(preVx * preVx + preVy * preVy);
                 const evx = ent.vx || 0;
                 const evy = ent.vy || 0;
-                const entSpd = Math.hypot(evx, evy);
+                const entSpd = Math.sqrt(evx * evx + evy * evy);
                 const rvx = preVx - evx;
                 const rvy = preVy - evy;
-                const relSpd = Math.hypot(rvx, rvy);
+                const relSpd = Math.sqrt(rvx * rvx + rvy * rvy);
                 const relVn = rvx * nx + rvy * ny;
 
                 if (relVn < 0) {
@@ -1772,45 +1819,60 @@
             const arenaH = (typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : 1188;
             const itemR = this.radius || MINI_MINE_BASE_RADIUS;
             const pad = itemR + 6;
-            const preBorderSpd = Math.hypot(this.vx || 0, this.vy || 0);
+            const preBorderSpd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
             let hitBorder = false;
             let wallNormX = 0;
             let wallNormY = 0;
             let wallHitX = this.x;
             let wallHitY = this.y;
 
-            if (this.x < pad) {
-                this.x = pad;
-                if (this.vx < 0) {
-                    this.vx = -this.vx * restitution;
-                    wallNormX = 1;
-                    wallHitX = pad - itemR;
+            if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+                if (clampPointToCircularArena(this.x, this.y, this.vx || 0, this.vy || 0, pad, restitution, arenaW, arenaH)) {
+                    const cHit = _circularArenaHitScratch;
+                    this.x = cHit.x;
+                    this.y = cHit.y;
+                    this.vx = cHit.vx;
+                    this.vy = cHit.vy;
+                    wallNormX = cHit.nx;
+                    wallNormY = cHit.ny;
+                    wallHitX = cHit.hitX;
+                    wallHitY = cHit.hitY;
                     hitBorder = true;
                 }
-            } else if (this.x > arenaW - pad) {
-                this.x = arenaW - pad;
-                if (this.vx > 0) {
-                    this.vx = -this.vx * restitution;
-                    wallNormX = -1;
-                    wallHitX = arenaW - pad + itemR;
-                    hitBorder = true;
+            } else {
+                if (this.x < pad) {
+                    this.x = pad;
+                    if (this.vx < 0) {
+                        this.vx = -this.vx * restitution;
+                        wallNormX = 1;
+                        wallHitX = pad - itemR;
+                        hitBorder = true;
+                    }
+                } else if (this.x > arenaW - pad) {
+                    this.x = arenaW - pad;
+                    if (this.vx > 0) {
+                        this.vx = -this.vx * restitution;
+                        wallNormX = -1;
+                        wallHitX = arenaW - pad + itemR;
+                        hitBorder = true;
+                    }
                 }
-            }
-            if (this.y < pad) {
-                this.y = pad;
-                if (this.vy < 0) {
-                    this.vy = -this.vy * restitution;
-                    wallNormY = 1;
-                    wallHitY = pad - itemR;
-                    hitBorder = true;
-                }
-            } else if (this.y > arenaH - pad) {
-                this.y = arenaH - pad;
-                if (this.vy > 0) {
-                    this.vy = -this.vy * restitution;
-                    wallNormY = -1;
-                    wallHitY = arenaH - pad + itemR;
-                    hitBorder = true;
+                if (this.y < pad) {
+                    this.y = pad;
+                    if (this.vy < 0) {
+                        this.vy = -this.vy * restitution;
+                        wallNormY = 1;
+                        wallHitY = pad - itemR;
+                        hitBorder = true;
+                    }
+                } else if (this.y > arenaH - pad) {
+                    this.y = arenaH - pad;
+                    if (this.vy > 0) {
+                        this.vy = -this.vy * restitution;
+                        wallNormY = -1;
+                        wallHitY = arenaH - pad + itemR;
+                        hitBorder = true;
+                    }
                 }
             }
 
@@ -1882,7 +1944,7 @@
             this.angularVel *= Math.exp(-1.6 * dt);
             this._clampToArenaBounds(0.60);
 
-            const spd = Math.hypot(this.vx, this.vy);
+            const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             this.elevation = Math.max(0.0, Math.min(0.42, (spd / 950) * 0.42));
             this.floorDepth = 1.0 - this.elevation * 0.7;
 
@@ -1935,7 +1997,7 @@
 
         isFastMoving() {
             if (this.isCarried()) return false;
-            return Math.hypot(this.vx || 0, this.vy || 0) >= MINI_MINE_YELLOW_SPEED_THRESHOLD;
+            return Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0)) >= MINI_MINE_YELLOW_SPEED_THRESHOLD;
         }
 
         _getChainAnchor(out) {
@@ -2087,7 +2149,7 @@
                 hitAny = true;
 
                 // Arm/prong trigger when struck with sufficient impact speed
-                if (!isArmSeg && allowArmOnHit && !armedNow && (vn < -40 || Math.hypot(rvx, rvy) >= 85)) {
+                if (!isArmSeg && allowArmOnHit && !armedNow && (vn < -40 || Math.sqrt(rvx * rvx + rvy * rvy) >= 85)) {
                     armedNow = true;
                     this.recessProngAndArm(Math.atan2(-ny, -nx));
                     this.vx *= 0.55;
@@ -2159,7 +2221,7 @@
                         if (dx > minDist || dx < -minDist) return false;
                         const dy = this.y - cy;
                         if (dy > minDist || dy < -minDist) return false;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d >= minDist) return false;
 
                         const nx = (d > 0.001) ? (dx / d) : (Math.cos(Math.atan2(this.vy || 0, this.vx || 1)) * -1);
@@ -2256,7 +2318,7 @@
             this.angularVel *= Math.exp(-1.6 * dt);
 
             // Swept substepping prevents fast throws from tunneling through whales, walls, or rocks
-            const totalSpd = Math.hypot(this.vx, this.vy);
+            const totalSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             const maxStep = Math.max(6.0, (this.radius || MINI_MINE_BASE_RADIUS) * 0.55);
             const subSteps = Math.max(1, Math.min(8, Math.ceil((totalSpd * dt) / maxStep)));
             const subDt = dt / subSteps;
@@ -2285,7 +2347,7 @@
                 }
             }
 
-            const spd = Math.hypot(this.vx, this.vy);
+            const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             this.syncFloorDepth();
 
             if (spd <= ITEM_STOP_SPEED && !this.hasRecessedProng) {
@@ -2313,7 +2375,7 @@
                 this.angularVel *= Math.exp(-2.8 * safeDt);
 
                 // Substepped solid physics while armed so the activated mine NEVER clips into whales, walls, rocks, tusks, or other mines
-                const spd = Math.hypot(this.vx, this.vy);
+                const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                 const maxStep = Math.max(8.0, (this.radius || MINI_MINE_BASE_RADIUS) * 0.70);
                 const subSteps = Math.max(1, Math.min(4, Math.ceil((spd * safeDt) / maxStep)));
                 const subDt = safeDt / subSteps;
@@ -2462,7 +2524,7 @@
             for (let i = 0; i < whale.nodes.length - 1; i++) {
                 const a = whale.nodes[i];
                 const b = whale.nodes[i + 1];
-                if (a && b) sum += Math.hypot(b.x - a.x, b.y - a.y);
+                if (a && b) sum += Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
             }
             if (sum > 10) return sum;
         }
@@ -2955,7 +3017,7 @@
 
         resetChain(ax, ay, dirX = 1, dirY = 0, chainLength = this.totalLength) {
             this.setChainLength(chainLength);
-            const len = Math.hypot(dirX, dirY) || 1;
+            const len = Math.sqrt(dirX * dirX + dirY * dirY) || 1;
             const ux = dirX / len;
             const uy = dirY / len;
             const sLen = this.segmentLength;
@@ -2988,7 +3050,7 @@
                     const bB = c.bodyB;
                     const dx = bB.position.x - bA.position.x;
                     const dy = bB.position.y - bA.position.y;
-                    const dist = Math.hypot(dx, dy);
+                    const dist = Math.sqrt(dx * dx + dy * dy);
                     if (dist < 1e-6) continue;
                     const wSum = bA.inverseMass + bB.inverseMass;
                     if (wSum <= 0) continue;
@@ -3020,10 +3082,17 @@
             for (let i = 1; i < bLen; i++) {
                 const b = bodies[i];
                 const r = b.circleRadius;
-                if (b.position.x < r) b.position.x = r;
-                else if (b.position.x > arenaW - r) b.position.x = arenaW - r;
-                if (b.position.y < r) b.position.y = r;
-                else if (b.position.y > arenaH - r) b.position.y = arenaH - r;
+                if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+                    if (clampPointToCircularArena(b.position.x, b.position.y, 0, 0, r, 0.0, arenaW, arenaH)) {
+                        b.position.x = _circularArenaHitScratch.x;
+                        b.position.y = _circularArenaHitScratch.y;
+                    }
+                } else {
+                    if (b.position.x < r) b.position.x = r;
+                    else if (b.position.x > arenaW - r) b.position.x = arenaW - r;
+                    if (b.position.y < r) b.position.y = r;
+                    else if (b.position.y > arenaH - r) b.position.y = arenaH - r;
+                }
 
                 if (optObstacles && optObstacles.length > 0) {
                     for (let o = 0; o < optObstacles.length; o++) {
@@ -3042,7 +3111,7 @@
                         if (dx > hitR || dx < -hitR) continue;
                         const dy = b.position.y - obs.y;
                         if (dy > hitR || dy < -hitR) continue;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d > 0.001 && d < hitR) {
                             const push = (hitR - d) / d;
                             b.position.x += dx * push;
@@ -3073,7 +3142,7 @@
                                 if (dx > hitR || dx < -hitR) continue;
                                 const dy = b.position.y - nd.y;
                                 if (dy > hitR || dy < -hitR) continue;
-                                const d = Math.hypot(dx, dy);
+                                const d = Math.sqrt(dx * dx + dy * dy);
                                 if (d > 0.001 && d < hitR) {
                                     const push = (hitR - d) / d;
                                     b.position.x += dx * push;
@@ -3086,7 +3155,7 @@
                             if (dx > hitR || dx < -hitR) continue;
                             const dy = b.position.y - ent.y;
                             if (dy > hitR || dy < -hitR) continue;
-                            const d = Math.hypot(dx, dy);
+                            const d = Math.sqrt(dx * dx + dy * dy);
                             if (d > 0.001 && d < hitR) {
                                 const push = (hitR - d) / d;
                                 b.position.x += dx * push;
@@ -3178,7 +3247,7 @@
             const hBody = this.headBody;
             const hdx = hBody.position.x - ax;
             const hdy = hBody.position.y - ay;
-            const hDist = Math.hypot(hdx, hdy);
+            const hDist = Math.sqrt(hdx * hdx + hdy * hdy);
             const maxLen = this.totalLength * 1.02;
             if (hDist > maxLen && hDist > 1e-6) {
                 const scaleBack = maxLen / hDist;
@@ -3213,7 +3282,7 @@
         }
 
         getHeadSpeed() {
-            return Math.hypot(this.headBody.velocity.x, this.headBody.velocity.y);
+            return Math.sqrt((this.headBody.velocity.x) * (this.headBody.velocity.x) + (this.headBody.velocity.y) * (this.headBody.velocity.y));
         }
 
         destroy() {
@@ -3242,7 +3311,7 @@
             const h = item.chain.headBody.position;
             const dx = h.x - a.x;
             const dy = h.y - a.y;
-            const len = Math.hypot(dx, dy);
+            const len = Math.sqrt(dx * dx + dy * dy);
             out.rootX = a.x;
             out.rootY = a.y;
             out.tipX = h.x;
@@ -3599,6 +3668,7 @@
         applyDurabilityDamage(amount) {
             if (this.isBroken || !(amount > 0)) return false;
             this.durability = Math.max(0, this.durability - amount);
+            this._syncWearProfile();
             if (this.durability <= 0) {
                 this.breakWeapon();
                 return true;
@@ -3610,7 +3680,12 @@
             if (this.isBroken) return;
             this.isBroken = true;
             this.durability = 0;
+            this._syncWearProfile();
             this.clearSlice();
+            this._emitShatterSparks(14);
+            if (typeof sfx !== 'undefined' && sfx && typeof sfx.playMetalRipAt === 'function') {
+                sfx.playMetalRipAt(this.x, this.y);
+            }
             if (this.carrier) {
                 this.drop((this.carrier.vx || 0) * -0.25, (this.carrier.vy || 0) * -0.25);
             }
@@ -4023,7 +4098,7 @@
             const gy = Number.isFinite(this.y) ? this.y : 0;
             const rx = hitX - gx;
             const ry = hitY - gy;
-            const rLen = Math.hypot(rx, ry);
+            const rLen = Math.sqrt(rx * rx + ry * ry);
             const tau = rx * pushNy - ry * pushNx;
             const minTau = Math.max(8, rLen * 0.22);
             // Latch contact polarity for the entire duration of sustained contact so the weapon
@@ -4250,7 +4325,7 @@
                         && c.weaponCursorWorldY !== null && c.weaponCursorWorldY !== undefined) {
                         const gdx = c.weaponCursorWorldX - flipPos.x;
                         const gdy = c.weaponCursorWorldY - flipPos.y;
-                        const gDist = Math.hypot(gdx, gdy);
+                        const gDist = Math.sqrt(gdx * gdx + gdy * gdy);
                         // Smooth radial fade around the weapon grip (12px -> 44px) stops helicopter-spin jitter
                         if (gDist > 12.0) {
                             const fRaw = Math.max(0.0, Math.min(1.0, (gDist - 12.0) / 32.0));
@@ -4408,7 +4483,7 @@
             const tipDy = this.tipY - this.prevTipY;
             this.tipVx = tipDx / safeDt;
             this.tipVy = tipDy / safeDt;
-            this.tipSpeed = Math.hypot(this.tipVx, this.tipVy);
+            this.tipSpeed = Math.sqrt((this.tipVx) * (this.tipVx) + (this.tipVy) * (this.tipVy));
             this._updateSliceState(safeDt);
 
             // Rigid-weapon inertia feedback (Sword < Trident/Javelin < Axe < Mace/Flail):
@@ -4441,7 +4516,7 @@
                         const maxLinDv = (this.isAxe ? 180 : 120) * safeDt;
                         let dvx = pullFx * (linBase / whaleDensity) * safeDt;
                         let dvy = pullFy * (linBase / whaleDensity) * safeDt;
-                        const dvMag = Math.hypot(dvx, dvy);
+                        const dvMag = Math.sqrt(dvx * dvx + dvy * dvy);
                         if (dvMag > maxLinDv && dvMag > 1e-6) {
                             const s = maxLinDv / dvMag;
                             dvx *= s;
@@ -4633,7 +4708,7 @@
             const angVel = effSwingVel * 0.65 + armWorldVel * 0.55 + effBodySpinVel * 0.75;
             const dx = head.position.x - flipPos.x;
             const dy = head.position.y - flipPos.y;
-            const dLen = Math.hypot(dx, dy) || 1;
+            const dLen = Math.sqrt(dx * dx + dy * dy) || 1;
             const rx = dx / dLen;
             const ry = dy / dLen;
             const tx = -ry;
@@ -4680,7 +4755,7 @@
                 const cVy = c.vy || 0;
                 const rdx = head.position.x - flipPos.x;
                 const rdy = head.position.y - flipPos.y;
-                const rLen = Math.hypot(rdx, rdy) || 1;
+                const rLen = Math.sqrt(rdx * rdx + rdy * rdy) || 1;
                 const rux = rdx / rLen;
                 const ruy = rdy / rLen;
                 const tux = -ruy;
@@ -4709,7 +4784,7 @@
                     const maxLinDv = 260 * safeDt;
                     let dvx = pullFx * linScale * safeDt;
                     let dvy = pullFy * linScale * safeDt;
-                    const dvMag = Math.hypot(dvx, dvy);
+                    const dvMag = Math.sqrt(dvx * dvx + dvy * dvy);
                     if (dvMag > maxLinDv && dvMag > 1e-6) {
                         const s = maxLinDv / dvMag;
                         dvx *= s;
@@ -4805,7 +4880,7 @@
 
             this.tipX = head.position.x;
             this.tipY = head.position.y;
-            this.tipSpeed = Math.hypot(head.velocity.x, head.velocity.y);
+            this.tipSpeed = Math.sqrt((head.velocity.x) * (head.velocity.x) + (head.velocity.y) * (head.velocity.y));
         }
 
         update(dt) {
@@ -4891,7 +4966,7 @@
             this.hasPenetratedArmor = false;
             const ok = super.launch();
             if (ok && this.state === 'projectile') {
-                this.lastThrowSpeed = Math.hypot(this.vx, this.vy);
+                this.lastThrowSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                 this.lastThrowForce = this.lastThrowSpeed * (this.effectiveMass || this.baseMass || 1.0);
                 this.angle = Math.atan2(this.vy, this.vx);
                 this.angularVel = 0; // flight aligned cleanly along ballistic trajectory
@@ -4923,7 +4998,7 @@
             this.vy *= drag;
             this.x += this.vx * safeDt;
             this.y += this.vy * safeDt;
-            const spd = Math.hypot(this.vx, this.vy);
+            const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             if (spd > 20) {
                 this.angle = Math.atan2(this.vy, this.vx);
             }
@@ -4982,13 +5057,13 @@
         bashMinStamina: 45.0,           // high stamina required to activate bash
         bashStaminaCost: 22.0,          // stamina spent when activating bash
         bashConcussDaze: 65.0,          // direct face hit daze (addDazeHit -> +52 daze, triggers dazed face + AI tone loss)
-        bashVsShieldStaminaDmg: 42.0,   // considerable stamina damage against opposing raised shield
+        bashVsShieldStaminaDmg: 0.0,    // taking hits on raised shield no longer depletes stamina
         bashVsShieldKnockback: 540.0,   // considerable knockback against opposing raised shield
         blockKnockbackMult: 0.40,       // raised shield reduces incoming knockback by 60%
         blastForceMult: 0.30,           // raised shield reduces directional blast force by 70%
         blastDazeMult: 0.25,            // raised shield reduces directional blast daze by 75%
-        blastStaminaBase: 26.0,         // stamina drain scaling for full close-range blast block
-        staminaDmgMin: { sword: 8, tusk: 8, axe: 18, mace: 34, projectile: 12 },
+        blastStaminaBase: 0.0,          // taking hits/blasts on raised shield no longer depletes stamina
+        staminaDmgMin: { sword: 8, tusk: 8, axe: 18, mace: 34, projectile: 12 }, // retained for shield durability scaling
         staminaDmgMax: { sword: 20, tusk: 20, axe: 38, mace: 68, projectile: 28 },
         turnMultiplier: 0.96,
         mobilityMultiplier: 0.95,
@@ -5052,6 +5127,7 @@
             this.maxDurability = SHIELD_CONFIG.maxDurability;
             this.durability = SHIELD_CONFIG.maxDurability;
             this.isBroken = false;
+            this._syncWearProfile();
             this.turnMultiplier = SHIELD_CONFIG.turnMultiplier;
             this.mobilityMultiplier = SHIELD_CONFIG.mobilityMultiplier;
             this.swingTorque = SHIELD_CONFIG.swingTorque;
@@ -5115,7 +5191,7 @@
             this.isRaised = true;
             this._wasRaised = true;
             if (!wasRaised && !this.isBashing && !this.isBroken && !this.isDead) {
-                const maxS = (whale && typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 100;
+                const maxS = (whale && typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 200;
                 const curS = (whale && typeof whale.stamina === 'number') ? whale.stamina : maxS;
                 if (curS >= maxS - 0.01) {
                     this.parryTimer = this.parryWindowSec;
@@ -5150,7 +5226,7 @@
             const inf = Boolean(whale.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
             if (inf) return true;
             if (whale.isStaminaExhausted) return false;
-            const maxS = (typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 100;
+            const maxS = (typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 200;
             const curS = (typeof whale.stamina === 'number') ? whale.stamina : maxS;
             return curS >= SHIELD_CONFIG.bashMinStamina;
         }
@@ -5191,10 +5267,34 @@
         }
 
         applyDurabilityDamage(amount) {
-            if (!(amount > 0)) return false;
-            // Shields are stamina-backed in Milestone 6; keep durability tracked without shattering
-            this.durability = Math.max(1, this.durability - amount * 0.25);
+            if (this.isBroken || !(amount > 0)) return false;
+            this.durability = Math.max(0, this.durability - amount);
+            this._syncWearProfile();
+            if (this.durability <= 0) {
+                this.breakShield();
+                return true;
+            }
             return false;
+        }
+
+        breakShield() {
+            if (this.isBroken) return;
+            this.isBroken = true;
+            this.durability = 0;
+            this._syncWearProfile();
+            if (this.isBashing) this.endBash();
+            this.onLowered();
+            this._emitShatterSparks(16);
+            if (typeof sfx !== 'undefined' && sfx && typeof sfx.playMetalRipAt === 'function') {
+                sfx.playMetalRipAt(this.x, this.y);
+            }
+            if (this.carrier) {
+                this.drop((this.carrier.vx || 0) * -0.25, (this.carrier.vy || 0) * -0.25);
+            }
+            this.isDead = true;
+            if (typeof GameEvents !== 'undefined') {
+                GameEvents.emit('shield:broken', { shield: this });
+            }
         }
 
         _isArmActiveForCarrier(whale) {
@@ -5237,7 +5337,7 @@
             const gy = useGripPivot ? this.gripY : (Number.isFinite(this.y) ? this.y : 0);
             const rx = hitX - gx;
             const ry = hitY - gy;
-            const rLen = Math.hypot(rx, ry);
+            const rLen = Math.sqrt(rx * rx + ry * ry);
             const tau = rx * pushNy - ry * pushNx;
             const minTau = Math.max(8, rLen * 0.22);
             const prevSign = this._wristLastTauSign || 0;
@@ -5530,7 +5630,7 @@
                 while (nextFaceAng < -Math.PI) nextFaceAng += Math.PI * 2;
                 nextFaceAng = this._clampShieldRearArc(c, bodyAng, nextFaceAng);
 
-                const flipReach = Math.hypot(flipX - sockX, flipY - sockY);
+                const flipReach = Math.sqrt((flipX - sockX) * (flipX - sockX) + (flipY - sockY) * (flipY - sockY));
                 const handleReachRatio = (SHIELD_CONFIG && typeof SHIELD_CONFIG.handleReachRatio === 'number')
                     ? SHIELD_CONFIG.handleReachRatio
                     : 0.20;
@@ -5567,7 +5667,104 @@
         }
     }
 
+    const ARMOR_CLUMP_CONFIG = {
+        maxHp: 100,
+        baseRadius: 24,
+        mass: 1.4
+    };
+
+    class ArmorClumpItem extends GrabbableItem {
+        constructor(x = 0, y = 0, armorHp = ARMOR_CLUMP_CONFIG.maxHp) {
+            const clampedHp = Math.max(0, Math.min(ARMOR_CLUMP_CONFIG.maxHp,
+                (typeof armorHp === 'number' && Number.isFinite(armorHp)) ? armorHp : ARMOR_CLUMP_CONFIG.maxHp));
+            super(x, y, {
+                category: 'armor_clump',
+                isArmorClump: true,
+                radius: ARMOR_CLUMP_CONFIG.baseRadius,
+                baseMass: ARMOR_CLUMP_CONFIG.mass
+            });
+            this.armorHp = clampedHp;
+            this.maxDurability = ARMOR_CLUMP_CONFIG.maxHp;
+            this.durability = clampedHp;
+            this.isBroken = (clampedHp <= 0);
+            this._syncWearProfile();
+            // Deterministic cluster of whale armor pieces for ground rendering
+            const baseSeed = this.wearSeed || Math.random();
+            this.clumpPieces = [
+                { ox: -10, oy: -6, rot: -0.45 + (baseSeed - 0.5) * 0.3, w: 22, h: 11, kind: 'shoulder' },
+                { ox: 10, oy: -5, rot: 0.52 + (baseSeed - 0.5) * 0.3, w: 20, h: 10, kind: 'plate' },
+                { ox: 0, oy: 7, rot: 0.12 + (baseSeed - 0.5) * 0.25, w: 24, h: 12, kind: 'chest' },
+                { ox: -13, oy: 7, rot: -1.1 + (baseSeed - 0.5) * 0.2, w: 14, h: 8, kind: 'flipper' },
+                { ox: 13, oy: 6, rot: 1.05 + (baseSeed - 0.5) * 0.2, w: 14, h: 8, kind: 'flipper' }
+            ];
+        }
+
+        applyDurabilityDamage(amount) {
+            if (this.isBroken || !(amount > 0)) return false;
+            this.durability = Math.max(0, this.durability - amount);
+            this.armorHp = this.durability;
+            this._syncWearProfile();
+            if (this.durability <= 0) {
+                this.isBroken = true;
+                this._emitShatterSparks(12);
+                this.isDead = true;
+                if (typeof GameEvents !== 'undefined') {
+                    GameEvents.emit('armor:clump_shattered', { item: this });
+                }
+                return true;
+            }
+            return false;
+        }
+
+        grab(whale) {
+            if (!whale || whale.isDead || this.isDead || this.isBroken) return false;
+            const equipHp = Math.max(0, Math.min(ARMOR_CLUMP_CONFIG.maxHp, this.armorHp !== undefined ? this.armorHp : this.durability));
+            if (typeof whale.equipArmorClump === 'function') {
+                whale.equipArmorClump(equipHp);
+            } else {
+                const maxHp = ARMOR_CLUMP_CONFIG.maxHp;
+                const nodeLen = (whale.nodes && whale.nodes.length) ? whale.nodes.length : 0;
+                if (!Array.isArray(whale.segmentArmor)) whale.segmentArmor = [];
+                whale.segmentArmor.length = nodeLen;
+                for (let i = 0; i < nodeLen; i++) {
+                    whale.segmentArmor[i] = { hp: equipHp, maxHp, wearRatio: 1 - equipHp / maxHp, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: false, bleedEmittedCount: 0 } };
+                }
+                whale.flipperArmor = {
+                    left: { hp: equipHp, maxHp, wearRatio: 1 - equipHp / maxHp, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: -1, bleedSpawned: false, bleedEmittedCount: 0 } },
+                    right: { hp: equipHp, maxHp, wearRatio: 1 - equipHp / maxHp, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: false, bleedEmittedCount: 0 } }
+                };
+                whale.hasArmor = equipHp > 0;
+                whale.isArmored = equipHp > 0;
+                whale.armor = equipHp;
+            }
+            if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') {
+                sfx.playClashAt(whale.x, whale.y);
+            }
+            this._emitShatterSparks(6);
+            this.isApproached = false;
+            this.isGrabCandidate = false;
+            this.promptAlpha = 0;
+            this.outlineAlpha = 0;
+            this.isDead = true;
+            if (typeof GameEvents !== 'undefined') {
+                GameEvents.emit('armor:equipped', { whale, hp: equipHp, item: this });
+            }
+            return true;
+        }
+
+        update(dt) {
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            super.update(safeDt);
+        }
+    }
+
     function spawnShield(x, y) { return spawnGrabbableItem('shield', x, y); }
+    function spawnArmorClump(x, y, hp) {
+        const list = _getItemsArray();
+        const item = new ArmorClumpItem(x, y, hp);
+        if (list) list.push(item);
+        return item;
+    }
 
     function spawnSword(x, y) { return spawnGrabbableItem('sword', x, y); }
     function spawnAxe(x, y) { return spawnGrabbableItem('axe', x, y); }
@@ -5624,6 +5821,178 @@
         description: '60% whale length, stamina-backed block, ink deflection, bash disarm & 120ms parry',
         create: (x, y) => new ShieldItem(x, y)
     });
+    registerGrabbableItemType({
+        id: 'armor_clump',
+        label: 'Armor Clump',
+        category: 'armor_clump',
+        isArmorClump: true,
+        scalesWithLevel: false,
+        mass: ARMOR_CLUMP_CONFIG.mass,
+        description: 'Equips 0-100 HP forged armor onto every body segment and both flippers',
+        create: (x, y) => new ArmorClumpItem(x, y, ARMOR_CLUMP_CONFIG.maxHp)
+    });
+
+    // Shared zero-allocation progressive wear-and-tear renderer (scratches, dents, cracks)
+    function _drawEquipmentWearGfx(targetG, cx, cy, dirX, dirY, normX, normY, halfLen, halfW, wearRatio, seed, dk) {
+        if (!(wearRatio > 0.12)) return;
+        const s = (typeof seed === 'number' && Number.isFinite(seed)) ? seed : 0.37;
+        const len = Math.max(6, halfLen);
+        const wid = Math.max(3, halfW);
+
+        // Tier 1: Fine surface scratches (> 0.12 wear)
+        const scAlpha = Math.min(0.85, 0.28 + (wearRatio - 0.12) * 0.85);
+        const scCount = Math.min(5, Math.floor((wearRatio - 0.12) * 7) + 1);
+        targetG.lineStyle(Math.max(0.85, Math.min(1.4, wid * 0.14)), _darkenHex(0x0f172a, dk), scAlpha);
+        for (let i = 0; i < scCount; i++) {
+            const p = Math.sin((s + i * 1.73) * 19.37);
+            const q = Math.cos((s + i * 2.41) * 13.11);
+            const sx = cx + dirX * (p * len * 0.65) + normX * (q * wid * 0.55);
+            const sy = cy + dirY * (p * len * 0.65) + normY * (q * wid * 0.55);
+            const scL = Math.max(3.5, wid * (0.55 + Math.abs(q) * 0.5));
+            const slX = dirX * 0.65 + normX * (i % 2 === 0 ? 0.76 : -0.76);
+            const slY = dirY * 0.65 + normY * (i % 2 === 0 ? 0.76 : -0.76);
+            targetG.moveTo(sx - slX * scL * 0.5, sy - slY * scL * 0.5);
+            targetG.lineTo(sx + slX * scL * 0.5, sy + slY * scL * 0.5);
+        }
+
+        // Tier 2: Concave impact dents (> 0.35 wear)
+        if (wearRatio > 0.35) {
+            const dentCount = Math.min(3, Math.floor((wearRatio - 0.35) * 5) + 1);
+            const dentAlpha = Math.min(0.72, 0.32 + (wearRatio - 0.35) * 0.7);
+            targetG.lineStyle(0);
+            targetG.beginFill(_darkenHex(0x1e293b, dk), dentAlpha);
+            for (let d = 0; d < dentCount; d++) {
+                const dp = Math.cos((s + d * 3.17) * 11.43);
+                const dq = Math.sin((s + d * 1.91) * 17.89);
+                const dx = cx + dirX * (dp * len * 0.55) + normX * (dq * wid * 0.42);
+                const dy = cy + dirY * (dp * len * 0.55) + normY * (dq * wid * 0.42);
+                targetG.drawCircle(dx, dy, Math.max(1.8, Math.min(wid * 0.42, 4.2)));
+            }
+            targetG.endFill();
+        }
+
+        // Tier 3: Jagged structural fracture cracks (> 0.60 wear)
+        if (wearRatio > 0.60) {
+            const crackAlpha = Math.min(0.95, 0.62 + (wearRatio - 0.60) * 0.85);
+            const crackW = (wearRatio > 0.82) ? 1.85 : 1.35;
+            const cracks = (wearRatio > 0.82) ? 2 : 1;
+            targetG.lineStyle(crackW, _darkenHex(0x020617, dk), crackAlpha);
+            for (let c = 0; c < cracks; c++) {
+                const cp = (c === 0) ? Math.sin(s * 23.1) * 0.35 : -Math.cos(s * 17.7) * 0.42;
+                const kx = cx + dirX * (cp * len * 0.7);
+                const ky = cy + dirY * (cp * len * 0.7);
+                targetG.moveTo(kx - normX * wid * 0.85, ky - normY * wid * 0.85);
+                targetG.lineTo(kx + dirX * (wid * 0.35) - normX * wid * 0.25, ky + dirY * (wid * 0.35) - normY * wid * 0.25);
+                targetG.lineTo(kx - dirX * (wid * 0.25) + normX * wid * 0.30, ky - dirY * (wid * 0.25) + normY * wid * 0.30);
+                targetG.lineTo(kx + normX * wid * 0.85, ky + normY * wid * 0.85);
+            }
+        }
+    }
+
+    // Shared zero-allocation squid ink decal renderer for weapons, shields & armor clumps
+    function _drawEquipmentInkSplotchGfx(targetG, slot, ax, ay, fx, fy, nx, ny, radius, dk) {
+        if (!slot || !slot.active) return;
+        const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
+            ? Math.max(0, Math.min(1.0, slot.dissolveTimer / _ITEM_INK_DISSOLVE_DURATION))
+            : 0.0;
+        const fadeAlpha = 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP);
+        if (fadeAlpha <= 0.01) return;
+        const slideEase = dissolveP * dissolveP;
+        const slideSign = slot.slideDir || 1;
+        const seed = slot.seed || 0;
+        const rotAng = slot.angleOffset || 0;
+        const cosR = Math.cos(rotAng), sinR = Math.sin(rotAng);
+        const r = Math.max(5.0, radius);
+        const baseScale = 0.88 + seed * 0.22;
+        const mainShrink = 1.0 - 0.62 * Math.pow(dissolveP, 1.3);
+        const satShrink = 1.0 - 0.86 * dissolveP;
+        const baseAx = -fx * (r * 0.85 * slideEase) + nx * (slideSign * r * 0.55 * slideEase);
+        const baseAy = -fy * (r * 0.85 * slideEase) + ny * (slideSign * r * 0.55 * slideEase);
+        const spec = _ITEM_INK_VARIANTS[(slot.variant | 0) % _ITEM_INK_VARIANTS.length];
+
+        targetG.lineStyle(0);
+        targetG.beginFill(_darkenHex(0x2e1065, dk), 0.44 * fadeAlpha);
+        for (let li = 0; li < spec.length; li++) {
+            const lb = spec[li];
+            const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+            const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+            const stretch = lb[3] ? (1.0 + slideEase * 0.7) : 1.0;
+            const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+            const px = ax + baseAx * stretch + fx * (la * r * baseScale) + nx * (ll * r * baseScale);
+            const py = ay + baseAy * stretch + fy * (la * r * baseScale) + ny * (ll * r * baseScale);
+            targetG.drawCircle(px, py, Math.max(0.8, lb[2] * r * baseScale * shrink * 1.12));
+        }
+        targetG.endFill();
+
+        targetG.beginFill(_darkenHex(0x060310, dk), 0.92 * fadeAlpha);
+        for (let li = 0; li < spec.length; li++) {
+            const lb = spec[li];
+            const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+            const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+            const stretch = lb[3] ? (1.0 + slideEase * 0.7) : 1.0;
+            const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+            const px = ax + baseAx * stretch + fx * (la * r * baseScale) + nx * (ll * r * baseScale);
+            const py = ay + baseAy * stretch + fy * (la * r * baseScale) + ny * (ll * r * baseScale);
+            targetG.drawCircle(px, py, Math.max(0.6, lb[2] * r * baseScale * shrink));
+        }
+        targetG.endFill();
+    }
+
+    function _renderArmorClumpPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha) {
+        const pieces = item.clumpPieces;
+        const wearRatio = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
+        const steelFill = _darkenHex(0x64748b, dk);
+        const steelLight = _darkenHex(0x94a3b8, dk);
+        const rimCol = _darkenHex(0x0f172a, dk);
+        const rivetCol = _darkenHex(0xe2e8f0, dk);
+        const baseRot = item.angle || 0;
+        const cosB = Math.cos(baseRot), sinB = Math.sin(baseRot);
+
+        if (pieces && pieces.length > 0) {
+            if (glowAlpha > 0.02) {
+                targetG.lineStyle(5.0, 0xffffff, glowAlpha);
+                targetG.drawCircle(ix, iy, (item.radius || ARMOR_CLUMP_CONFIG.baseRadius) * renderScale + 2.5);
+            }
+            for (let i = 0; i < pieces.length; i++) {
+                const p = pieces[i];
+                const px = ix + (p.ox * cosB - p.oy * sinB) * renderScale;
+                const py = iy + (p.ox * sinB + p.oy * cosB) * renderScale;
+                const ang = baseRot + p.rot;
+                const dx = Math.cos(ang), dy = Math.sin(ang);
+                const nx = -dy, ny = dx;
+                const hw = p.w * 0.5 * renderScale;
+                const hh = p.h * 0.5 * renderScale;
+                const poly = _acquirePoly();
+                poly.push(
+                    px - dx * hw + nx * (hh * 0.85), py - dy * hw + ny * (hh * 0.85),
+                    px + dx * (hw * 0.92) + nx * (hh * 1.05), py + dy * (hw * 0.92) + ny * (hh * 1.05),
+                    px + dx * hw - nx * (hh * 0.80), py + dy * hw - ny * (hh * 0.80),
+                    px - dx * (hw * 0.88) - nx * (hh * 1.0), py - dy * (hw * 0.88) - ny * (hh * 1.0)
+                );
+                targetG.lineStyle(1.8, rimCol, 1.0);
+                targetG.beginFill(i === 2 ? steelLight : steelFill, 1.0);
+                targetG.drawPolygon(poly);
+                targetG.endFill();
+
+                // Center ridge highlight & corner rivets
+                targetG.lineStyle(1.2, _darkenHex(0xcbd5e1, dk), 0.72);
+                targetG.moveTo(px - dx * hw * 0.65, py - dy * hw * 0.65);
+                targetG.lineTo(px + dx * hw * 0.65, py + dy * hw * 0.65);
+                targetG.lineStyle(0);
+                targetG.beginFill(rivetCol, 0.90);
+                targetG.drawCircle(px - dx * hw * 0.55 - nx * hh * 0.45, py - dy * hw * 0.55 - ny * hh * 0.45, Math.max(1.0, 1.3 * renderScale));
+                targetG.drawCircle(px + dx * hw * 0.55 + nx * hh * 0.45, py + dy * hw * 0.55 + ny * hh * 0.45, Math.max(1.0, 1.3 * renderScale));
+                targetG.endFill();
+            }
+        }
+        if (wearRatio > 0.12) {
+            _drawEquipmentWearGfx(targetG, ix, iy, cosB, sinB, -sinB, cosB, (item.radius || 22) * renderScale, (item.radius || 22) * 0.75 * renderScale, wearRatio, item.wearSeed, dk);
+        }
+        if (item.inkSlot && item.inkSlot.active) {
+            _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, ix, iy, cosB, sinB, -sinB, cosB, (item.radius || 22) * 0.75 * renderScale, dk);
+        }
+        if (elev > 1e9) return;
+    }
 
     function _renderShieldItemPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha) {
         const line = getShieldSegmentLine(item, _shieldLineScratch);
@@ -5767,6 +6136,16 @@
         targetG.drawCircle(bossX, bossY, Math.max(4.0, thick * 0.48));
         targetG.endFill();
 
+        // Progressive wear-and-tear (scratches, dents, cracks) reflecting remaining integrity
+        const shdWear = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
+        if (shdWear > 0.12) {
+            _drawEquipmentWearGfx(targetG, cx + nx * (thick * 0.25), cy + ny * (thick * 0.25), tx, ty, nx, ny, halfLen * 0.85, thick * 0.65, shdWear, item.wearSeed, dk);
+        }
+        // Squid ink decal on shield face
+        if (item.inkSlot && item.inkSlot.active) {
+            _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, cx + nx * (thick * 0.28 + curveBulge * 0.35), cy + ny * (thick * 0.28 + curveBulge * 0.35), tx, ty, nx, ny, Math.max(9, thick * 1.15), dk);
+        }
+
         // Suppress unused-var lint for offX/offY
         if (offX > 1e9 && offY > 1e9) return;
     }
@@ -5824,6 +6203,13 @@
             targetG.beginFill(_darkenHex(0x94a3b8, dk), 0.72);
             targetG.drawCircle(tx - hr * 0.28, ty - hr * 0.28, hr * 0.36);
             targetG.endFill();
+            const flailWear = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
+            if (flailWear > 0.12) {
+                _drawEquipmentWearGfx(targetG, tx, ty, ux, uy, nx, ny, hr * 0.75, hr * 0.75, flailWear, item.wearSeed, dk);
+            }
+            if (item.inkSlot && item.inkSlot.active) {
+                _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, tx, ty, ux, uy, nx, ny, hr * 0.95, dk);
+            }
             return;
         }
 
@@ -5863,6 +6249,13 @@
             targetG.lineStyle(2.2, _darkenHex(0xf59e0b, dk), 1.0);
             targetG.moveTo(guardPosX - nx * (bw * 2.0), guardPosY - ny * (bw * 2.0));
             targetG.lineTo(guardPosX + nx * (bw * 2.0), guardPosY + ny * (bw * 2.0));
+            const swordWear = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
+            if (swordWear > 0.12) {
+                _drawEquipmentWearGfx(targetG, rx + ux * (len * 0.54), ry + uy * (len * 0.54), ux, uy, nx, ny, len * 0.34, bw * 0.9, swordWear, item.wearSeed, dk);
+            }
+            if (item.inkSlot && item.inkSlot.active) {
+                _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, rx + ux * (len * 0.56), ry + uy * (len * 0.56), ux, uy, nx, ny, Math.max(7.5, bw * 1.45), dk);
+            }
             return;
         }
 
@@ -5898,6 +6291,13 @@
             );
             targetG.drawPolygon(ap);
             targetG.endFill();
+            const axeWear = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
+            if (axeWear > 0.12) {
+                _drawEquipmentWearGfx(targetG, headBaseX + ux * (bladeH * 0.65), headBaseY + uy * (bladeH * 0.65), ux, uy, nx, ny, bladeH * 0.75, bladeW * 0.78, axeWear, item.wearSeed, dk);
+            }
+            if (item.inkSlot && item.inkSlot.active) {
+                _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, headBaseX + ux * (bladeH * 0.65), headBaseY + uy * (bladeH * 0.65), ux, uy, nx, ny, Math.max(9.0, bladeW * 0.68), dk);
+            }
             return;
         }
 
@@ -5941,14 +6341,24 @@
             targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
             targetG.lineTo(forkX + nx * spread, forkY + ny * spread);
         }
+        const projWear = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
+        if (projWear > 0.12) {
+            _drawEquipmentWearGfx(targetG, rx + ux * (len * 0.62), ry + uy * (len * 0.62), ux, uy, nx, ny, len * 0.30, Math.max(4.0, sw * 1.4), projWear, item.wearSeed, dk);
+        }
+        if (item.inkSlot && item.inkSlot.active) {
+            _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, tx - ux * (hLen * 0.65), ty - uy * (hLen * 0.65), ux, uy, nx, ny, Math.max(7.0, hLen * 0.62), dk);
+        }
     }
 
     function tryPlayerGrabActiveItem(whale, inpOverride, requiredSide) {
         if (!whale || whale.isDead || whale.heldDodgeball) return false;
-        if (getFreeFlipperSide(whale) === null) return false;
-        if (typeof whale.hasUsableFlipper === 'function' && !whale.hasUsableFlipper()) return false;
         const cand = selectGrabbableCandidate(whale, _getItemsArray(), inpOverride);
         if (!cand) return false;
+        if (cand.isArmorClump) {
+            return cand.grab(whale);
+        }
+        if (getFreeFlipperSide(whale) === null) return false;
+        if (typeof whale.hasUsableFlipper === 'function' && !whale.hasUsableFlipper()) return false;
         const targetSide = getClosestFreeFlipperForItem(whale, cand);
         if (!targetSide) return false;
         if (requiredSide === 'left' || requiredSide === 'right') {
@@ -6055,7 +6465,7 @@
                 const dx = item.x - p.x;
                 const dy = item.y - p.y;
                 const aR = approachRange + (item.radius || MINI_MINE_BASE_RADIUS);
-                item.isApproached = (dx <= aR && dx >= -aR && dy <= aR && dy >= -aR && Math.hypot(dx, dy) <= aR);
+                item.isApproached = (dx <= aR && dx >= -aR && dy <= aR && dy >= -aR && Math.sqrt(dx * dx + dy * dy) <= aR);
                 item.isGrabCandidate = (item === activeCand);
                 item.promptFlipperSide = (item === activeCand) ? getClosestFreeFlipperForItem(p, item) : null;
             } else {
@@ -6108,7 +6518,7 @@
             const midY = (y1 + y2) * 0.5;
             const dx = x2 - x1;
             const dy = y2 - y1;
-            const segLen = Math.hypot(dx, dy) || 0.001;
+            const segLen = Math.sqrt(dx * dx + dy * dy) || 0.001;
             const ux = dx / segLen;
             const uy = dy / segLen;
             const nx = -uy;
@@ -6137,7 +6547,7 @@
             const midY = (y1 + y2) * 0.5;
             const dx = x2 - x1;
             const dy = y2 - y1;
-            const segLen = Math.hypot(dx, dy) || 0.001;
+            const segLen = Math.sqrt(dx * dx + dy * dy) || 0.001;
             const ux = dx / segLen;
             const uy = dy / segLen;
             const nx = -uy;
@@ -6567,6 +6977,15 @@
                 continue;
             }
 
+            if (item.isArmorClump) {
+                _renderArmorClumpPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha);
+                if (typeof targetG.lineStyle === 'function') targetG.lineStyle(0);
+                if (item.promptAlpha > 0.02) {
+                    _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha, item.promptFlipperSide);
+                }
+                continue;
+            }
+
             // 1. Basic crisp white whole-silhouette outline when close (no glow, no halos, no motes)
             if (glowAlpha > 0.02) {
                 const outlineCol = 0xffffff;
@@ -6603,7 +7022,7 @@
 
             // 2b. Dodgeball-parity Motion Blur Afterimages & Curved Trail FX (fast throws + high-charge holds)
             if (item.state === 'projectile') {
-                const spd = Math.hypot(item.vx || 0, item.vy || 0);
+                const spd = Math.sqrt((item.vx || 0) * (item.vx || 0) + (item.vy || 0) * (item.vy || 0));
                 if (spd >= 420) {
                     const dirX = item.vx / spd;
                     const dirY = item.vy / spd;
@@ -6924,6 +7343,9 @@
         SHIELD_CONFIG,
         ShieldItem,
         spawnShield,
-        getShieldSegmentLine
+        getShieldSegmentLine,
+        ARMOR_CLUMP_CONFIG,
+        ArmorClumpItem,
+        spawnArmorClump
     };
 }));

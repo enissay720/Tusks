@@ -130,7 +130,8 @@
             }
 
             // 2. Water viscosity / momentum damping on buoy
-            const drag = Math.pow(0.88, dt * 60);
+            const d60 = dt * 60;
+            const drag = Math.pow(0.88, d60);
             this.vx *= drag;
             this.vy *= drag;
             this.x += this.vx * dt;
@@ -140,7 +141,7 @@
             // 3. Chain Anchor Physics & Restoring Tether
             const dx = this.x - this.anchorX;
             const dy = this.y - this.anchorY;
-            const dist = Math.hypot(dx, dy);
+            const dist = Math.sqrt(dx * dx + dy * dy);
 
             if (dist > 0.0001) {
                 const ndx = dx / dist;
@@ -180,7 +181,7 @@
             }
 
             // 3. Seabed friction & momentum damping on heavy anchor
-            const anchorDrag = Math.pow(0.68, dt * 60);
+            const anchorDrag = Math.pow(0.68, d60);
             this.anchorVx *= anchorDrag;
             this.anchorVy *= anchorDrag;
             this.anchorX += this.anchorVx * dt;
@@ -205,7 +206,7 @@
             this.chainLinks[this.chainLinkCount - 1].y = shackleY;
 
             // Intermediate links Verlet update with water drag & gentle ambient current sway
-            const linkDrag = Math.pow(0.86, dt * 60);
+            const linkDrag = Math.pow(0.86, d60);
             for (let i = 1; i < this.chainLinkCount - 1; i++) {
                 const link = this.chainLinks[i];
                 const sway = Math.sin(this.currentTimer * 1.6 + i * 0.85) * 8.0 * dt;
@@ -375,6 +376,7 @@
     }
 
     function spawnAmbientNavalMines(count = 5) {
+        if (typeof currentMode !== 'undefined' && currentMode === 'ARENA') return;
         if (typeof navalMines === 'undefined') navalMines = [];
         const arena = (typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400;
         const pad = 380;

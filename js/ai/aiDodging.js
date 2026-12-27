@@ -20,7 +20,7 @@ var AIDodging = {
 
         var dx = bot.x - threat.x;
         var dy = bot.y - threat.y;
-        var d = Math.hypot(dx, dy);
+        var d = Math.sqrt(dx * dx + dy * dy);
 
         var maxDetectionDist = options.maxDetectionDist || 440;
         if (d > maxDetectionDist || d < 1) return null;
@@ -57,7 +57,7 @@ var AIDodging = {
         // Compute estimated time to impact (seconds)
         var timeToImpact = 0;
         if (isDashing) {
-            var threatSpeed = Math.max(550, Math.hypot(tvx, tvy));
+            var threatSpeed = Math.max(550, Math.sqrt(tvx * tvx + tvy * tvy));
             timeToImpact = d / threatSpeed;
         } else if (isWindingUp) {
             var remainingWindup = threat.dashWindupTimer;
@@ -117,8 +117,8 @@ var AIDodging = {
         for (var i = 0; i < candObs.length; i++) {
             var obs = candObs[i];
             var obsR = (obs.radius || Math.max(obs.width || 0, obs.height || 0) * 0.5) + 60;
-            if (Math.hypot(pLeftX - obs.x, pLeftY - obs.y) < obsR) scoreLeft -= 400;
-            if (Math.hypot(pRightX - obs.x, pRightY - obs.y) < obsR) scoreRight -= 400;
+            if (Math.sqrt((pLeftX - obs.x) * (pLeftX - obs.x) + (pLeftY - obs.y) * (pLeftY - obs.y)) < obsR) scoreLeft -= 400;
+            if (Math.sqrt((pRightX - obs.x) * (pRightX - obs.x) + (pRightY - obs.y) * (pRightY - obs.y)) < obsR) scoreRight -= 400;
         }
 
         // Alignment bonus (turn toward the angle closest to current heading to minimize spin delay)
@@ -194,8 +194,8 @@ var AIDodging = {
         var tvy = (threat && typeof threat.vy === 'number') ? threat.vy : 0;
         var prevVx = bot._aiLastThreatVx || 0;
         var prevVy = bot._aiLastThreatVy || 0;
-        var prevSpd = Math.hypot(prevVx, prevVy);
-        var curSpd = Math.hypot(tvx, tvy);
+        var prevSpd = Math.sqrt(prevVx * prevVx + prevVy * prevVy);
+        var curSpd = Math.sqrt(tvx * tvx + tvy * tvy);
         var velFlipped = false;
         if (prevSpd > 80 && curSpd > 80) {
             var dot = (prevVx * tvx + prevVy * tvy) / (prevSpd * curSpd);
@@ -330,14 +330,14 @@ var AIDodging = {
                 // Lateral dodge projection
                 var latX = bot.x + dodgeDx * 220;
                 var latY = bot.y + dodgeDy * 220;
-                var distLat = Math.hypot(latX - tuskTipX, latY - tuskTipY);
+                var distLat = Math.sqrt((latX - tuskTipX) * (latX - tuskTipX) + (latY - tuskTipY) * (latY - tuskTipY));
 
                 // Backward dash projection
                 var backDirX = -Math.cos(bot.angle || 0);
                 var backDirY = -Math.sin(bot.angle || 0);
                 var backX = bot.x + backDirX * 220;
                 var backY = bot.y + backDirY * 220;
-                var distBack = Math.hypot(backX - tuskTipX, backY - tuskTipY);
+                var distBack = Math.sqrt((backX - tuskTipX) * (backX - tuskTipX) + (backY - tuskTipY) * (backY - tuskTipY));
 
                 // Check wall and obstacle clearances for backwards dash
                 var margin = 180;
@@ -348,7 +348,7 @@ var AIDodging = {
                 for (var o = 0; o < candObs.length; o++) {
                     var obs = candObs[o];
                     var safeR = (obs.radius || 50) + 40;
-                    if (Math.hypot(backX - obs.x, backY - obs.y) < safeR) {
+                    if (Math.sqrt((backX - obs.x) * (backX - obs.x) + (backY - obs.y) * (backY - obs.y)) < safeR) {
                         backClearObs = false;
                         break;
                     }

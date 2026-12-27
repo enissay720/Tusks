@@ -56,7 +56,7 @@ function isDodgeballStationary(ball) {
     if (typeof ball.isStationary === 'boolean') return ball.isStationary;
     if (ball.state === 'CARRIED' || ball.state === 'FIRED') return false;
     const threshold = (typeof DODGEBALL_STATIONARY_SPEED_THRESHOLD !== 'undefined') ? DODGEBALL_STATIONARY_SPEED_THRESHOLD : 40;
-    return Math.hypot(ball.vx || 0, ball.vy || 0) <= threshold;
+    return Math.sqrt((ball.vx || 0) * (ball.vx || 0) + (ball.vy || 0) * (ball.vy || 0)) <= threshold;
 }
 
 // Static cross-hatch seam paths matching playground rubber dodgeball sketch (media_1794082630053_81171b4e.png)
@@ -76,7 +76,7 @@ var DODGEBALL_SEAMS = Object.freeze([
 function isWhaleFastEnoughToDamage(whale) {
     if (!whale || whale.isDead) return false;
     if (whale.isDashing || whale.isRetracting || whale.isRmbDashing || whale.isBoosting || whale.isRetroBoosting) return true;
-    const spd = Math.hypot(whale.vx || 0, whale.vy || 0);
+    const spd = Math.sqrt((whale.vx || 0) * (whale.vx || 0) + (whale.vy || 0) * (whale.vy || 0));
     const threshold = (typeof sliceSpeedThresholdSetting !== 'undefined' ? sliceSpeedThresholdSetting : 220) *
                       (typeof globalBaseSpeed !== 'undefined' ? globalBaseSpeed : 1.0);
     return spd >= threshold;
@@ -111,7 +111,7 @@ function canWhaleCatchDodgeball(whale, ball) {
     const rootY = tusk.rootY;
     const dx = ball.x - rootX;
     const dy = ball.y - rootY;
-    const dist = Math.hypot(dx, dy);
+    const dist = Math.sqrt(dx * dx + dy * dy);
     if (dist > 0.001) {
         const dotFacing = Math.cos(whale.angle) * (dx / dist) + Math.sin(whale.angle) * (dy / dist);
         if (dotFacing < 0.70) {
@@ -120,7 +120,7 @@ function canWhaleCatchDodgeball(whale, ball) {
     }
 
     const ballRad = ball.radius || DODGEBALL_BASE_RADIUS;
-    const dTip = Math.hypot(ball.x - tusk.tipX, ball.y - tusk.tipY);
+    const dTip = Math.sqrt((ball.x - tusk.tipX) * (ball.x - tusk.tipX) + (ball.y - tusk.tipY) * (ball.y - tusk.tipY));
     const dSeg = distToSegment(ball.x, ball.y, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY);
 
     // Check if ball is near an arena wall or is neutral:
@@ -162,7 +162,7 @@ function canWhaleCatchDodgeball(whale, ball) {
 
     // B. Check if speed requirement is circumvented:
     // "circumvented if the ball itself is moving and is in the possessed state"
-    const ballSpeed = Math.hypot(ball.vx || 0, ball.vy || 0);
+    const ballSpeed = Math.sqrt((ball.vx || 0) * (ball.vx || 0) + (ball.vy || 0) * (ball.vy || 0));
     const isBallMoving = ballSpeed > 35;
     const isBallPossessed = (ball.team !== 0) || (ball.state === 'FIRED');
 
@@ -178,7 +178,7 @@ function distToSegment(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1;
     const dy = y2 - y1;
     const lenSq = dx * dx + dy * dy;
-    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    if (lenSq === 0) return Math.sqrt((px - x1) * (px - x1) + (py - y1) * (py - y1));
     let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
     t = Math.max(0, Math.min(1, t));
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
@@ -207,7 +207,7 @@ function _computeDodgeballRegionImpulse(whale, impX, impY, hitInfoOrX, hitY, hit
     const res = _DB_IMPULSE_RESULT_SCRATCH;
     res.x = impX;
     res.y = impY;
-    res.mag = Math.hypot(impX, impY);
+    res.mag = Math.sqrt(impX * impX + impY * impY);
     res.hitNodeIndex = -1;
     res.hitX = 0;
     res.hitY = 0;
@@ -327,7 +327,7 @@ function _computeDodgeballRegionImpulse(whale, impX, impY, hitInfoOrX, hitY, hit
  */
 function applyDodgeballImpulse(whale, bvx, bvy, bSpeed, hitInfoOrX, hitY, hitNodeIndex, isTusk) {
     if (!whale) return { x: 0, y: 0, mag: 0 };
-    const spd = (typeof bSpeed === 'number') ? bSpeed : Math.hypot(bvx || 0, bvy || 0);
+    const spd = (typeof bSpeed === 'number') ? bSpeed : Math.sqrt((bvx || 0) * (bvx || 0) + (bvy || 0) * (bvy || 0));
     const minSpeedThreshold = (typeof DODGEBALL_STATIONARY_SPEED_THRESHOLD !== 'undefined') ? DODGEBALL_STATIONARY_SPEED_THRESHOLD : 40;
     if (spd <= minSpeedThreshold) return { x: 0, y: 0, mag: 0 };
 
@@ -379,7 +379,7 @@ function applyDodgeballImpulse(whale, bvx, bvy, bSpeed, hitInfoOrX, hitY, hitNod
  */
 function trySpawnTuskBallScrapeFX(ball, whale, hitX, hitY, sprayAng, fxSpeed, spreadRad = 0.95, ballPreSpeed = undefined) {
     if (typeof spawnDodgeballScrapeFX !== 'function') return false;
-    const ballSpd = (ballPreSpeed !== undefined) ? ballPreSpeed : (ball ? Math.hypot(ball.vx || 0, ball.vy || 0) : 0);
+    const ballSpd = (ballPreSpeed !== undefined) ? ballPreSpeed : (ball ? Math.sqrt((ball.vx || 0) * (ball.vx || 0) + (ball.vy || 0) * (ball.vy || 0)) : 0);
     const ballHasMotion = (ballSpd > 45);
     const whaleIsDashing = Boolean(whale && (whale.isDashing || whale.isRetracting || whale.isBoosting));
     if (!ballHasMotion && !whaleIsDashing) return false;
@@ -398,7 +398,7 @@ function trySpawnTuskBallScrapeFX(ball, whale, hitX, hitY, sprayAng, fxSpeed, sp
  * Knock an idle/neutral dodgeball away from a carrier whale without applying forward impulse to the whale.
  */
 function knockIdleDodgeball(idleBall, carrier, dirX, dirY, originX, originY, sepDist, sfxX, sfxY, isBallToBall = false) {
-    const preIdleSpd = idleBall ? Math.hypot(idleBall.vx || 0, idleBall.vy || 0) : 0;
+    const preIdleSpd = idleBall ? Math.sqrt((idleBall.vx || 0) * (idleBall.vx || 0) + (idleBall.vy || 0) * (idleBall.vy || 0)) : 0;
     let nx = dirX;
     let ny = dirY;
     if (carrier) {
@@ -413,7 +413,7 @@ function knockIdleDodgeball(idleBall, carrier, dirX, dirY, originX, originY, sep
     idleBall.x = originX + nx * sepDist;
     idleBall.y = originY + ny * sepDist;
 
-    const cSpd = carrier ? Math.hypot(carrier.vx || 0, carrier.vy || 0) : 0;
+    const cSpd = carrier ? Math.sqrt((carrier.vx || 0) * (carrier.vx || 0) + (carrier.vy || 0) * (carrier.vy || 0)) : 0;
     const knockSpeed = Math.max(520, Math.min(1000, 360 + cSpd * 1.25));
 
     idleBall.vx = nx * knockSpeed;

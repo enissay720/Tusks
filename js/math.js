@@ -327,8 +327,78 @@ function computeFloorDepthVisuals(floorDepth, out) {
     return dst;
 }
 
+// Shared zero-allocation circular Arena boundary helper
+const _circularArenaHitScratch = {
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    nx: 0,
+    ny: 0,
+    hitX: 0,
+    hitY: 0,
+    dist: 0,
+    maxR: 0
+};
+
+function isCircularArenaMode() {
+    return (typeof currentMode !== 'undefined' && currentMode === 'ARENA');
+}
+
+function getCircularArenaBounds(arenaW, arenaH, pad = 0) {
+    const w = (arenaW !== undefined) ? arenaW : ((typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 2400));
+    const h = (arenaH !== undefined) ? arenaH : ((typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 2400));
+    _circularArenaHitScratch.dist = Math.min(w, h) * 0.5;
+    _circularArenaHitScratch.maxR = Math.max(10, _circularArenaHitScratch.dist - pad);
+    _circularArenaHitScratch.x = w * 0.5;
+    _circularArenaHitScratch.y = h * 0.5;
+    return _circularArenaHitScratch;
+}
+
+function clampPointToCircularArena(x, y, vx, vy, pad, restitution, arenaW, arenaH, out = _circularArenaHitScratch) {
+    const w = (arenaW !== undefined) ? arenaW : ((typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 2400));
+    const h = (arenaH !== undefined) ? arenaH : ((typeof ARENA_HEIGHT !== 'undefined') ? ARENA_HEIGHT : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 2400));
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const outerR = Math.min(w, h) * 0.5;
+    const maxR = Math.max(10, outerR - (pad || 0));
+    const dx = x - cx;
+    const dy = y - cy;
+    const dSq = dx * dx + dy * dy;
+    if (dSq <= maxR * maxR) return false;
+
+    const d = Math.sqrt(dSq) || 0.0001;
+    const ux = dx / d; // outward unit vector
+    const uy = dy / d;
+    const nx = -ux;    // inward wall normal
+    const ny = -uy;
+    const rest = (restitution !== undefined) ? restitution : 0.5;
+    let nvx = vx || 0;
+    let nvy = vy || 0;
+    const dot = nvx * nx + nvy * ny;
+    if (dot < 0) {
+        nvx -= (1.0 + rest) * dot * nx;
+        nvy -= (1.0 + rest) * dot * ny;
+    }
+
+    out.x = cx + ux * maxR;
+    out.y = cy + uy * maxR;
+    out.vx = nvx;
+    out.vy = nvy;
+    out.nx = nx;
+    out.ny = ny;
+    out.hitX = cx + ux * outerR;
+    out.hitY = cy + uy * outerR;
+    out.dist = d;
+    out.maxR = maxR;
+    return true;
+}
+
 if (typeof window !== 'undefined') {
     window.FLOOR_DEPTH_GROUND = FLOOR_DEPTH_GROUND;
+    window.isCircularArenaMode = isCircularArenaMode;
+    window.getCircularArenaBounds = getCircularArenaBounds;
+    window.clampPointToCircularArena = clampPointToCircularArena;
     window.FLOOR_DEPTH_MAX = FLOOR_DEPTH_MAX;
     window.clampFloorDepth = clampFloorDepth;
     window.floorDepthToRatio = floorDepthToRatio;
@@ -377,4 +447,8 @@ if (typeof globalThis !== 'undefined') {
     globalThis._rayIntersectOBB = rayIntersectOBB;
     globalThis.rayIntersectSegment = rayIntersectSegment;
     globalThis._rayIntersectSegment = rayIntersectSegment;
+    globalThis.isCircularArenaMode = isCircularArenaMode;
+    globalThis.getCircularArenaBounds = getCircularArenaBounds;
+    globalThis.clampPointToCircularArena = clampPointToCircularArena;
+    globalThis._circularArenaHitScratch = _circularArenaHitScratch;
 }

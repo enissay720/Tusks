@@ -364,6 +364,14 @@
                 const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2)
                     || (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1 && Boolean(ent.gibProfile || ent.backGibProfile));
                 const hasInk = Boolean(ent._hasActiveInk && ent.inkedSegments && ent.inkedSegments.length > 0);
+                let hasSegArmor = false;
+                if (Array.isArray(ent.segmentArmor) && ent.segmentArmor.length > 0) {
+                    const maxArm = Math.min(count, ent.segmentArmor.length);
+                    for (let ai = 0; ai < maxArm; ai++) {
+                        if (ent.segmentArmor[ai] && ent.segmentArmor[ai].hp > 0) { hasSegArmor = true; break; }
+                    }
+                }
+                let hasFlipArmor = Boolean(ent.flipperArmor && ((ent.flipperArmor.left && ent.flipperArmor.left.hp > 0) || (ent.flipperArmor.right && ent.flipperArmor.right.hp > 0)));
                 let hasSegDmgOrRegrow = false;
                 if (ent.nodes) {
                     const maxCheck = Math.min(count, ent.nodes.length);
@@ -379,7 +387,7 @@
                         }
                     }
                 }
-                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk || hasSegDmgOrRegrow);
+                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk || hasSegDmgOrRegrow || hasSegArmor || hasFlipArmor);
                 if (!needsBodyGfx) {
                     if (gfx._hasBodyFxContent) {
                         gfx.clear();
@@ -605,6 +613,11 @@
                             }
                         }
                     }
+                }
+
+                // Per-segment Forged Armor Plates, Progressive Wear-and-Tear & Inked Decals
+                if (hasSegArmor) {
+                    this._drawSegmentArmorGfx(gfx, ent, workNodes, tangents, count);
                 }
 
                 // Per-segment Squid Ink Splotches & 1s Slide-off / Dissolve Animation
@@ -1102,7 +1115,7 @@
 
                 if (ng.tuskDecalGfx) ng.tuskDecalGfx.visible = false;
                 if (ng.tuskFlashSprite) ng.tuskFlashSprite.visible = false;
-                if (ent.isMothership) {
+                if (ent.isMothership || ent.hasTusk === false || !(tuskLen > 0)) {
                     ng.tusk.visible = false;
                     return;
                 }
@@ -1335,7 +1348,7 @@
                 const keepCosmetics = !isRagdoll || (typeof ragdollKeepCosmeticsEnabled === 'undefined' || ragdollKeepCosmeticsEnabled);
                 const head = workNodes[0], n1 = workNodes[1] || head;
                 const baseWidth = ent.baseWidth || 28;
-                const tuskLen = ent.tuskLength || 42;
+                const tuskLen = (ent.hasTusk === false) ? 0 : (ent.tuskLength || 42);
                 const headAng = (isRagdoll && tangents[0]) ? Math.atan2(tangents[0].ty, tangents[0].tx) : (ent.angle || 0);
                 const cosA = Math.cos(headAng), sinA = Math.sin(headAng);
                 const hPerpX = -sinA, hPerpY = cosA;
@@ -1425,11 +1438,15 @@
                 const _frSt = ent.flippers ? ent.flippers.right : null;
                 const _flInk = ent.inkedFlippers ? ent.inkedFlippers.left : null;
                 const _frInk = ent.inkedFlippers ? ent.inkedFlippers.right : null;
+                const _flArm = ent.flipperArmor ? ent.flipperArmor.left : null;
+                const _frArm = ent.flipperArmor ? ent.flipperArmor.right : null;
                 const hasFlipperStateFx = Boolean(
                     (_flSt && (_flSt.severed || _flSt.hp < (_flSt.maxHp || 100) || _flSt.regrowAnim < 0.999 || _flSt.damageFlash > 0.01)) ||
                     (_frSt && (_frSt.severed || _frSt.hp < (_frSt.maxHp || 100) || _frSt.regrowAnim < 0.999 || _frSt.damageFlash > 0.01)) ||
                     (_flInk && _flInk.active) ||
-                    (_frInk && _frInk.active)
+                    (_frInk && _frInk.active) ||
+                    (_flArm && _flArm.hp > 0) ||
+                    (_frArm && _frArm.hp > 0)
                 );
                 const hasFxVector = Boolean(
                     ent.isMothership ||
@@ -2084,8 +2101,10 @@
                     const hasFlash = (typeof state.damageFlash === 'number' && state.damageFlash > 0.02);
                     const inkSlot = (ent.inkedFlippers) ? (isLeft ? ent.inkedFlippers.left : ent.inkedFlippers.right) : null;
                     const hasFlipInk = Boolean(inkSlot && inkSlot.active);
+                    const flipArmor = (ent.flipperArmor) ? (isLeft ? ent.flipperArmor.left : ent.flipperArmor.right) : null;
+                    const hasThisFlipArmor = Boolean(!isSevered && flipArmor && flipArmor.hp > 0);
 
-                    if (!isSevered && dmg <= 0.001 && growProg >= 0.999 && !hasFlash && !hasFlipInk) continue;
+                    if (!isSevered && dmg <= 0.001 && growProg >= 0.999 && !hasFlash && !hasFlipInk && !hasThisFlipArmor) continue;
 
                     const sideSign = isLeft ? -1 : 1;
                     const sockX = fNode.x + nxB * finLat * sideSign;
@@ -2201,6 +2220,42 @@
                         fx.endFill();
                     }
 
+                    // Flipper Forged Armor Plate, Wear-and-Tear & Inked Decal
+                    if (hasThisFlipArmor) {
+                        const aMax = flipArmor.maxHp || 100;
+                        const wear = Math.max(0, Math.min(1, 1 - flipArmor.hp / aMax));
+                        const aFlash = (typeof flipArmor.damageFlash === 'number' && flipArmor.damageFlash > 0.02);
+                        const p0x = sockX + axX * (effLen * 0.14);
+                        const p0y = sockY + axY * (effLen * 0.14);
+                        const p1x = sockX + axX * (effLen * 0.86);
+                        const p1y = sockY + axY * (effLen * 0.86);
+                        const fw0 = Math.max(4.5, fNode.radius * 0.34);
+                        const fw1 = Math.max(2.6, fNode.radius * 0.20);
+                        const fillHex = aFlash ? 0xe2e8f0 : _mixNum(0x64748b, 0x334155, wear * 0.65);
+                        fx.lineStyle(1.4, 0x0f172a, 0.96);
+                        fx.beginFill(fillHex, 0.95);
+                        fx.moveTo(p0x + perpX * fw0, p0y + perpY * fw0);
+                        fx.lineTo(p1x + perpX * fw1, p1y + perpY * fw1);
+                        fx.lineTo(p1x - perpX * fw1, p1y - perpY * fw1);
+                        fx.lineTo(p0x - perpX * fw0, p0y - perpY * fw0);
+                        fx.closePath();
+                        fx.endFill();
+                        // Ridge bevel
+                        fx.lineStyle(1.0, 0xcbd5e1, 0.62);
+                        fx.moveTo(p0x, p0y); fx.lineTo(p1x, p1y);
+                        // Wear-and-tear: scratches, dents, cracks
+                        if (wear > 0.12) {
+                            const midFX = (p0x + p1x) * 0.5;
+                            const midFY = (p0y + p1y) * 0.5;
+                            this._drawArmorWearGfx(fx, midFX, midFY, axX, axY, perpX, perpY, effLen * 0.30, fw0 * 0.85, wear, flipArmor.seed || 0.4);
+                        }
+                        // Flipper armor ink decal
+                        const faInk = flipArmor.inkSlot;
+                        if (faInk && faInk.active) {
+                            this._drawArmorInkSplotchGfx(fx, faInk, sockX + axX * (effLen * 0.48), sockY + axY * (effLen * 0.48), axX, axY, perpX, perpY, Math.max(5.5, effLen * 0.34));
+                        }
+                    }
+
                     // Per-flipper Squid Ink Splotch overlay (reuses _INK_SPLOTCH_VARIANTS & 1s dissolve)
                     if (hasFlipInk) {
                         const dissolveP = (inkSlot.holdTimer <= 0 && inkSlot.dissolveTimer > 0)
@@ -2274,6 +2329,137 @@
                 }
             }
 
+            _drawArmorWearGfx(gfx, cx, cy, fx, fy, nx, ny, halfLen, halfW, wearRatio, seed) {
+                if (!(wearRatio > 0.12)) return;
+                const s = (typeof seed === 'number' && Number.isFinite(seed)) ? seed : 0.41;
+                const scCount = Math.min(4, Math.floor((wearRatio - 0.12) * 6) + 1);
+                gfx.lineStyle(1.05, 0x0f172a, Math.min(0.88, 0.32 + wearRatio * 0.6));
+                for (let i = 0; i < scCount; i++) {
+                    const p = Math.sin((s + i * 1.91) * 17.3);
+                    const q = Math.cos((s + i * 2.53) * 13.7);
+                    const sx = cx + fx * (p * halfLen * 0.65) + nx * (q * halfW * 0.55);
+                    const sy = cy + fy * (p * halfLen * 0.65) + ny * (q * halfW * 0.55);
+                    const sl = Math.max(3.0, halfW * 0.55);
+                    const dx = fx * 0.64 + nx * (i % 2 === 0 ? 0.77 : -0.77);
+                    const dy = fy * 0.64 + ny * (i % 2 === 0 ? 0.77 : -0.77);
+                    gfx.moveTo(sx - dx * sl * 0.5, sy - dy * sl * 0.5);
+                    gfx.lineTo(sx + dx * sl * 0.5, sy + dy * sl * 0.5);
+                }
+                if (wearRatio > 0.35) {
+                    const dCount = Math.min(2, Math.floor((wearRatio - 0.35) * 4) + 1);
+                    gfx.lineStyle(0);
+                    gfx.beginFill(0x0f172a, Math.min(0.68, 0.28 + wearRatio * 0.4));
+                    for (let d = 0; d < dCount; d++) {
+                        const dp = Math.cos((s + d * 3.11) * 11.9);
+                        const dq = Math.sin((s + d * 2.13) * 15.1);
+                        gfx.drawCircle(cx + fx * (dp * halfLen * 0.5) + nx * (dq * halfW * 0.42), cy + fy * (dp * halfLen * 0.5) + ny * (dq * halfW * 0.42), Math.max(1.8, Math.min(halfW * 0.36, 3.8)));
+                    }
+                    gfx.endFill();
+                }
+                if (wearRatio > 0.60) {
+                    gfx.lineStyle(wearRatio > 0.82 ? 1.8 : 1.3, 0x020617, 0.94);
+                    const kx = cx + fx * (Math.sin(s * 21.3) * halfLen * 0.32);
+                    const ky = cy + fy * (Math.sin(s * 21.3) * halfLen * 0.32);
+                    gfx.moveTo(kx - nx * halfW * 0.78, ky - ny * halfW * 0.78);
+                    gfx.lineTo(kx + fx * (halfLen * 0.28) - nx * halfW * 0.18, ky + fy * (halfLen * 0.28) - ny * halfW * 0.18);
+                    gfx.lineTo(kx - fx * (halfLen * 0.22) + nx * halfW * 0.25, ky - fy * (halfLen * 0.22) + ny * halfW * 0.25);
+                    gfx.lineTo(kx + nx * halfW * 0.78, ky + ny * halfW * 0.78);
+                }
+            }
+
+            _drawArmorInkSplotchGfx(gfx, slot, ax, ay, fx, fy, nx, ny, r) {
+                if (!gfx || !slot || !slot.active) return;
+                const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
+                    ? Math.max(0, Math.min(1.0, slot.dissolveTimer / 1.0))
+                    : 0.0;
+                const fadeAlpha = 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP);
+                if (fadeAlpha <= 0.01) return;
+                const slideEase = dissolveP * dissolveP;
+                const slideSign = slot.slideDir || 1;
+                const seed = slot.seed || 0;
+                const rotAng = slot.angleOffset || 0;
+                const cosR = Math.cos(rotAng), sinR = Math.sin(rotAng);
+                const baseScale = 0.88 + seed * 0.22;
+                const mainShrink = 1.0 - 0.62 * Math.pow(dissolveP, 1.3);
+                const satShrink = 1.0 - 0.86 * dissolveP;
+                const baseAx = -fx * (r * 0.90 * slideEase) + nx * (slideSign * r * 0.56 * slideEase);
+                const baseAy = -fy * (r * 0.90 * slideEase) + ny * (slideSign * r * 0.56 * slideEase);
+                const spec = _INK_SPLOTCH_VARIANTS[(slot.variant | 0) % _INK_SPLOTCH_VARIANTS.length];
+
+                gfx.lineStyle(0);
+                gfx.beginFill(0x2e1065, 0.42 * fadeAlpha);
+                for (let li = 0; li < spec.length; li++) {
+                    const lb = spec[li];
+                    const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+                    const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+                    const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+                    gfx.drawCircle(ax + baseAx + fx * (la * r * baseScale) + nx * (ll * r * baseScale), ay + baseAy + fy * (la * r * baseScale) + ny * (ll * r * baseScale), Math.max(0.8, lb[2] * r * baseScale * shrink * 1.12));
+                }
+                gfx.endFill();
+
+                gfx.beginFill(0x060310, 0.92 * fadeAlpha);
+                for (let li = 0; li < spec.length; li++) {
+                    const lb = spec[li];
+                    const la = lb[0] * cosR - (lb[1] * slideSign) * sinR;
+                    const ll = lb[0] * sinR + (lb[1] * slideSign) * cosR;
+                    const shrink = lb[3] ? Math.max(0.05, satShrink) : mainShrink;
+                    gfx.drawCircle(ax + baseAx + fx * (la * r * baseScale) + nx * (ll * r * baseScale), ay + baseAy + fy * (la * r * baseScale) + ny * (ll * r * baseScale), Math.max(0.6, lb[2] * r * baseScale * shrink));
+                }
+                gfx.endFill();
+            }
+
+            _drawSegmentArmorGfx(gfx, ent, workNodes, tangents, count) {
+                const segArm = ent.segmentArmor;
+                if (!gfx || !Array.isArray(segArm) || segArm.length === 0) return;
+                const maxSeg = Math.min(count, segArm.length);
+                for (let i = 0; i < maxSeg; i++) {
+                    const arm = segArm[i];
+                    if (!arm || !(arm.hp > 0)) continue;
+                    const node = workNodes[i];
+                    const tNode = tangents[i] || tangents[0];
+                    if (!node || !tNode) continue;
+
+                    const fx = tNode.tx, fy = tNode.ty;
+                    const nx = -fy, ny = fx;
+                    const r = node.radius || 14;
+                    const maxHp = arm.maxHp || 100;
+                    const wear = Math.max(0, Math.min(1, 1 - arm.hp / maxHp));
+                    const aFlash = (typeof arm.damageFlash === 'number' && arm.damageFlash > 0.02);
+                    const plateW = r * 0.96;
+                    const plateL = Math.max(5.5, r * 0.44);
+                    const plateCol = aFlash ? 0xe2e8f0 : _mixNum(0x64748b, 0x334155, wear * 0.62);
+
+                    gfx.lineStyle(1.6, 0x0f172a, 0.96);
+                    gfx.beginFill(plateCol, 0.93);
+                    gfx.moveTo(node.x + fx * plateL + nx * plateW, node.y + fy * plateL + ny * plateW);
+                    gfx.lineTo(node.x + fx * (plateL * 0.72) - nx * plateW, node.y + fy * (plateL * 0.72) - ny * plateW);
+                    gfx.lineTo(node.x - fx * plateL - nx * (plateW * 0.92), node.y - fy * plateL - ny * (plateW * 0.92));
+                    gfx.lineTo(node.x - fx * (plateL * 0.78) + nx * (plateW * 0.92), node.y - fy * (plateL * 0.78) + ny * (plateW * 0.92));
+                    gfx.closePath();
+                    gfx.endFill();
+
+                    // Metallic dorsal highlight ridge & side rivets
+                    gfx.lineStyle(1.2, 0xcbd5e1, 0.68);
+                    gfx.moveTo(node.x - nx * (plateW * 0.72), node.y - ny * (plateW * 0.72));
+                    gfx.lineTo(node.x + nx * (plateW * 0.72), node.y + ny * (plateW * 0.72));
+                    gfx.lineStyle(0);
+                    gfx.beginFill(0xe2e8f0, 0.92);
+                    gfx.drawCircle(node.x + nx * (plateW * 0.76), node.y + ny * (plateW * 0.76), Math.max(1.2, r * 0.10));
+                    gfx.drawCircle(node.x - nx * (plateW * 0.76), node.y - ny * (plateW * 0.76), Math.max(1.2, r * 0.10));
+                    gfx.endFill();
+
+                    // Progressive wear-and-tear: scratches, dents, cracks
+                    if (wear > 0.12) {
+                        this._drawArmorWearGfx(gfx, node.x, node.y, fx, fy, nx, ny, plateL, plateW * 0.9, wear, arm.seed || (i * 0.27));
+                    }
+
+                    // Inked decal on this armor segment
+                    if (arm.inkSlot && arm.inkSlot.active) {
+                        this._drawArmorInkSplotchGfx(gfx, arm.inkSlot, node.x, node.y, fx, fy, nx, ny, Math.max(7.0, r * 0.78));
+                    }
+                }
+            }
+
             _drawHeadInkOverlayGfx(fx, slot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth) {
                 if (!fx || !slot || !slot.active) return;
                 const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
@@ -2315,6 +2501,9 @@
         Cls.prototype._drawCapeAndTailBandGfx = _DetailsExt.prototype._drawCapeAndTailBandGfx;
         Cls.prototype._syncAllWhaleDetails = _DetailsExt.prototype._syncAllWhaleDetails;
         Cls.prototype._drawHeadInkOverlayGfx = _DetailsExt.prototype._drawHeadInkOverlayGfx;
+        Cls.prototype._drawArmorWearGfx = _DetailsExt.prototype._drawArmorWearGfx;
+        Cls.prototype._drawArmorInkSplotchGfx = _DetailsExt.prototype._drawArmorInkSplotchGfx;
+        Cls.prototype._drawSegmentArmorGfx = _DetailsExt.prototype._drawSegmentArmorGfx;
         Cls.prototype._drawBodyDamageAndRegrowGfx = _DetailsExt.prototype._drawBodyDamageAndRegrowGfx;
         Cls.prototype._drawFlipperDamageStumpsAndRegrowGfx = _DetailsExt.prototype._drawFlipperDamageStumpsAndRegrowGfx;
     }

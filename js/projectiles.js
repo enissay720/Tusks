@@ -71,7 +71,7 @@ class ProjectileManager {
      */
     checkThrownWeaponCollisions(proj, aliveWhales, count, obstacles) {
         if (!proj || proj.isDead || proj.state !== 'projectile') return;
-        const speed = Math.hypot(proj.vx || 0, proj.vy || 0);
+        const speed = Math.sqrt((proj.vx || 0) * (proj.vx || 0) + (proj.vy || 0) * (proj.vy || 0));
         if (speed <= 40) {
             if (typeof proj.deactivate === 'function') proj.deactivate();
             return;
@@ -101,7 +101,7 @@ class ProjectileManager {
                     } else {
                         const dx = sx - obs.x;
                         const dy = sy - obs.y;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d < obsR && d > 0.001) {
                             hit = { nx: dx / d, ny: dy / d, overlap: obsR - d };
                         }
@@ -189,7 +189,7 @@ class ProjectileManager {
             // Milestone 6: 120 ms Shield Parry reflects projectile force & deals zero stamina damage
             if (hasShield && victimShield && (typeof victimShield.isParryActive === 'function' ? victimShield.isParryActive() : ((victimShield.parryTimer || 0) > 0))) {
                 const _pAng = victim.angle || 0;
-                const _inDotP = ((proj.x - victim.x) * Math.cos(_pAng) + (proj.y - victim.y) * Math.sin(_pAng)) / Math.max(1, Math.hypot(proj.x - victim.x, proj.y - victim.y));
+                const _inDotP = ((proj.x - victim.x) * Math.cos(_pAng) + (proj.y - victim.y) * Math.sin(_pAng)) / Math.max(1, Math.sqrt((proj.x - victim.x) * (proj.x - victim.x) + (proj.y - victim.y) * (proj.y - victim.y)));
                 if (_inDotP > -0.15) {
                     if (typeof victimShield.triggerParryGlow === 'function') victimShield.triggerParryGlow(1.0);
                     else victimShield.parryGlowTimer = 1.0;
@@ -213,12 +213,7 @@ class ProjectileManager {
             if (hasShield && victimShield && !hasEnoughForce) {
                 projBlockedByShield = true;
                 baseDmg *= (proj.shieldDamageMult || 0.55);
-                if (typeof victim.consumeStamina === 'function') {
-                    const pNorm = Math.max(0, Math.min(1, (speed - 250) / 850));
-                    const pStamMin = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.staminaDmgMin) ? SHIELD_CONFIG.staminaDmgMin.projectile : 12;
-                    const pStamMax = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.staminaDmgMax) ? SHIELD_CONFIG.staminaDmgMax.projectile : 28;
-                    victim.consumeStamina(pStamMin + (pStamMax - pStamMin) * pNorm);
-                }
+                // Taking hits on raised shields no longer depletes stamina
                 if (typeof victimShield.applyDurabilityDamage === 'function') {
                     victimShield.applyDurabilityDamage(baseDmg * (proj.shieldBreakMult || 0.6));
                 }
@@ -288,7 +283,7 @@ class ProjectileManager {
                 const obsRadius = obs.radius || 30;
                 const obsHalfW = (obs.width ? obs.width * 0.5 : obsRadius);
                 const obsHalfH = (obs.height ? obs.height * 0.5 : obsRadius);
-                const obsMaxDim = Math.max(obsRadius, Math.hypot(obsHalfW, obsHalfH));
+                const obsMaxDim = Math.max(obsRadius, Math.sqrt(obsHalfW * obsHalfW + obsHalfH * obsHalfH));
                 const obsBroadR = obsMaxDim + 36.0;
                 if (Math.abs(harpoon.x - obs.x) > obsBroadR && Math.abs(hTipX - obs.x) > obsBroadR) continue;
                 if (Math.abs(harpoon.y - obs.y) > obsBroadR && Math.abs(hTipY - obs.y) > obsBroadR) continue;
@@ -307,7 +302,7 @@ class ProjectileManager {
                     }
                 } else if (obs.x !== undefined && obs.y !== undefined) {
                     const r = (obs.radius || 30) + 8.0;
-                    const d = Math.hypot(hTipX - obs.x, hTipY - obs.y);
+                    const d = Math.sqrt((hTipX - obs.x) * (hTipX - obs.x) + (hTipY - obs.y) * (hTipY - obs.y));
                     if (d < r) {
                         const overlap = r - d;
                         const nx = (hTipX - obs.x) / (d || 1);
@@ -316,7 +311,7 @@ class ProjectileManager {
                     } else if (harpoon.state === 'FLYING' && harpoon.prevTipX !== undefined) {
                         const midX = (hTipX + harpoon.prevTipX) * 0.5;
                         const midY = (hTipY + harpoon.prevTipY) * 0.5;
-                        const midD = Math.hypot(midX - obs.x, midY - obs.y);
+                        const midD = Math.sqrt((midX - obs.x) * (midX - obs.x) + (midY - obs.y) * (midY - obs.y));
                         if (midD < r) {
                             const overlap = r - midD;
                             const nx = (midX - obs.x) / (midD || 1);
@@ -433,7 +428,7 @@ class ProjectileManager {
                             const scrapeX = obs.x + ((projX - obs.x) / distObs) * obsRadius;
                             const scrapeY = obs.y + ((projY - obs.y) / distObs) * obsRadius;
                             const hAngle = Math.atan2(harpoon.vy, harpoon.vx) || harpoon.angle;
-                            const hSpeed = Math.hypot(harpoon.vx, harpoon.vy) || harpoon.speed || 650;
+                            const hSpeed = Math.sqrt((harpoon.vx) * (harpoon.vx) + (harpoon.vy) * (harpoon.vy)) || harpoon.speed || 650;
                             const obsCol = obs.baseColor || obs.woodColor || obs.ironColor || obs.color || '#6b7280';
                             if (typeof spawnHarpoonScrapeFX === 'function') {
                                 spawnHarpoonScrapeFX(scrapeX, scrapeY, hAngle, obsCol, hSpeed);
@@ -464,7 +459,7 @@ class ProjectileManager {
                             const sn = fish.spine[s];
                             const d = (typeof distToSegment === 'function')
                                 ? distToSegment(sn.x, sn.y, hRootX, hRootY, hTipX, hTipY)
-                                : Math.hypot(hTipX - sn.x, hTipY - sn.y);
+                                : Math.sqrt((hTipX - sn.x) * (hTipX - sn.x) + (hTipY - sn.y) * (hTipY - sn.y));
                             if (d < (sn.radius || 6) + 14) {
                                 hit = true;
                                 cutIndex = Math.max(1, Math.min(fish.spine.length - 1, s));
@@ -472,7 +467,7 @@ class ProjectileManager {
                             }
                         }
                     } else {
-                        const d = Math.hypot(hTipX - fish.x, hTipY - fish.y);
+                        const d = Math.sqrt((hTipX - fish.x) * (hTipX - fish.x) + (hTipY - fish.y) * (hTipY - fish.y));
                         if (d < (fish.radius || 9) + 14) {
                             hit = true;
                         }
@@ -502,7 +497,7 @@ class ProjectileManager {
                     if (crab.x < fMinX - 32 || crab.x > fMaxX + 32 || crab.y < fMinY - 32 || crab.y > fMaxY + 32) continue;
                     const d = (typeof distToSegment === 'function')
                         ? distToSegment(crab.x, crab.y, hRootX, hRootY, hTipX, hTipY)
-                        : Math.hypot(hTipX - crab.x, hTipY - crab.y);
+                        : Math.sqrt((hTipX - crab.x) * (hTipX - crab.x) + (hTipY - crab.y) * (hTipY - crab.y));
                     if (d < (crab.radius || 18) + 14) {
                         crab.isDead = true;
                         if (typeof sliceCrabWithTusk === 'function') {
@@ -526,7 +521,7 @@ class ProjectileManager {
                     if (squid._bbMaxX < fMinX - 24 || squid._bbMinX > fMaxX + 24 || squid._bbMaxY < fMinY - 24 || squid._bbMinY > fMaxY + 24) continue;
                     const d = (typeof distToSegment === 'function')
                         ? distToSegment(squid.x, squid.y, hRootX, hRootY, hTipX, hTipY)
-                        : Math.hypot(hTipX - squid.x, hTipY - squid.y);
+                        : Math.sqrt((hTipX - squid.x) * (hTipX - squid.x) + (hTipY - squid.y) * (hTipY - squid.y));
                     if (d < (squid.radius || 16) + 14) {
                         if (typeof killSquidWithTusk === 'function') {
                             killSquidWithTusk(squid, harpoon.shooter || harpoon);
@@ -560,7 +555,7 @@ class ProjectileManager {
                         // TUSK DEFLECTION! Harpoon ricochets, shooter is dazed
                         const clashNormalX = -(tuskB.tipY - tuskB.rootY);
                         const clashNormalY = (tuskB.tipX - tuskB.rootX);
-                        const nLen = Math.hypot(clashNormalX, clashNormalY) || 1;
+                        const nLen = Math.sqrt(clashNormalX * clashNormalX + clashNormalY * clashNormalY) || 1;
                         const tuskColor = (other && typeof other.getTuskColor === 'function')
                             ? other.getTuskColor()
                             : (other && other.tuskColor ? other.tuskColor : (tuskB && tuskB.color ? tuskB.color : (other && other.isRobo ? '#9ca3af' : (other && other.isZombie ? '#d6d3d1' : '#ece3d4'))));
@@ -574,13 +569,13 @@ class ProjectileManager {
                         const d2 = (typeof distToSegment === 'function')
                             ? distToSegment(tuskB.tipX, tuskB.tipY, hRootX, hRootY, hTipX, hTipY)
                             : 999;
-                        const dTipToTip = Math.hypot(hTipX - tuskB.tipX, hTipY - tuskB.tipY);
+                        const dTipToTip = Math.sqrt((hTipX - tuskB.tipX) * (hTipX - tuskB.tipX) + (hTipY - tuskB.tipY) * (hTipY - tuskB.tipY));
                         const minTuskDist = Math.min(d2, dTipToTip);
                         if (minTuskDist <= 7.0) {
                             // Direct contact on tusk tip without crossing: Harpoon ricochets and falls down!
                             const clashNormalX = -(tuskB.tipY - tuskB.rootY);
                             const clashNormalY = (tuskB.tipX - tuskB.rootX);
-                            const nLen = Math.hypot(clashNormalX, clashNormalY) || 1;
+                            const nLen = Math.sqrt(clashNormalX * clashNormalX + clashNormalY * clashNormalY) || 1;
                             const tuskColor = (other && typeof other.getTuskColor === 'function')
                                 ? other.getTuskColor()
                                 : (other && other.tuskColor ? other.tuskColor : (tuskB && tuskB.color ? tuskB.color : (other && other.isRobo ? '#9ca3af' : (other && other.isZombie ? '#d6d3d1' : '#ece3d4'))));
@@ -596,7 +591,7 @@ class ProjectileManager {
                                 const scrapeX = (hTipX + tuskB.tipX) * 0.5;
                                 const scrapeY = (hTipY + tuskB.tipY) * 0.5;
                                 const hAngle = Math.atan2(harpoon.vy, harpoon.vx) || harpoon.angle;
-                                const hSpeed = Math.hypot(harpoon.vx, harpoon.vy) || harpoon.speed || 650;
+                                const hSpeed = Math.sqrt((harpoon.vx) * (harpoon.vx) + (harpoon.vy) * (harpoon.vy)) || harpoon.speed || 650;
                                 const tCol = (other && typeof other.getTuskColor === 'function')
                                     ? other.getTuskColor()
                                     : (other && other.tuskColor ? other.tuskColor : (tuskB && tuskB.color ? tuskB.color : (other && other.isRobo ? '#9ca3af' : (other && other.isZombie ? '#d6d3d1' : '#ece3d4'))));
@@ -639,7 +634,7 @@ class ProjectileManager {
 
                 // Tip penetration into node radius
                 const r = p1.radius || 12;
-                if (Math.hypot(hTipX - p1.x, hTipY - p1.y) <= r) {
+                if (Math.sqrt((hTipX - p1.x) * (hTipX - p1.x) + (hTipY - p1.y) * (hTipY - p1.y)) <= r) {
                     hitIndex = seg;
                     hitUb = 0;
                     break;
@@ -652,7 +647,7 @@ class ProjectileManager {
                     // Harpoon bounces harmlessly off invulnerable victim on actual physical contact
                     const normX = -(victim.y - harpoon.y);
                     const normY = (victim.x - harpoon.x);
-                    const nLen = Math.hypot(normX, normY) || 1;
+                    const nLen = Math.sqrt(normX * normX + normY * normY) || 1;
                     harpoon.deflect(normX / nLen, normY / nLen, hTipX, hTipY);
                     return;
                 }
@@ -666,14 +661,14 @@ class ProjectileManager {
                     harpoon.state = 'FLYING';
                     harpoon.vx *= 0.72;
                     harpoon.vy *= 0.72;
-                    harpoon.speed = Math.hypot(harpoon.vx, harpoon.vy);
+                    harpoon.speed = Math.sqrt((harpoon.vx) * (harpoon.vx) + (harpoon.vy) * (harpoon.vy));
                     if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
                     harpoon._piercedWhales.push(victim);
                     return;
                 }
 
                 const snoutPos = harpoon.getSnoutPosition();
-                const hitDist = Math.hypot(harpoon.x - snoutPos.x, harpoon.y - snoutPos.y);
+                const hitDist = Math.sqrt((harpoon.x - snoutPos.x) * (harpoon.x - snoutPos.x) + (harpoon.y - snoutPos.y) * (harpoon.y - snoutPos.y));
                 const isWithinFirst30Percent = (hitDist <= harpoon.maxRange * 0.30);
 
                 const cutIndex = hitIndex + 1;
@@ -709,7 +704,7 @@ class ProjectileManager {
                         harpoon.state = 'FLYING';
                         harpoon.vx *= 0.70;
                         harpoon.vy *= 0.70;
-                        harpoon.speed = Math.hypot(harpoon.vx, harpoon.vy);
+                        harpoon.speed = Math.sqrt((harpoon.vx) * (harpoon.vx) + (harpoon.vy) * (harpoon.vy));
                         if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
                         harpoon._piercedWhales.push(victim);
                     } else {
@@ -804,7 +799,7 @@ class ProjectileManager {
                         harpoon.state = 'FLYING';
                         harpoon.vx *= 0.70;
                         harpoon.vy *= 0.70;
-                        harpoon.speed = Math.hypot(harpoon.vx, harpoon.vy);
+                        harpoon.speed = Math.sqrt((harpoon.vx) * (harpoon.vx) + (harpoon.vy) * (harpoon.vy));
                         if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
                         harpoon._piercedWhales.push(victim);
                     } else {
@@ -913,7 +908,7 @@ class ProjectileManager {
                         harpoon.state = 'FLYING';
                         harpoon.vx *= 0.70;
                         harpoon.vy *= 0.70;
-                        harpoon.speed = Math.hypot(harpoon.vx, harpoon.vy);
+                        harpoon.speed = Math.sqrt((harpoon.vx) * (harpoon.vx) + (harpoon.vy) * (harpoon.vy));
                         if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
                         harpoon._piercedWhales.push(victim);
                     } else {

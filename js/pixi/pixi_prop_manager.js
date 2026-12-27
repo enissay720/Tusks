@@ -85,10 +85,9 @@
                 try {
                     this.propLightingFilter = new FilterClass();
                     if (this.propLightingFilter && this.propLightingFilter.filterArray && this.propLayer) {
-                        const normalMappingEnabled = (typeof propNormalMappingEnabled === 'undefined' || propNormalMappingEnabled);
-                        if (normalMappingEnabled) {
-                            this.propLayer.filters = this.propLightingFilter.filterArray;
-                        }
+                        // Static normal-map relief is baked into obstacle textures (zero per-frame FBO pass on propLayer).
+                        this.propLayer.filters = null;
+                        this.propLayer.filterArea = null;
                     }
                 } catch (e) {
                     this.propLightingFilter = null;
@@ -106,9 +105,16 @@
             this.shadowLayer = shadowLayer;
         }
 
-        _ensureObstacleTexture(obs) {
+        _ensureObstacleTexture(obs, normalMappingOn, reliefStrength) {
             if (!obs) return null;
-            if (obs.cachedTexture) return obs.cachedTexture;
+            const useNorm = (normalMappingOn !== undefined)
+                ? Boolean(normalMappingOn)
+                : (typeof propNormalMappingEnabled === 'undefined' || propNormalMappingEnabled);
+            const relief = (reliefStrength !== undefined)
+                ? reliefStrength
+                : ((typeof propLightingReliefStrength !== 'undefined') ? propLightingReliefStrength : 1.0);
+            const normKey = useNorm ? relief.toFixed(2) : 'off';
+            if (obs.cachedTexture && obs._cachedNormKey === normKey) return obs.cachedTexture;
             if (typeof PIXI === 'undefined' || !PIXI.Graphics) return null;
             const r = obs.cachedRadius || 85;
             const size = Math.ceil(r * 2);
@@ -126,9 +132,22 @@
                 const rt = PIXI.RenderTexture.create({ width: size, height: size, resolution: 1 });
                 const c = new PIXI.Container();
                 c.addChild(g);
+                if (useNorm && this.propLightingFilter && this.propLightingFilter.filterArray) {
+                    if (typeof this.propLightingFilter.update === 'function') {
+                        this.propLightingFilter.update(null, size, size, 0, relief);
+                    }
+                    c.filters = this.propLightingFilter.filterArray;
+                    if (PIXI.Rectangle) c.filterArea = new PIXI.Rectangle(0, 0, size, size);
+                }
                 this.app.renderer.render(c, { renderTexture: rt, clear: true });
+                c.filters = null;
+                c.filterArea = null;
                 c.destroy({ children: true });
+                if (obs.cachedTexture && typeof obs.cachedTexture.destroy === 'function') {
+                    obs.cachedTexture.destroy(true);
+                }
                 obs.cachedTexture = rt;
+                obs._cachedNormKey = normKey;
                 return rt;
             }
             return null;
@@ -205,6 +224,7 @@
                 this.app.renderer.render(g, { renderTexture: rt, clear: true });
                 g.destroy();
                 const sprite = new PIXI.Sprite(rt);
+                sprite.tint = 0xeaebef; // Matches static floorDepth ground tint (mix(1.0, [0.79, 0.81, 0.84], 0.40)) without a full-screen FBO
                 sprite.position.set(ch.x, ch.y);
                 targetLayer.addChild(sprite);
                 return sprite;
@@ -239,12 +259,21 @@
                 const arenaCenter = (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3000) * 0.5;
                 const dynamicOn = (typeof dynamicShadowsEnabled === 'undefined' || dynamicShadowsEnabled);
                 const gOpacity = (typeof globalShadowOpacity !== 'undefined' ? globalShadowOpacity : 0.45);
+                const normalMappingOn = (typeof propNormalMappingEnabled === 'undefined' || propNormalMappingEnabled);
+                const reliefStrength = (typeof propLightingReliefStrength !== 'undefined') ? propLightingReliefStrength : 1.0;
 
                 for (let i = 0; i < obstacles.length; i++) {
                     const obs = obstacles[i];
                     seenObs.add(obs);
 
-                    const obsTex = this._ensureObstacleTexture(obs);
+                    const prevTex = obs.cachedTexture;
+                    const obsTex = this._ensureObstacleTexture(obs, normalMappingOn, reliefStrength);
+                    if (obsTex && obsTex !== prevTex) {
+                        const existingBody = this.activeObsSprites.get(obs);
+                        if (existingBody && existingBody.texture !== undefined) existingBody.texture = obsTex;
+                        const existingShad = this.activeObsShadowSprites.get(obs);
+                        if (existingShad && existingShad.texture !== undefined) existingShad.texture = obsTex;
+                    }
 
                     const zH = (obs.zHeight !== undefined) ? obs.zHeight : 0.035;
                     const heightRatio = zH / 0.035;
@@ -254,7 +283,7 @@
                     let perspShiftY = 0;
                     const camDeltaX = obs.x - camCenterX;
                     const camDeltaY = obs.y - camCenterY;
-                    const distFromCam = Math.hypot(camDeltaX, camDeltaY);
+                    const distFromCam = Math.sqrt(camDeltaX * camDeltaX + camDeltaY * camDeltaY);
 
                     if (parallaxEnabled) {
                         perspShiftX = camDeltaX * zH;
@@ -294,7 +323,7 @@
                         // Total shadow projection displacement from obstacle root
                         const totalOffX = castOffX + perspShiftX;
                         const totalOffY = castOffY + perspShiftY;
-                        const projDist = Math.hypot(totalOffX, totalOffY);
+                        const projDist = Math.sqrt(totalOffX * totalOffX + totalOffY * totalOffY);
 
                         // Physical dimensions and rotation extents of the obstacle
                         const radius = obs.cachedRadius || 50;
@@ -447,49 +476,10 @@
                 }
             }
 
-            // 3. Update Prop Volumetric Lighting & Normal Mapping Filter
-            // Dynamic FBO Bypass: Only bind the filter when at least one obstacle body is visible on screen,
-            // bypassing an entire full-screen FBO allocation & 5-tap Sobel shader pass in open water.
-            if (this.propLightingFilter && this.propLayer) {
-                const normalMappingOn = (typeof propNormalMappingEnabled === 'undefined' || propNormalMappingEnabled);
-                const hasVisibleObstacles = (visibleObsCount > 0);
-                if (normalMappingOn && hasVisibleObstacles) {
-                    if (!this.propLayer.filters || this.propLayer.filters.length === 0) {
-                        this.propLayer.filters = this.propLightingFilter.filterArray;
-                    }
-                    if (!this._filterAreaRect && typeof PIXI !== 'undefined' && PIXI.Rectangle) {
-                        this._filterAreaRect = new PIXI.Rectangle(0, 0, 1920, 1080);
-                    }
-                    if (this._filterAreaRect && this.propLayer) {
-                        const pad = 16;
-                        const sW = width || 1920;
-                        const sH = height || 1080;
-                        const clampedL = Math.max(0, Math.floor(minObsScreenX) - pad);
-                        const clampedT = Math.max(0, Math.floor(minObsScreenY) - pad);
-                        const clampedR = Math.min(sW, Math.ceil(maxObsScreenX) + pad);
-                        const clampedB = Math.min(sH, Math.ceil(maxObsScreenY) + pad);
-
-                        if (clampedR > clampedL && clampedB > clampedT) {
-                            this._filterAreaRect.x = clampedL;
-                            this._filterAreaRect.y = clampedT;
-                            this._filterAreaRect.width = clampedR - clampedL;
-                            this._filterAreaRect.height = clampedB - clampedT;
-                            this.propLayer.filterArea = this._filterAreaRect;
-                        } else {
-                            // Visible obstacles are entirely off-screen in the padding margin
-                            this.propLayer.filters = null;
-                            this.propLayer.filterArea = null;
-                        }
-                    }
-                    const timeSec = (typeof performance !== 'undefined' && performance.now) ? performance.now() * 0.001 : Date.now() * 0.001;
-                    const relief = (typeof propLightingReliefStrength !== 'undefined') ? propLightingReliefStrength : 1.0;
-                    this.propLightingFilter.update(camera, width, height, timeSec, relief);
-                } else if (!hasVisibleObstacles || !normalMappingOn) {
-                    if (this.propLayer) {
-                        this.propLayer.filters = null;
-                        this.propLayer.filterArea = null;
-                    }
-                }
+            // 3. Static normal-map relief is baked once into each obstacle texture (zero per-frame FBO passes on propLayer).
+            if (this.propLayer && (this.propLayer.filters !== null || this.propLayer.filterArea !== null)) {
+                this.propLayer.filters = null;
+                this.propLayer.filterArea = null;
             }
         }
 
@@ -885,7 +875,7 @@
                             }
                             const dx = nx - px;
                             const dy = ny - py;
-                            const segLen = Math.hypot(dx, dy);
+                            const segLen = Math.sqrt(dx * dx + dy * dy);
                             const ang = Math.atan2(dy, dx);
                             const stemSp = entry.stems[n - 1];
                             if (stemSp) {

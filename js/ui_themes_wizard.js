@@ -11,13 +11,6 @@ if (selThemeEl) {
     });
 }
 
-const selWaterShaderEl = document.getElementById('selWaterShader');
-if (selWaterShaderEl) {
-    selWaterShaderEl.addEventListener('change', (e) => {
-        waterShader = e.target.value;
-    });
-}
-
 bindAdvSlider('slWaterShaderStrength', 'valWaterShaderStrength', v => waterShaderStrength = v, _fPct);
 bindAdvSlider('slWaterShaderSpeed', 'valWaterShaderSpeed', v => waterShaderSpeed = v, _fX1);
 bindAdvSlider('slWaterShaderScale', 'valWaterShaderScale', v => waterShaderScale = Math.round(v), _fPx);
@@ -28,12 +21,6 @@ if (pickerWaterColorEl) {
         waterShaderColor = e.target.value;
         const valEl = document.getElementById('valWaterShaderColor');
         if (valEl) valEl.innerText = e.target.value;
-    });
-}
-const cbWaterWarpEl = document.getElementById('cbWaterWarp');
-if (cbWaterWarpEl) {
-    cbWaterWarpEl.addEventListener('change', (e) => {
-        waterWarpEnabled = e.target.checked;
     });
 }
 bindAdvSlider('slWaterWarpStrength', 'valWaterWarpStrength', v => waterWarpStrength = v, _fPct);

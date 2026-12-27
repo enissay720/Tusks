@@ -136,7 +136,7 @@ function _sampleBiomeCoord(margin, usableSize, scale, offsetX, offsetY, maxTries
 }
 
 function getNaturalSquidCountForMapSize(arenaSize) {
-    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return 0;
+    if (typeof currentMode !== 'undefined' && (currentMode === 'DODGEBALL' || currentMode === 'ARENA')) return 0;
     const sz = arenaSize || (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 3400));
     if (sz >= 4200) return 3; // Large map (4800)
     if (sz >= 2800) return 2; // Medium map (3400)
@@ -150,7 +150,7 @@ function initEnvironment(arenaSize) {
     envInitialized = true;
     envInitializedMode = (typeof currentMode !== 'undefined') ? currentMode : 'FFA';
     envInitializedSize = arenaSize || (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (ARENA_SIZE || 3400));
-    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') {
+    if (typeof currentMode !== 'undefined' && (currentMode === 'DODGEBALL' || currentMode === 'ARENA')) {
         envDuneMarks = [];
         envPebbles = [];
         envStarfish = [];
@@ -159,6 +159,9 @@ function initEnvironment(arenaSize) {
         envFish = [];
         envCrabs = [];
         envSquids = [];
+        if (typeof squidRespawnQueue !== 'undefined' && Array.isArray(squidRespawnQueue)) {
+            squidRespawnQueue.length = 0;
+        }
         buildDecorChunks(envInitializedSize);
         return;
     }

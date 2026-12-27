@@ -244,7 +244,7 @@ Narwhal.prototype.update = function(dt) {
         if (hasTarget) {
             const dx = targetX - this.x;
             const dy = targetY - this.y;
-            const dist = Math.hypot(dx, dy);
+            const dist = Math.sqrt(dx * dx + dy * dy);
             if (dist > 1.0) {
                 const maxShift = 1.35;
                 const shift = Math.min(maxShift, dist * 0.02);
@@ -663,7 +663,7 @@ Narwhal.prototype.update = function(dt) {
                 this.vy += Math.sin(this.angle) * thrust * dt;
 
                 const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
-                const curSpd = Math.hypot(this.vx, this.vy);
+                const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                 if (curSpd > maxSpd) {
                     const s = maxSpd / curSpd;
                     this.vx *= s;
@@ -673,7 +673,7 @@ Narwhal.prototype.update = function(dt) {
                 this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
                 this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
                 this._staminaDrainedThisTick = true;
-                this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                 if (this.fuel <= 0) {
                     this.fuel = 0;
                     this.stamina = 0;
@@ -694,7 +694,7 @@ Narwhal.prototype.update = function(dt) {
                 const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
                 this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
                 this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
-                this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                 if (typeof this.syncStaminaExhaustion === 'function') this.syncStaminaExhaustion();
             }
         }
@@ -901,7 +901,7 @@ Narwhal.prototype.update = function(dt) {
                 // Allow the flipper to sweep 90 deg outward / 40 deg across before the body rotates
                 let _allowMouseTurn = true;
                 if (_weaponArmHeldDown) {
-                    const _mouseDist = Math.hypot(wx - this.x, wy - this.y);
+                    const _mouseDist = Math.sqrt((wx - this.x) * (wx - this.x) + (wy - this.y) * (wy - this.y));
                     const _minMouseDist = Math.max(24, (this.baseWidth || 28) * 1.50);
                     const _mouseRelAng = normalizeAngle(_mouseAimAng - this.angle);
                     _allowMouseTurn = (_mouseDist >= _minMouseDist && (_mouseRelAng < _minFreeArc || _mouseRelAng > _maxFreeArc));
@@ -1133,6 +1133,33 @@ Narwhal.prototype.update = function(dt) {
                     }
                 }
             }
+        } else if (!this.isPlayer && !this.isDead && !this.isNoAI && !this.isAiDazeLocked && (_leftMeleeWep || _rightMeleeWep || (equippedWeaponSlot && !equippedWeaponIsThrowable) || equippedShieldSlot)) {
+            // Preserve AI-driven active weapon/shield state and apply the same stamina drain gates as players
+            if (this.isWeaponActive && !this.isShieldRaised && typeof this.consumeStamina === 'function') {
+                let perSec = 0;
+                const lActive = Boolean(this.isLeftWeaponActive !== undefined ? this.isLeftWeaponActive : (equippedWeaponSlot === 'left'));
+                const rActive = Boolean(this.isRightWeaponActive !== undefined ? this.isRightWeaponActive : (equippedWeaponSlot === 'right'));
+                if (lActive && this.leftFlipperItem && _isMeleeWep(this.leftFlipperItem)) perSec += (Number(this.leftFlipperItem.staminaCostPerSec) || 0);
+                if (rActive && this.rightFlipperItem && this.rightFlipperItem !== this.leftFlipperItem && _isMeleeWep(this.rightFlipperItem)) perSec += (Number(this.rightFlipperItem.staminaCostPerSec) || 0);
+                if (perSec <= 0) perSec = (typeof this.getWeaponStaminaCost === 'function') ? this.getWeaponStaminaCost('perSec') : 0;
+                if (perSec > 0) {
+                    this.consumeStamina(perSec * dt);
+                    if (this.isStaminaExhausted) {
+                        this.isLeftWeaponActive = false;
+                        this.isRightWeaponActive = false;
+                        this.setActiveEquipmentAction(null);
+                    }
+                }
+            }
+            if (this.isShieldRaised && !this.isShieldBashing && typeof this.consumeStamina === 'function') {
+                const shdDrainPerSec = (typeof this.getShieldStaminaDrainPerSec === 'function') ? this.getShieldStaminaDrainPerSec() : 6.0;
+                if (shdDrainPerSec > 0) {
+                    this.consumeStamina(shdDrainPerSec * dt);
+                    if (this.isStaminaExhausted) {
+                        this.setActiveEquipmentAction(null);
+                    }
+                }
+            }
         } else if (typeof this.setActiveEquipmentAction === 'function') {
             this._prevWeaponHeldDown = false;
             this._prevShieldHeldDown = false;
@@ -1201,7 +1228,7 @@ Narwhal.prototype.update = function(dt) {
                 this.vy += Math.sin(this.angle) * thrust * dt;
 
                 const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
-                const curSpd = Math.hypot(this.vx, this.vy);
+                const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                 if (curSpd > maxSpd) {
                     const s = maxSpd / curSpd;
                     this.vx *= s;
@@ -1212,7 +1239,7 @@ Narwhal.prototype.update = function(dt) {
                     this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
                     this._staminaDrainedThisTick = true;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (this.fuel <= 0) {
                         this.fuel = 0;
                         this.stamina = 0;
@@ -1237,7 +1264,7 @@ Narwhal.prototype.update = function(dt) {
                     const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
                     this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (typeof this.syncStaminaExhaustion === 'function') this.syncStaminaExhaustion();
                 }
             }
@@ -1280,7 +1307,7 @@ Narwhal.prototype.update = function(dt) {
                     const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
                     this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (typeof this.syncStaminaExhaustion === 'function') this.syncStaminaExhaustion();
                 }
             } else {
@@ -1307,7 +1334,7 @@ Narwhal.prototype.update = function(dt) {
                     this.vy += Math.sin(this.angle) * thrust * dt;
 
                     const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
-                    const curSpd = Math.hypot(this.vx, this.vy);
+                    const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                     if (curSpd > maxSpd) {
                         const s = maxSpd / curSpd;
                         this.vx *= s;
@@ -1318,7 +1345,7 @@ Narwhal.prototype.update = function(dt) {
                         this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
                         this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
                         this._staminaDrainedThisTick = true;
-                        this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                        this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                         if (this.fuel <= 0) {
                             this.fuel = 0;
                             this.stamina = 0;
@@ -1343,7 +1370,7 @@ Narwhal.prototype.update = function(dt) {
                         const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
                         this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
                         this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
-                        this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                        this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                         if (typeof this.syncStaminaExhaustion === 'function') this.syncStaminaExhaustion();
                     }
                 }
@@ -1365,7 +1392,7 @@ Narwhal.prototype.update = function(dt) {
                 this.vy += Math.sin(this.angle) * thrust * dt;
 
                 const maxSpd = (typeof roboMaxBoostSpeed !== 'undefined' ? roboMaxBoostSpeed : 820);
-                const curSpd = Math.hypot(this.vx, this.vy);
+                const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                 if (curSpd > maxSpd) {
                     const s = maxSpd / curSpd;
                     this.vx *= s;
@@ -1376,7 +1403,7 @@ Narwhal.prototype.update = function(dt) {
                     this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
                     this._staminaDrainedThisTick = true;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (this.fuel <= 0) {
                         this.fuel = 0;
                         this.stamina = 0;
@@ -1408,7 +1435,7 @@ Narwhal.prototype.update = function(dt) {
                     this.fuel = Math.max(0, this.fuel - this.boostDrainRate * dt);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
                     this._staminaDrainedThisTick = true;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (this.fuel <= 0) {
                         this.fuel = 0;
                         this.stamina = 0;
@@ -1432,7 +1459,7 @@ Narwhal.prototype.update = function(dt) {
                     const regen = this.boostRechargeRate * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
                     this.fuel = Math.min(this.maxFuel, this.fuel + dt * regen);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (typeof this.syncStaminaExhaustion === 'function') this.syncStaminaExhaustion();
                 }
             }
@@ -1672,7 +1699,7 @@ Narwhal.prototype.update = function(dt) {
     if (siltDisturbanceEnabled && siltTriggerSharpTurn && dt > 0.0001 && !this.isDead) {
         const angleDelta = Math.abs(normalizeAngle(this.angle - (this.lastAngle !== undefined ? this.lastAngle : this.angle)));
         const angularSpeed = angleDelta / dt;
-        const curSpeed = Math.hypot(this.vx, this.vy);
+        const curSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
 
         if (angularSpeed >= (typeof siltTurnThreshold !== 'undefined' ? siltTurnThreshold : 3.6) && curSpeed > 80) {
             this.siltTurnAccum = (this.siltTurnAccum || 0) + dt;
@@ -1810,7 +1837,7 @@ Narwhal.prototype.update = function(dt) {
     const weaponMobilityMulti = (typeof this.getWeaponMobilityMultiplier === 'function') ? this.getWeaponMobilityMultiplier() : 1.0;
 
     const cruiseMaxSpeed = advCruiseSpeed * this.speedMulti * globalBaseSpeed * dynamicHealingMulti * factionAccelMulti * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti * weaponMobilityMulti;
-    const curSpeed = Math.hypot(this.vx, this.vy);
+    const curSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
     const forwardThrust = (this.isDashing ? (advDashThrust * factionDashMulti) : advSwimThrust) * this.speedMulti * globalBaseSpeed * dynamicHealingMulti * factionAccelMulti * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti * weaponMobilityMulti;
 
     const isPlayerRoboProtecting = Boolean(this.isPlayer && this.isRobo && this.isRoboProtecting);
@@ -1906,7 +1933,7 @@ Narwhal.prototype.update = function(dt) {
             if (swingAllow > 0.01) {
                 const dvSwingFwd = Math.max(0, this._pendingSwingFwd || 0) * integrityScale / mEff;
                 const dvSwingLat = (this._pendingSwingLat || 0) * integrityScale / mEff;
-                const dvSwingMag = Math.hypot(dvSwingFwd, dvSwingLat);
+                const dvSwingMag = Math.sqrt(dvSwingFwd * dvSwingFwd + dvSwingLat * dvSwingLat);
                 if (dvSwingMag > 0.001) {
                     const sc = Math.min(1.0, swingAllow / dvSwingMag);
                     this.vx += fx * (dvSwingFwd * sc) + rx * (dvSwingLat * sc);
@@ -2043,7 +2070,7 @@ Narwhal.prototype.update = function(dt) {
     }
 
     const absoluteSpeedCap = advSpeedCap * this.speedMulti * globalBaseSpeed * zombieSlowMulti * dazedSpeedMulti * dbChargeSpeedMulti * weaponMobilityMulti;
-    const postDragSpeed = Math.hypot(this.vx, this.vy);
+    const postDragSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
     if (postDragSpeed > absoluteSpeedCap) {
         this.vx = (this.vx / postDragSpeed) * absoluteSpeedCap;
         this.vy = (this.vy / postDragSpeed) * absoluteSpeedCap;
@@ -2075,10 +2102,20 @@ Narwhal.prototype.update = function(dt) {
     const boundPad = this.baseWidth + 5;
     const maxArenaX = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : ARENA_SIZE);
     const maxArenaY = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : ARENA_SIZE);
-    if (this.x < boundPad) { this.x = boundPad; this.vx = Math.abs(this.vx) * 0.5; }
-    if (this.x > maxArenaX - boundPad) { this.x = maxArenaX - boundPad; this.vx = -Math.abs(this.vx) * 0.5; }
-    if (this.y < boundPad) { this.y = boundPad; this.vy = Math.abs(this.vy) * 0.5; }
-    if (this.y > maxArenaY - boundPad) { this.y = maxArenaY - boundPad; this.vy = -Math.abs(this.vy) * 0.5; }
+    if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+        if (clampPointToCircularArena(this.x, this.y, this.vx, this.vy, boundPad, 0.5, maxArenaX, maxArenaY)) {
+            const cHit = _circularArenaHitScratch;
+            this.x = cHit.x;
+            this.y = cHit.y;
+            this.vx = cHit.vx;
+            this.vy = cHit.vy;
+        }
+    } else {
+        if (this.x < boundPad) { this.x = boundPad; this.vx = Math.abs(this.vx) * 0.5; }
+        if (this.x > maxArenaX - boundPad) { this.x = maxArenaX - boundPad; this.vx = -Math.abs(this.vx) * 0.5; }
+        if (this.y < boundPad) { this.y = boundPad; this.vy = Math.abs(this.vy) * 0.5; }
+        if (this.y > maxArenaY - boundPad) { this.y = maxArenaY - boundPad; this.vy = -Math.abs(this.vy) * 0.5; }
+    }
 
     this.updateSpine(dt);
     if (typeof this.applyTuskImpalementConstraint === 'function') this.applyTuskImpalementConstraint(dt);
@@ -2099,7 +2136,7 @@ Narwhal.prototype.update = function(dt) {
         this.isDashing || this.isRetracting || this.isBoosting || this.isRetroBoosting || this.isRoboProtecting || this._staminaDrainedThisTick
     );
     if (!this.isRobo && !_isStaminaDraining && typeof this.stamina === 'number') {
-        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 100;
+        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 200;
         if (this.stamina < maxS) {
             const baseSRegen = (typeof this.staminaRegenRate === 'number' ? this.staminaRegenRate : 25.0);
             const effSRegen = baseSRegen * (this.chargeRegenMulti || 1.0) * dynamicHealingMulti * factionRegenMulti * dazedRegenMulti;
@@ -2162,7 +2199,7 @@ Narwhal.prototype.updateAntenna = function(dt) {
 
         let dx = curr.x - prev.x;
         let dy = curr.y - prev.y;
-        let d = Math.hypot(dx, dy);
+        let d = Math.sqrt(dx * dx + dy * dy);
         if (d > 0.001) {
             const diff = (d - segLen) / d;
             curr.x -= dx * diff * 0.88;
@@ -2202,7 +2239,7 @@ Narwhal.prototype.updateSpine = function(dt) {
     this.nodes[0].y = this.y;
     this.nodes[0].angle = this.angle;
 
-    const currentSpeed = Math.hypot(this.vx, this.vy);
+    const currentSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
     const isAdvAnim = Boolean(this.isPlayer && this._advMoveActive);
     const advMoveMag = isAdvAnim ? Math.max(0, Math.min(1, this._advMoveMag || 0)) : 1.0;
     const advAlign = isAdvAnim ? (this._advAlignDot !== undefined ? this._advAlignDot : 1.0) : 1.0;
@@ -2294,7 +2331,7 @@ function _spawnFlipperInkDroplet(whale, side, slot, dissolveP, emitIdx) {
     const by = fPos.sockY + (fPos.y - fPos.sockY) * 0.52;
     const adx = fPos.x - fPos.sockX;
     const ady = fPos.y - fPos.sockY;
-    const aLen = Math.hypot(adx, ady) || 1;
+    const aLen = Math.sqrt(adx * adx + ady * ady) || 1;
     const ax = adx / aLen;
     const ay = ady / aLen;
     const slideSign = slot.slideDir || 1;
@@ -2323,7 +2360,7 @@ function _spawnSegmentInkDroplet(whale, segIdx, slot, dissolveP, emitIdx) {
     if (prev && node) {
         const dx = prev.x - node.x;
         const dy = prev.y - node.y;
-        const dLen = Math.hypot(dx, dy);
+        const dLen = Math.sqrt(dx * dx + dy * dy);
         if (dLen > 0.001) { fx = dx / dLen; fy = dy / dLen; }
     }
     const nx = -fy, ny = fx;
@@ -2378,7 +2415,7 @@ Narwhal.prototype.applySegmentInk = function(segIdx, inkParticle) {
         if (prev && node) {
             const dx = prev.x - node.x;
             const dy = prev.y - node.y;
-            const dLen = Math.hypot(dx, dy);
+            const dLen = Math.sqrt(dx * dx + dy * dy);
             if (dLen > 0.001) { fx = dx / dLen; fy = dy / dLen; }
         }
         const nx = -fy, ny = fx;
@@ -2396,6 +2433,11 @@ Narwhal.prototype.applySegmentInk = function(segIdx, inkParticle) {
     slot.bleedSpawned = false;
     slot.bleedEmittedCount = 0;
     this._hasActiveInk = true;
+
+    // Mirror ink decal onto segment armor plate when this segment is armored
+    if (this.segmentArmor && this.segmentArmor[segIdx] && this.segmentArmor[segIdx].hp > 0) {
+        this.applyArmorInk(segIdx, inkParticle);
+    }
 
     if (segIdx === 0) {
         const newlyInkedHead = !this.isInked;
@@ -2446,6 +2488,62 @@ Narwhal.prototype.applyFlipperInk = function(side, inkParticle) {
     slot.bleedSpawned = false;
     slot.bleedEmittedCount = 0;
     this._hasActiveInk = true;
+
+    // Mirror ink decal onto flipper armor plate when this flipper is armored
+    if (this.flipperArmor && this.flipperArmor[key] && this.flipperArmor[key].hp > 0) {
+        this.applyFlipperArmorInk(key, inkParticle);
+    }
+    return true;
+};
+
+/**
+ * Applies a Squid ink decal to a specific segment's armor plate.
+ */
+Narwhal.prototype.applyArmorInk = function(segIdx, inkParticle) {
+    if (this.isDead || !Array.isArray(this.segmentArmor) || segIdx < 0 || segIdx >= this.segmentArmor.length) return false;
+    const arm = this.segmentArmor[segIdx];
+    if (!arm || !(arm.hp > 0)) return false;
+    if (!arm.inkSlot) arm.inkSlot = _createInkSlot();
+    const slot = arm.inkSlot;
+    if (!slot.active || slot.dissolveTimer > 0) {
+        slot.variant = (segIdx * 3 + Math.floor(Math.random() * 6)) % 6;
+        slot.seed = Math.random();
+        slot.angleOffset = (Math.random() - 0.5) * 0.85;
+        slot.slideDir = (inkParticle && this.nodes && this.nodes[segIdx])
+            ? (((inkParticle.x - this.nodes[segIdx].x) * -Math.sin(this.angle || 0) + (inkParticle.y - this.nodes[segIdx].y) * Math.cos(this.angle || 0)) >= 0 ? 1 : -1)
+            : (Math.random() < 0.5 ? -1 : 1);
+    }
+    slot.active = true;
+    slot.holdTimer = _INK_HOLD_DURATION;
+    slot.dissolveTimer = 0;
+    slot.bleedSpawned = false;
+    slot.bleedEmittedCount = 0;
+    this._hasActiveArmorInk = true;
+    return true;
+};
+
+/**
+ * Applies a Squid ink decal to a specific flipper's armor plate.
+ */
+Narwhal.prototype.applyFlipperArmorInk = function(side, inkParticle) {
+    if (this.isDead || !this.flipperArmor) return false;
+    const key = (side === 'left' || side === -1) ? 'left' : 'right';
+    const arm = this.flipperArmor[key];
+    if (!arm || !(arm.hp > 0)) return false;
+    if (!arm.inkSlot) arm.inkSlot = _createInkSlot();
+    const slot = arm.inkSlot;
+    if (!slot.active || slot.dissolveTimer > 0) {
+        slot.variant = ((key === 'left' ? 1 : 4) + Math.floor(Math.random() * 6)) % 6;
+        slot.seed = inkParticle ? Math.abs(Math.sin((inkParticle.x || 0) * 0.03 + (inkParticle.y || 0) * 0.02)) : Math.random();
+        slot.angleOffset = (Math.random() - 0.5) * 0.80;
+        slot.slideDir = (key === 'left') ? -1 : 1;
+    }
+    slot.active = true;
+    slot.holdTimer = _INK_HOLD_DURATION;
+    slot.dissolveTimer = 0;
+    slot.bleedSpawned = false;
+    slot.bleedEmittedCount = 0;
+    this._hasActiveArmorInk = true;
     return true;
 };
 
@@ -2569,6 +2667,57 @@ Narwhal.prototype.updateSegmentInk = function(dt) {
     }
 
     this._hasActiveInk = anyActive;
+
+    // Advance segment & flipper armor ink decals and hit flashes (zero allocation)
+    let anyArmorInk = false;
+    if (Array.isArray(this.segmentArmor)) {
+        for (let ai = 0; ai < this.segmentArmor.length; ai++) {
+            const arm = this.segmentArmor[ai];
+            if (!arm) continue;
+            if (arm.damageFlash > 0) arm.damageFlash = Math.max(0, arm.damageFlash - dt * 5.0);
+            const aSlot = arm.inkSlot;
+            if (!aSlot || !aSlot.active) continue;
+            if (this.isDead || !(arm.hp > 0)) {
+                aSlot.active = false; aSlot.holdTimer = 0; aSlot.dissolveTimer = 0; continue;
+            }
+            if (aSlot.holdTimer > 0) {
+                aSlot.holdTimer -= dt;
+                if (aSlot.holdTimer <= 0) { aSlot.dissolveTimer = Math.max(1e-5, -aSlot.holdTimer); aSlot.holdTimer = 0; }
+            } else {
+                aSlot.dissolveTimer += dt;
+            }
+            if (aSlot.holdTimer <= 0 && aSlot.dissolveTimer >= _INK_DISSOLVE_DURATION) {
+                aSlot.active = false; aSlot.holdTimer = 0; aSlot.dissolveTimer = 0; continue;
+            }
+            anyArmorInk = true;
+        }
+    }
+    if (this.flipperArmor) {
+        for (let fi = 0; fi < 2; fi++) {
+            const key = (fi === 0) ? 'left' : 'right';
+            const arm = this.flipperArmor[key];
+            if (!arm) continue;
+            if (arm.damageFlash > 0) arm.damageFlash = Math.max(0, arm.damageFlash - dt * 5.0);
+            const aSlot = arm.inkSlot;
+            if (!aSlot || !aSlot.active) continue;
+            const severed = (typeof this.isFlipperSevered === 'function') ? this.isFlipperSevered(key) : false;
+            if (this.isDead || severed || !(arm.hp > 0)) {
+                aSlot.active = false; aSlot.holdTimer = 0; aSlot.dissolveTimer = 0; continue;
+            }
+            if (aSlot.holdTimer > 0) {
+                aSlot.holdTimer -= dt;
+                if (aSlot.holdTimer <= 0) { aSlot.dissolveTimer = Math.max(1e-5, -aSlot.holdTimer); aSlot.holdTimer = 0; }
+            } else {
+                aSlot.dissolveTimer += dt;
+            }
+            if (aSlot.holdTimer <= 0 && aSlot.dissolveTimer >= _INK_DISSOLVE_DURATION) {
+                aSlot.active = false; aSlot.holdTimer = 0; aSlot.dissolveTimer = 0; continue;
+            }
+            anyArmorInk = true;
+        }
+    }
+    this._hasActiveArmorInk = anyArmorInk;
+
     const headSlot = (hasSegArr && nodeLen > 0) ? this.inkedSegments[0] : null;
     if (headSlot && headSlot.active && !this.isDead) {
         this.isInked = true;
@@ -2618,7 +2767,7 @@ Narwhal.prototype.checkNearMissDodges = function() {
             if (!tusk || tusk.isDummy) continue;
             const tipDist = (typeof distToSegment === 'function')
                 ? distToSegment(myX, myY, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY)
-                : Math.hypot(myX - tusk.tipX, myY - tusk.tipY);
+                : Math.sqrt((myX - tusk.tipX) * (myX - tusk.tipX) + (myY - tusk.tipY) * (myY - tusk.tipY));
             if (tipDist > bodyR && tipDist <= bodyR + tuskMargin) {
                 if (this.triggerNearMissDodge(other, 25, 0.50)) {
                     triggered = true;

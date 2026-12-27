@@ -266,7 +266,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                     closestDist = tHit;
                     const hx = startX + dirX * tHit;
                     const hy = startY + dirY * tHit;
-                    const nd = Math.hypot(hx - obs.x, hy - obs.y) || 1;
+                    const nd = Math.sqrt((hx - obs.x) * (hx - obs.x) + (hy - obs.y) * (hy - obs.y)) || 1;
                     hitNx = (hx - obs.x) / nd;
                     hitNy = (hy - obs.y) / nd;
                     hitBounceScale = 0.85;
@@ -291,7 +291,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                     closestDist = tDep;
                     const hx = startX + dirX * tDep;
                     const hy = startY + dirY * tDep;
-                    const nd = Math.hypot(hx - dep.x, hy - dep.y) || 1;
+                    const nd = Math.sqrt((hx - dep.x) * (hx - dep.x) + (hy - dep.y) * (hy - dep.y)) || 1;
                     hitNx = (hx - dep.x) / nd;
                     hitNy = (hy - dep.y) / nd;
                     hitBounceScale = 0.55;
@@ -326,7 +326,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                             closestDist = tTusk;
                             const tx = tusk.tipX - tusk.rootX;
                             const ty = tusk.tipY - tusk.rootY;
-                            const tLen = Math.hypot(tx, ty) || 1;
+                            const tLen = Math.sqrt(tx * tx + ty * ty) || 1;
                             let nx = -ty / tLen;
                             let ny = tx / tLen;
                             if (nx * dirX + ny * dirY > 0) { nx = -nx; ny = -ny; }
@@ -349,7 +349,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                             closestDist = tTip;
                             const hx = startX + dirX * tTip;
                             const hy = startY + dirY * tTip;
-                            const nd = Math.hypot(hx - tusk.tipX, hy - tusk.tipY) || 1;
+                            const nd = Math.sqrt((hx - tusk.tipX) * (hx - tusk.tipX) + (hy - tusk.tipY) * (hy - tusk.tipY)) || 1;
                             hitNx = (hx - tusk.tipX) / nd;
                             hitNy = (hy - tusk.tipY) / nd;
                             hitBounceScale = 0.70;
@@ -374,7 +374,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                         closestDist = tNode;
                         const hx = startX + dirX * tNode;
                         const hy = startY + dirY * tNode;
-                        const nd = Math.hypot(hx - node.x, hy - node.y) || 1;
+                        const nd = Math.sqrt((hx - node.x) * (hx - node.x) + (hy - node.y) * (hy - node.y)) || 1;
                         hitNx = (hx - node.x) / nd;
                         hitNy = (hy - node.y) / nd;
                         hitBounceScale = 0.45;
@@ -390,7 +390,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                         closestDist = tBody;
                         const hx = startX + dirX * tBody;
                         const hy = startY + dirY * tBody;
-                        const nd = Math.hypot(hx - other.x, hy - other.y) || 1;
+                        const nd = Math.sqrt((hx - other.x) * (hx - other.x) + (hy - other.y) * (hy - other.y)) || 1;
                         hitNx = (hx - other.x) / nd;
                         hitNy = (hy - other.y) / nd;
                         hitBounceScale = 0.45;
@@ -418,7 +418,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                     closestDist = tBall;
                     const hx = startX + dirX * tBall;
                     const hy = startY + dirY * tBall;
-                    const nd = Math.hypot(hx - b.x, hy - b.y) || 1;
+                    const nd = Math.sqrt((hx - b.x) * (hx - b.x) + (hy - b.y) * (hy - b.y)) || 1;
                     hitNx = (hx - b.x) / nd;
                     hitNy = (hy - b.y) / nd;
                     hitBounceScale = 0.75;
@@ -448,7 +448,7 @@ function castAimRay(startX, startY, dirX, dirY, maxDist, shooter, optConfig) {
                     closestDist = tIt;
                     const hx = startX + dirX * tIt;
                     const hy = startY + dirY * tIt;
-                    const nd = Math.hypot(hx - it.x, hy - it.y) || 1;
+                    const nd = Math.sqrt((hx - it.x) * (hx - it.x) + (hy - it.y) * (hy - it.y)) || 1;
                     hitNx = (hx - it.x) / nd;
                     hitNy = (hy - it.y) / nd;
                     hitBounceScale = 0.55;
@@ -571,7 +571,7 @@ function _sampleDodgeballTrajectoryDashes(startX, startY, aimAngle, charge, reti
     const ay = useVt ? (startY * vtScale + _dbViewY) : ((startY - camY) * zoom);
     const dx = endScreenX - ax;
     const dy = endScreenY - ay;
-    const segLen = Math.hypot(dx, dy);
+    const segLen = Math.sqrt(dx * dx + dy * dy);
 
     // Same individual dash size (15px), halved dash count (doubled stride: 15px dash + 41px gap = 56px)
     const dashLenScreen = 15.0;
@@ -1013,7 +1013,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
         for (let i = 0; i < dashCount; i++) {
             const vx = dx2[i] - dx1[i];
             const vy = dy2[i] - dy1[i];
-            const vLen = Math.hypot(vx, vy);
+            const vLen = Math.sqrt(vx * vx + vy * vy);
             if (vLen < 0.5) continue;
             const spDash = PixiUtils.acquirePooledSprite(pool, texPack.dash);
             if (spDash) {
@@ -1054,7 +1054,7 @@ function renderPixiDodgeballReticle(graphics, camera, optViewWidth, optViewHeigh
         for (let i = 0; i < dashCount; i++) {
             const vx = dx2[i] - dx1[i];
             const vy = dy2[i] - dy1[i];
-            const vLen = Math.hypot(vx, vy) || 1;
+            const vLen = Math.sqrt(vx * vx + vy * vy) || 1;
             const padX = (vx / vLen) * 1.15;
             const padY = (vy / vLen) * 1.15;
             graphics.moveTo(dx1[i] - padX, dy1[i] - padY);

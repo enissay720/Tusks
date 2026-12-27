@@ -127,7 +127,7 @@
          * Reset all chain nodes in a neat trailing line from an anchor point.
          */
         resetChain(anchorX, anchorY, dirX = 0.6, dirY = 0.8, segLen = 5.2) {
-            const len = Math.hypot(dirX, dirY) || 1;
+            const len = Math.sqrt(dirX * dirX + dirY * dirY) || 1;
             const ux = dirX / len;
             const uy = dirY / len;
             this.restDist = segLen;
@@ -184,7 +184,7 @@
                     const b = this.nodes[i + 1];
                     const ddx = b.x - a.x;
                     const ddy = b.y - a.y;
-                    const d = Math.hypot(ddx, ddy) || 0.0001;
+                    const d = Math.sqrt(ddx * ddx + ddy * ddy) || 0.0001;
                     const diff = (d - segLen) / d;
                     if (i === 0) {
                         b.x -= ddx * diff;
@@ -210,7 +210,7 @@
                         const dx = node.x - ent.x;
                         const dy = node.y - ent.y;
                         if (Math.abs(dx) > hitR || Math.abs(dy) > hitR) continue;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d > 0.001 && d < hitR) {
                             const push = (hitR - d) / d;
                             node.x += dx * push;
@@ -229,7 +229,7 @@
                         const dx = node.x - obs.x;
                         const dy = node.y - obs.y;
                         if (Math.abs(dx) > hitR || Math.abs(dy) > hitR) continue;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d > 0.001 && d < hitR) {
                             const push = (hitR - d) / d;
                             node.x += dx * push;
@@ -309,7 +309,7 @@
         }
 
         reset(startX, startY, endX, endY) {
-            const d = Math.hypot(endX - startX, endY - startY);
+            const d = Math.sqrt((endX - startX) * (endX - startX) + (endY - startY) * (endY - startY));
             this.deployedLength = d;
             this.slackAmount = 0;
             this.snapbackTimer = 0;
@@ -376,7 +376,7 @@
 
             const chordDx = endX - startX;
             const chordDy = endY - startY;
-            const chordDist = Math.hypot(chordDx, chordDy);
+            const chordDist = Math.sqrt(chordDx * chordDx + chordDy * chordDy);
             const maxRange = (typeof HARPOON_DEFAULT_MAX_RANGE !== 'undefined') ? HARPOON_DEFAULT_MAX_RANGE : 567.0;
 
             // Dynamic deployed length & slack tracking
@@ -495,7 +495,7 @@
                     const nB = this.nodes[i + 1];
                     const dx = nB.x - nA.x;
                     const dy = nB.y - nA.y;
-                    const d = Math.hypot(dx, dy);
+                    const d = Math.sqrt(dx * dx + dy * dy);
                     if (d > targetSegLen && d > 0.0001) {
                         const diff = (d - targetSegLen) / d;
                         const offsetX = dx * 0.5 * diff;
@@ -587,7 +587,7 @@
             for (let i = 0; i < n - 1; i++) {
                 const dx = this.nodes[i + 1].x - this.nodes[i].x;
                 const dy = this.nodes[i + 1].y - this.nodes[i].y;
-                const d = Math.hypot(dx, dy);
+                const d = Math.sqrt(dx * dx + dy * dy);
                 segDists[i] = d;
                 totalLen += d;
             }
@@ -624,7 +624,7 @@
             // Tangent direction pointing into the shaft along the rope
             const segDx = p0.x - p1.x;
             const segDy = p0.y - p1.y;
-            const segLen = Math.hypot(segDx, segDy) || 1;
+            const segLen = Math.sqrt(segDx * segDx + segDy * segDy) || 1;
             const ropeDirX = segDx / segLen;
             const ropeDirY = segDy / segLen;
 

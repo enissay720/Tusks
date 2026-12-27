@@ -1,8 +1,184 @@
+const _CONTEXT_WHISKERS = [
+    { offset: 0 },
+    { offset: -0.52 },
+    { offset: 0.52 },
+    { offset: -1.05 },
+    { offset: 1.05 }
+];
+
+function _finNormAng(a) {
+    if (typeof normalizeAngle === 'function') return normalizeAngle(a);
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+}
+
+function _isMeleeCapableItem(it) {
+    return Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon')
+        && !it.isTrident && !it.isJavelin && it.category !== 'trident' && it.category !== 'javelin');
+}
+
+function _toNoseAng(rawA) {
+    const a = _finNormAng(rawA);
+    if (Math.abs(a) < REAR_FLIPPER_MIN_FIN_ANGLE) {
+        return (a >= 0) ? -MAX_REAR_FLIPPER_ARC_RAD : MAX_REAR_FLIPPER_ARC_RAD;
+    }
+    return (a >= 0) ? (a - Math.PI) : (a + Math.PI);
+}
+
+function _flipperArcErr(fromAng, toAng) {
+    return _toNoseAng(toAng) - _toNoseAng(fromAng);
+}
+
+function _calcCbWeightFactor(w) {
+    if (!w) return 1.0;
+    const mass = Math.max(0.5, Number(w.effectiveMass) || Number(w.baseMass) || 1.0);
+    const comDist = Math.max(0.15, (Number(w.comRatio) || 0.35) - (Number(w.gripRatio) || 0.14));
+    return 1.0 + Math.max(0.0, comDist - 0.20) * 0.90 + Math.max(0.0, Math.sqrt(mass) - 1.0) * 0.35;
+}
+
+let _lastFinSubDt = -1;
+let _cachedFlipPressureDecay = 1.0;
+let _cachedFlipHoldBleed = 1.0;
+let _lastFinDt = -1;
+let _cachedFinBlockDecay = 1.0;
+
+function _computeWeaponArmTarget360(ent, finBodyAng, slotSide, wepItem, targetExt) {
+    const sideSign = (slotSide === 'left') ? -1 : 1;
+    const fx = Math.cos(finBodyAng);
+    const fy = Math.sin(finBodyAng);
+    let dirX = fx;
+    let dirY = fy;
+    let hasRawAim = false;
+    let hasExplicitCursor = false;
+    let cursorDist = 0;
+    if (ent.weaponCursorWorldX !== null && ent.weaponCursorWorldX !== undefined
+        && ent.weaponCursorWorldY !== null && ent.weaponCursorWorldY !== undefined) {
+        let sockX = ent.x;
+        let sockY = ent.y;
+        if (typeof getWhaleFlipperWorldPos === 'function') {
+            if (!ent._flipPosTargetScratch) ent._flipPosTargetScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
+            const fp = getWhaleFlipperWorldPos(ent, slotSide, ent._flipPosTargetScratch);
+            sockX = fp.sockX;
+            sockY = fp.sockY;
+        }
+        const dx = ent.weaponCursorWorldX - sockX;
+        const dy = ent.weaponCursorWorldY - sockY;
+        const dLen = Math.sqrt(dx * dx + dy * dy);
+        hasExplicitCursor = true;
+        cursorDist = dLen;
+        if (dLen > 8.0) {
+            const rdx = dx / dLen;
+            const rdy = dy / dLen;
+            const sRaw = Math.max(0.0, Math.min(1.0, (dLen - 8.0) / 24.0));
+            const sW = sRaw * sRaw * (3.0 - 2.0 * sRaw);
+            const bx = fx + (rdx - fx) * sW;
+            const by = fy + (rdy - fy) * sW;
+            const bLen = Math.sqrt(bx * bx + by * by);
+            if (bLen > 0.001) {
+                dirX = bx / bLen;
+                dirY = by / bLen;
+            } else {
+                dirX = fx;
+                dirY = fy;
+            }
+            hasRawAim = true;
+        } else {
+            dirX = fx;
+            dirY = fy;
+            hasRawAim = true;
+        }
+    } else if (ent.hasWeaponAimDir) {
+        const ax = ent.weaponAimDirX || 0;
+        const ay = ent.weaponAimDirY || 0;
+        const aLen = Math.sqrt(ax * ax + ay * ay);
+        if (aLen > 0.001) {
+            dirX = ax / aLen;
+            dirY = ay / aLen;
+            hasRawAim = true;
+        }
+    }
+    let isAimInputNull = false;
+    let cursorNoseRaw = WEAPON_FLIPPER_MIN_NOSE_RAD;
+    let cockBackActive = false;
+    let cockBackAlphaTarget = 0;
+    let cockBackBlendTarget = 0;
+    const prevRearNull = (slotSide === 'left') ? Boolean(ent._leftFlipperRearNullLatch) : Boolean(ent._rightFlipperRearNullLatch);
+    const prevCbLatched = (slotSide === 'left') ? Boolean(ent._leftFlipperCbLatched) : Boolean(ent._rightFlipperCbLatched);
+    if (hasRawAim) {
+        const rawCursorAngle = Math.atan2(dirY, dirX);
+        const deltaCursor = _finNormAng(rawCursorAngle - finBodyAng);
+        const absDelta = Math.abs(deltaCursor);
+        const rearNullThresh = prevRearNull ? (MAX_REAR_FLIPPER_ARC_RAD - 0.16) : MAX_REAR_FLIPPER_ARC_RAD;
+        if (absDelta > rearNullThresh) {
+            isAimInputNull = true;
+            cursorNoseRaw = WEAPON_FLIPPER_MIN_NOSE_RAD;
+        } else {
+            let cursorNose = sideSign * deltaCursor;
+            if (hasExplicitCursor && cursorDist <= 8.0) cursorNose = 0;
+            cursorNoseRaw = Math.max(-MAX_REAR_FLIPPER_ARC_RAD, Math.min(MAX_REAR_FLIPPER_ARC_RAD, cursorNose));
+            const cbAngLimit = prevCbLatched ? (WEAPON_FLIPPER_MAX_NOSE_RAD - 0.06) : WEAPON_FLIPPER_MAX_NOSE_RAD;
+            if (hasExplicitCursor && wepItem && !wepItem.isFlail && absDelta <= cbAngLimit) {
+                const sizeMulti = (typeof finSizeMultiplier !== 'undefined') ? finSizeMultiplier : 1.0;
+                const extVal = (Number.isFinite(targetExt) && targetExt > 0) ? targetExt : 1.38;
+                const Lf = Math.max(8, (ent.baseWidth || 28) * 0.90 * sizeMulti * extVal * 0.88);
+                const wLen = Math.max(12, wepItem.worldLength || wepItem.baseWorldLength || 72);
+                const wGripOff = wLen * (wepItem.gripRatio !== undefined ? wepItem.gripRatio : 0.18);
+                const Lw = Math.max(12, wLen - wGripOff);
+                const maxReach = Lf + Lw;
+                const cbDistLimit = prevCbLatched ? (maxReach + 4.0) : maxReach;
+                if (cursorDist < cbDistLimit) {
+                    const dMin = Math.max(8, Math.abs(Lw - Lf));
+                    const dEff = Math.max(dMin, Math.min(maxReach, cursorDist));
+                    const rawCosA = (Lf * Lf + dEff * dEff - Lw * Lw) / (2.0 * Lf * dEff);
+                    const cosA = Math.max(-1.0, Math.min(1.0, rawCosA));
+                    cockBackAlphaTarget = Math.min(WEAPON_FLIPPER_MAX_NOSE_RAD, Math.acos(cosA));
+                    const bDistRaw = Math.max(0.0, Math.min(1.0, (maxReach - cursorDist) / Math.max(18.0, maxReach * 0.22)));
+                    const bDist = bDistRaw * bDistRaw * (3.0 - 2.0 * bDistRaw);
+                    const bAngRaw = Math.max(0.0, Math.min(1.0, (WEAPON_FLIPPER_MAX_NOSE_RAD - absDelta) / 0.40));
+                    const bAng = bAngRaw * bAngRaw * (3.0 - 2.0 * bAngRaw);
+                    const bInnerRaw = Math.max(0.0, Math.min(1.0, (cursorDist - 8.0) / 14.0));
+                    const bInner = 0.35 + 0.65 * (bInnerRaw * bInnerRaw * (3.0 - 2.0 * bInnerRaw));
+                    cockBackBlendTarget = bDist * bAng * bInner;
+                    cockBackActive = cockBackBlendTarget > 0.005;
+                }
+            }
+        }
+    }
+    const curAlpha = (slotSide === 'left')
+        ? (Number.isFinite(ent._leftFlipperCockBackAlpha) ? ent._leftFlipperCockBackAlpha : 0)
+        : (Number.isFinite(ent._rightFlipperCockBackAlpha) ? ent._rightFlipperCockBackAlpha : 0);
+    const curBlend = (slotSide === 'left')
+        ? (Number.isFinite(ent._leftFlipperCockBackBlend) ? ent._leftFlipperCockBackBlend : 0)
+        : (Number.isFinite(ent._rightFlipperCockBackBlend) ? ent._rightFlipperCockBackBlend : 0);
+    const cbNoseNow = Math.max(WEAPON_FLIPPER_MIN_NOSE_RAD, Math.min(WEAPON_FLIPPER_MAX_NOSE_RAD, cursorNoseRaw + curAlpha));
+    const targetNose = cursorNoseRaw + (cbNoseNow - cursorNoseRaw) * curBlend;
+    const targetLocalAng = _finNormAng(Math.PI - targetNose);
+    if (slotSide === 'left') {
+        ent.isLeftFlipperAimNull = isAimInputNull;
+        ent._leftFlipperRearNullLatch = isAimInputNull;
+        ent._leftFlipperCbLatched = cockBackActive;
+        ent._leftFlipperCockBackActive = cockBackActive;
+        ent._leftFlipperCockBackAlphaTarget = cockBackAlphaTarget;
+        ent._leftFlipperCockBackBlendTarget = cockBackBlendTarget;
+        ent._leftFlipperCursorNoseTarget = cursorNoseRaw;
+    } else {
+        ent.isRightFlipperAimNull = isAimInputNull;
+        ent._rightFlipperRearNullLatch = isAimInputNull;
+        ent._rightFlipperCbLatched = cockBackActive;
+        ent._rightFlipperCockBackActive = cockBackActive;
+        ent._rightFlipperCockBackAlphaTarget = cockBackAlphaTarget;
+        ent._rightFlipperCockBackBlendTarget = cockBackBlendTarget;
+        ent._rightFlipperCursorNoseTarget = cursorNoseRaw;
+    }
+    return targetLocalAng;
+}
+
 // Context Steering & Narwhal Core Class (Constructor, Blowhole, Fin Physics)
 function computeContextSteeringHeading(ent, desiredAngle) {
     if (!aiPathfindingEnabled || obstacles.length === 0 || (typeof aiDifficulty !== 'undefined' && aiDifficulty === 'simple')) return desiredAngle;
 
-    const curSpeed = Math.hypot(ent.vx, ent.vy);
+    const curSpeed = Math.sqrt(ent.vx * ent.vx + ent.vy * ent.vy);
     const lookahead = Math.max(120, Math.min(380, aiPathLookahead + curSpeed * 0.35));
     const bodyR = ent.baseWidth * 0.55;
 
@@ -20,13 +196,7 @@ function computeContextSteeringHeading(ent, desiredAngle) {
 
     if (!nearestObs) return desiredAngle;
 
-    const whiskers = [
-        { offset: 0 },
-        { offset: -0.52 },
-        { offset: 0.52 },
-        { offset: -1.05 },
-        { offset: 1.05 }
-    ];
+    const whiskers = _CONTEXT_WHISKERS;
 
     let centerCollides = false;
     let bestClearAngle = desiredAngle;
@@ -166,6 +336,7 @@ class Narwhal {
         this.segmentDist = advSegmentSpacing;
         this.speedMulti = 1.0;
         this.chargeRegenMulti = 1.0;
+        this.hasTusk = true;
         this.tuskLength = advBaseTuskLen;
         this.zombieTuskStyle = Math.floor(Math.random() * 6);
         this.nodes = [];
@@ -317,11 +488,11 @@ class Narwhal {
 
         this.maxCharges = this.isRobo ? 3 : 1;
         this.chargeMeter = this.maxCharges;
-        // Universal Shared Stamina Bar (0-100%) across all gamemodes
-        this.staminaMax = 100;
-        this.stamina = 100;
-        this.staminaRegenRate = 25.0; // % per second passive recovery when no draining action is active
-        this.staminaExhaustionThreshold = 15; // Must recover to >= 15% before weapons/shields unlock
+        // Universal Shared Stamina Bar (0-200) across all gamemodes
+        this.staminaMax = 200;
+        this.stamina = 200;
+        this.staminaRegenRate = 25.0; // units per second passive recovery when no draining action is active
+        this.staminaExhaustionThreshold = 15; // Must recover to >= 15 before weapons/shields unlock
         this.isStaminaExhausted = false;
         this._staminaDrainedThisTick = false;
         this.nearMissFlashTimer = 0;
@@ -824,7 +995,7 @@ class Narwhal {
             return;
         }
 
-        const curSpd = Math.hypot(this.vx, this.vy);
+        const curSpd = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
         const paddleSpeedMulti = (typeof finPaddleSpeed !== 'undefined') ? finPaddleSpeed : 1.0;
         const isAdvFin = Boolean(this.isPlayer && this._advMoveActive);
         const advMoveMag = isAdvFin ? Math.max(0, Math.min(1, this._advMoveMag || 0)) : 1.0;
@@ -995,7 +1166,8 @@ class Narwhal {
 
                 if (p < 0.22) {
                     const u = p / 0.22;
-                    const easeOut = 1.0 - Math.pow(1.0 - u, 3);
+                    const om = 1.0 - u;
+                const easeOut = 1.0 - om * om * om;
                     throwAngle = 1.57 + (forwardPeak - 1.57) * easeOut;
                     throwBlend = 1.0;
                 } else if (p < 0.58) {
@@ -1051,8 +1223,7 @@ class Narwhal {
         const shieldSlot = this.getEquippedShieldSlot();
         const equippedWepItem = weaponSlot ? this.getFlipperItem(weaponSlot) : null;
         const weaponIsThrowableProj = Boolean(equippedWepItem && (equippedWepItem.isTrident || equippedWepItem.isJavelin || equippedWepItem.category === 'trident' || equippedWepItem.category === 'javelin'));
-        const _isMeleeCapable = (it) => Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon')
-            && !it.isTrident && !it.isJavelin && it.category !== 'trident' && it.category !== 'javelin');
+        const _isMeleeCapable = _isMeleeCapableItem;
         const leftWepItem = (!leftSevered && _isMeleeCapable(this.leftFlipperItem)) ? this.leftFlipperItem : null;
         const rightWepItem = (!rightSevered && _isMeleeCapable(this.rightFlipperItem)) ? this.rightFlipperItem : null;
         const leftHasExplicitFlag = (this.isLeftWeaponActive !== undefined);
@@ -1081,9 +1252,7 @@ class Narwhal {
             const bdy = headNode.y - fNode.y;
             if (bdx * bdx + bdy * bdy > 0.0001) finBodyAng = Math.atan2(bdy, bdx);
         }
-        const _normAngPre = (typeof normalizeAngle === 'function')
-            ? normalizeAngle
-            : (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+        const _normAngPre = _finNormAng;
         let bodyAngDelta = 0;
         if (Number.isFinite(this._prevFinBodyAng)) {
             bodyAngDelta = _normAngPre(finBodyAng - this._prevFinBodyAng);
@@ -1092,147 +1261,7 @@ class Narwhal {
         }
         this._prevFinBodyAng = finBodyAng;
 
-        // Compute target local flipper angles relative to face heading:
-        // Valid cursor perimeter (~275 deg around nose/flanks) tracks cursor freely during normal swinging;
-        // rear invalid wedge (|deltaCursor| > MAX_REAR_FLIPPER_ARC_RAD) nulls aim input and defaults to face heading.
-        // Only when the cursor is inside the green cock-back activation region (d < Lf + Lw AND |deltaCursor| <= 90°),
-        // smoothly blend in the 2-link Law-of-Cosines cock-back solver AND its [0°, 90°] pivot limit
-        // (finAngle in [π/2, π]) with weapon-weighted inertia, acceleration, and momentum.
-        const _computeWeaponArmTarget360 = (slotSide, wepItem, targetExt) => {
-            const sideSign = (slotSide === 'left') ? -1 : 1;
-            const fx = Math.cos(finBodyAng);
-            const fy = Math.sin(finBodyAng);
-            let dirX = fx;
-            let dirY = fy;
-            let hasRawAim = false;
-            let hasExplicitCursor = false;
-            let cursorDist = 0;
-            if (this.weaponCursorWorldX !== null && this.weaponCursorWorldX !== undefined
-                && this.weaponCursorWorldY !== null && this.weaponCursorWorldY !== undefined) {
-                let sockX = this.x;
-                let sockY = this.y;
-                if (typeof getWhaleFlipperWorldPos === 'function') {
-                    if (!this._flipPosTargetScratch) this._flipPosTargetScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
-                    const fp = getWhaleFlipperWorldPos(this, slotSide, this._flipPosTargetScratch);
-                    sockX = fp.sockX;
-                    sockY = fp.sockY;
-                }
-                const dx = this.weaponCursorWorldX - sockX;
-                const dy = this.weaponCursorWorldY - sockY;
-                const dLen = Math.hypot(dx, dy);
-                hasExplicitCursor = true;
-                cursorDist = dLen;
-                if (dLen > 8.0) {
-                    const rdx = dx / dLen;
-                    const rdy = dy / dLen;
-                    // Smooth shoulder-proximity fade (8px -> 32px) prevents wild heading flips near the socket
-                    const sRaw = Math.max(0.0, Math.min(1.0, (dLen - 8.0) / 24.0));
-                    const sW = sRaw * sRaw * (3.0 - 2.0 * sRaw);
-                    const bx = fx + (rdx - fx) * sW;
-                    const by = fy + (rdy - fy) * sW;
-                    const bLen = Math.hypot(bx, by);
-                    if (bLen > 0.001) {
-                        dirX = bx / bLen;
-                        dirY = by / bLen;
-                    } else {
-                        dirX = fx;
-                        dirY = fy;
-                    }
-                    hasRawAim = true;
-                } else {
-                    // Cursor sits inside shoulder deadzone: hold heading along nose while still cocking back
-                    dirX = fx;
-                    dirY = fy;
-                    hasRawAim = true;
-                }
-            } else if (this.hasWeaponAimDir) {
-                const aLen = Math.hypot(this.weaponAimDirX || 0, this.weaponAimDirY || 0);
-                if (aLen > 0.001) {
-                    dirX = this.weaponAimDirX / aLen;
-                    dirY = this.weaponAimDirY / aLen;
-                    hasRawAim = true;
-                }
-            }
-            let isAimInputNull = false;
-            let cursorNoseRaw = WEAPON_FLIPPER_MIN_NOSE_RAD;
-            let cockBackActive = false;
-            let cockBackAlphaTarget = 0;
-            let cockBackBlendTarget = 0;
-            const prevRearNull = (slotSide === 'left') ? Boolean(this._leftFlipperRearNullLatch) : Boolean(this._rightFlipperRearNullLatch);
-            const prevCbLatched = (slotSide === 'left') ? Boolean(this._leftFlipperCbLatched) : Boolean(this._rightFlipperCbLatched);
-            if (hasRawAim) {
-                const rawCursorAngle = Math.atan2(dirY, dirX);
-                const deltaCursor = _normAngPre(rawCursorAngle - finBodyAng);
-                const absDelta = Math.abs(deltaCursor);
-                // Hysteresis on the rear invalid wedge (enter at 2.40 rad, exit at 2.24 rad) stops boundary chatter
-                const rearNullThresh = prevRearNull ? (MAX_REAR_FLIPPER_ARC_RAD - 0.16) : MAX_REAR_FLIPPER_ARC_RAD;
-                if (absDelta > rearNullThresh) {
-                    isAimInputNull = true;
-                    cursorNoseRaw = WEAPON_FLIPPER_MIN_NOSE_RAD;
-                } else {
-                    let cursorNose = sideSign * deltaCursor;
-                    if (hasExplicitCursor && cursorDist <= 8.0) cursorNose = 0;
-                    cursorNoseRaw = Math.max(-MAX_REAR_FLIPPER_ARC_RAD, Math.min(MAX_REAR_FLIPPER_ARC_RAD, cursorNose));
-                    // Green cock-back activation region with hysteresis and smooth angular/radial feathering
-                    const cbAngLimit = prevCbLatched ? (WEAPON_FLIPPER_MAX_NOSE_RAD - 0.06) : WEAPON_FLIPPER_MAX_NOSE_RAD;
-                    if (hasExplicitCursor && wepItem && !wepItem.isFlail && absDelta <= cbAngLimit) {
-                        const sizeMulti = (typeof finSizeMultiplier !== 'undefined') ? finSizeMultiplier : 1.0;
-                        const extVal = (Number.isFinite(targetExt) && targetExt > 0) ? targetExt : 1.38;
-                        const Lf = Math.max(8, (this.baseWidth || 28) * 0.90 * sizeMulti * extVal * 0.88);
-                        const wLen = Math.max(12, wepItem.worldLength || wepItem.baseWorldLength || 72);
-                        const wGripOff = wLen * (wepItem.gripRatio !== undefined ? wepItem.gripRatio : 0.18);
-                        const Lw = Math.max(12, wLen - wGripOff);
-                        const maxReach = Lf + Lw;
-                        const cbDistLimit = prevCbLatched ? (maxReach + 4.0) : maxReach;
-                        if (cursorDist < cbDistLimit) {
-                            const dMin = Math.max(8, Math.abs(Lw - Lf));
-                            const dEff = Math.max(dMin, Math.min(maxReach, cursorDist));
-                            const rawCosA = (Lf * Lf + dEff * dEff - Lw * Lw) / (2.0 * Lf * dEff);
-                            const cosA = Math.max(-1.0, Math.min(1.0, rawCosA));
-                            cockBackAlphaTarget = Math.min(WEAPON_FLIPPER_MAX_NOSE_RAD, Math.acos(cosA));
-                            // Wider smoothstep feathers on radial (22% R_max) & aft (0.40 rad) boundaries for zero twitch
-                            const bDistRaw = Math.max(0.0, Math.min(1.0, (maxReach - cursorDist) / Math.max(18.0, maxReach * 0.22)));
-                            const bDist = bDistRaw * bDistRaw * (3.0 - 2.0 * bDistRaw);
-                            const bAngRaw = Math.max(0.0, Math.min(1.0, (WEAPON_FLIPPER_MAX_NOSE_RAD - absDelta) / 0.40));
-                            const bAng = bAngRaw * bAngRaw * (3.0 - 2.0 * bAngRaw);
-                            // Also attenuate cock-back cleanly right next to the shoulder center (no close-range jitter)
-                            const bInnerRaw = Math.max(0.0, Math.min(1.0, (cursorDist - 8.0) / 14.0));
-                            const bInner = 0.35 + 0.65 * (bInnerRaw * bInnerRaw * (3.0 - 2.0 * bInnerRaw));
-                            cockBackBlendTarget = bDist * bAng * bInner;
-                            cockBackActive = cockBackBlendTarget > 0.005;
-                        }
-                    }
-                }
-            }
-            const curAlpha = (slotSide === 'left')
-                ? (Number.isFinite(this._leftFlipperCockBackAlpha) ? this._leftFlipperCockBackAlpha : 0)
-                : (Number.isFinite(this._rightFlipperCockBackAlpha) ? this._rightFlipperCockBackAlpha : 0);
-            const curBlend = (slotSide === 'left')
-                ? (Number.isFinite(this._leftFlipperCockBackBlend) ? this._leftFlipperCockBackBlend : 0)
-                : (Number.isFinite(this._rightFlipperCockBackBlend) ? this._rightFlipperCockBackBlend : 0);
-            const cbNoseNow = Math.max(WEAPON_FLIPPER_MIN_NOSE_RAD, Math.min(WEAPON_FLIPPER_MAX_NOSE_RAD, cursorNoseRaw + curAlpha));
-            const targetNose = cursorNoseRaw + (cbNoseNow - cursorNoseRaw) * curBlend;
-            const targetLocalAng = _normAngPre(Math.PI - targetNose);
-            if (slotSide === 'left') {
-                this.isLeftFlipperAimNull = isAimInputNull;
-                this._leftFlipperRearNullLatch = isAimInputNull;
-                this._leftFlipperCbLatched = cockBackActive;
-                this._leftFlipperCockBackActive = cockBackActive;
-                this._leftFlipperCockBackAlphaTarget = cockBackAlphaTarget;
-                this._leftFlipperCockBackBlendTarget = cockBackBlendTarget;
-                this._leftFlipperCursorNoseTarget = cursorNoseRaw;
-            } else {
-                this.isRightFlipperAimNull = isAimInputNull;
-                this._rightFlipperRearNullLatch = isAimInputNull;
-                this._rightFlipperCbLatched = cockBackActive;
-                this._rightFlipperCockBackActive = cockBackActive;
-                this._rightFlipperCockBackAlphaTarget = cockBackAlphaTarget;
-                this._rightFlipperCockBackBlendTarget = cockBackBlendTarget;
-                this._rightFlipperCursorNoseTarget = cursorNoseRaw;
-            }
-            return targetLocalAng;
-        };
-
+        // Compute target local flipper angles relative to face heading using hoisted zero-alloc solver:
         let activeLeftArmTarget = 1.57;
         let activeRightArmTarget = 1.57;
         this.isLeftFlipperAimNull = false;
@@ -1245,14 +1274,14 @@ class Narwhal {
         this._rightFlipperCockBackBlendTarget = 0;
         if (leftWeaponActiveNow) {
             targetExtL = (leftWepItem && leftWepItem.isFlail) ? 1.24 : 1.38;
-            activeLeftArmTarget = _computeWeaponArmTarget360('left', leftWepItem, targetExtL);
+            activeLeftArmTarget = _computeWeaponArmTarget360(this, finBodyAng, 'left', leftWepItem, targetExtL);
             this.weaponSwingCursorAngle = activeLeftArmTarget;
             extSpringKL = 460;
             extDampingKL = 30;
         } else if (leftShieldActiveNow) {
             const bashing = Boolean(this.isShieldBashing && this.shieldBashTimer > 0);
             targetExtL = bashing ? 1.69 : 1.56;
-            activeLeftArmTarget = _computeWeaponArmTarget360('left', null, targetExtL);
+            activeLeftArmTarget = _computeWeaponArmTarget360(this, finBodyAng, 'left', null, targetExtL);
             extSpringKL = 560;
             extDampingKL = 32;
         } else {
@@ -1260,14 +1289,14 @@ class Narwhal {
         }
         if (rightWeaponActiveNow) {
             targetExtR = (rightWepItem && rightWepItem.isFlail) ? 1.24 : 1.38;
-            activeRightArmTarget = _computeWeaponArmTarget360('right', rightWepItem, targetExtR);
+            activeRightArmTarget = _computeWeaponArmTarget360(this, finBodyAng, 'right', rightWepItem, targetExtR);
             this.weaponSwingCursorAngle = activeRightArmTarget;
             extSpringKR = 460;
             extDampingKR = 30;
         } else if (rightShieldActiveNow) {
             const bashing = Boolean(this.isShieldBashing && this.shieldBashTimer > 0);
             targetExtR = bashing ? 1.69 : 1.56;
-            activeRightArmTarget = _computeWeaponArmTarget360('right', null, targetExtR);
+            activeRightArmTarget = _computeWeaponArmTarget360(this, finBodyAng, 'right', null, targetExtR);
             extSpringKR = 560;
             extDampingKR = 32;
         } else {
@@ -1305,8 +1334,8 @@ class Narwhal {
             const cand = globalThis.activeGrabCandidate;
             const lPos = (leftSevered || this.leftFlipperItem) ? null : getWhaleFlipperWorldPos(this, 'left');
             const rPos = (rightSevered || this.rightFlipperItem) ? null : getWhaleFlipperWorldPos(this, 'right');
-            const dL = lPos ? Math.hypot(cand.x - lPos.x, cand.y - lPos.y) : Infinity;
-            const dR = rPos ? Math.hypot(cand.x - rPos.x, cand.y - rPos.y) : Infinity;
+            const dL = lPos ? Math.sqrt((cand.x - lPos.x) * (cand.x - lPos.x) + (cand.y - lPos.y) * (cand.y - lPos.y)) : Infinity;
+            const dR = rPos ? Math.sqrt((cand.x - rPos.x) * (cand.x - rPos.x) + (cand.y - rPos.y) * (cand.y - rPos.y)) : Infinity;
             let reachSide = (cand.promptFlipperSide === 'left' || cand.promptFlipperSide === 'right')
                 ? cand.promptFlipperSide
                 : ((dL <= dR) ? 'left' : 'right');
@@ -1317,7 +1346,7 @@ class Narwhal {
             if (sock) {
                 const toX = cand.x - sock.sockX;
                 const toY = cand.y - sock.sockY;
-                const toLen = Math.hypot(toX, toY) || 1;
+                const toLen = Math.sqrt(toX * toX + toY * toY) || 1;
                 const fx = Math.cos(this.angle || 0), fy = Math.sin(this.angle || 0);
                 const sNx = -fy * sideSign, sNy = fx * sideSign;
                 const backComp = -(toX / toLen) * fx - (toY / toLen) * fy;
@@ -1356,7 +1385,8 @@ class Narwhal {
                     const flickPos = 1.12;
                     if (p < 0.24) {
                         const u = p / 0.24;
-                        throwAngle = 1.57 + (windPos - 1.57) * (1.0 - Math.pow(1.0 - u, 2));
+                        const om = 1.0 - u;
+                    throwAngle = 1.57 + (windPos - 1.57) * (1.0 - om * om);
                     } else if (p < 0.58) {
                         const u = (p - 0.24) / 0.34;
                         const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
@@ -1374,7 +1404,8 @@ class Narwhal {
                     const pushPos = 2.08;
                     if (p < 0.24) {
                         const u = p / 0.24;
-                        throwAngle = 1.57 + (windPos - 1.57) * (1.0 - Math.pow(1.0 - u, 2));
+                        const om = 1.0 - u;
+                    throwAngle = 1.57 + (windPos - 1.57) * (1.0 - om * om);
                     } else if (p < 0.58) {
                         const u = (p - 0.24) / 0.34;
                         const smooth = 0.5 - 0.5 * Math.cos(u * Math.PI);
@@ -1392,7 +1423,8 @@ class Narwhal {
                     const followSweep = 1.57 - strength * 0.90;
                     if (p < 0.22) {
                         const u = p / 0.22;
-                        const easeOut = 1.0 - Math.pow(1.0 - u, 3);
+                        const om = 1.0 - u;
+                const easeOut = 1.0 - om * om * om;
                         throwAngle = startCock + (forwardPeak - startCock) * easeOut;
                     } else if (p < 0.58) {
                         const u = (p - 0.22) / 0.36;
@@ -1494,14 +1526,11 @@ class Narwhal {
         const _normAng = _normAngPre;
         // Measure angular error along the valid connected arc through the nose (±PI),
         // never taking the shortest wrap across the forbidden rear wedge around the tail (0).
-        const _toNoseAng = (rawA) => {
-            const a = _normAng(rawA);
-            if (Math.abs(a) < REAR_FLIPPER_MIN_FIN_ANGLE) {
-                return (a >= 0) ? -MAX_REAR_FLIPPER_ARC_RAD : MAX_REAR_FLIPPER_ARC_RAD;
-            }
-            return (a >= 0) ? (a - Math.PI) : (a + Math.PI);
-        };
-        const _flipperArcErr = (fromAng, toAng) => _toNoseAng(toAng) - _toNoseAng(fromAng);
+        if (subDt !== _lastFinSubDt) {
+            _lastFinSubDt = subDt;
+            _cachedFlipPressureDecay = Math.exp(-12.0 * subDt);
+            _cachedFlipHoldBleed = Math.exp(-32.0 * subDt);
+        }
         const ARM_SPEED_MULT = 1.20;
         const ARM_ACCEL_MULT = 1.20;
         const ARM_DAMP_MULT = 1.04;
@@ -1517,8 +1546,8 @@ class Narwhal {
         let rightYield = Number.isFinite(this._rightFlipYieldAngle) ? this._rightFlipYieldAngle : 0;
         let rightYieldVel = Number.isFinite(this._rightFlipYieldVel) ? this._rightFlipYieldVel : 0;
         let rightHoldT = Math.max(0, Number(this._rightFlipHoldTimer) || 0);
-        const flipPressureDecayStep = Math.exp(-12.0 * subDt);
-        const flipHoldBleed = Math.exp(-32.0 * subDt);
+        const flipPressureDecayStep = _cachedFlipPressureDecay;
+        const flipHoldBleed = _cachedFlipHoldBleed;
         const FLIP_YIELD_K = 225.0; // omega_n = 15 rad/s (~0.28s critically damped recovery)
         const FLIP_YIELD_D = 30.0;
         const leftMuscleEff = (!leftSevered && typeof this.getFlipperMuscleEfficiency === 'function')
@@ -1563,12 +1592,6 @@ class Narwhal {
             : 1.0;
         const wepInertiaFavorDiv = Math.max(0.85, 0.55 + 0.45 * wepMassFavor);
         // Weapon weight factor for cock-back pivoting (accounts for mass + top-heavy CoM lever arm; Sword ≈ 1.0, Axe ≈ 1.54)
-        const _calcCbWeightFactor = (w) => {
-            if (!w) return 1.0;
-            const mass = Math.max(0.5, Number(w.effectiveMass) || Number(w.baseMass) || 1.0);
-            const comDist = Math.max(0.15, (Number(w.comRatio) || 0.35) - (Number(w.gripRatio) || 0.14));
-            return 1.0 + Math.max(0.0, comDist - 0.20) * 0.90 + Math.max(0.0, Math.sqrt(mass) - 1.0) * 0.35;
-        };
         const leftCbW = leftWepItem || this.heldShield;
         const rightCbW = rightWepItem || this.heldShield;
         const leftCbWeight = _calcCbWeightFactor(leftCbW);
@@ -2011,7 +2034,11 @@ class Narwhal {
         this._rightFlipperCockBackBlendVel = (this._rightFlipperCockBackBlend === 0) ? 0 : cbBlendVelR;
 
         // Persist decayed pressure & yield state (exponential decay, zero single-frame snap)
-        const blockDecay = Math.exp(-12.0 * dt);
+        if (dt !== _lastFinDt) {
+            _lastFinDt = dt;
+            _cachedFinBlockDecay = Math.exp(-12.0 * dt);
+        }
+        const blockDecay = _cachedFinBlockDecay;
         this._leftFlipHoldTimer = leftHoldT < 0.001 ? 0 : leftHoldT;
         this._leftFlipPressure = leftPressure < 0.002 ? 0 : leftPressure;
         this._leftFlipYieldAngle = (leftPressure === 0 && Math.abs(leftYield) < 0.001 && Math.abs(leftYieldVel) < 0.002) ? 0 : leftYield;
@@ -2346,7 +2373,7 @@ class Narwhal {
         const infDash = (this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
         let stamMult = 1.0;
         if (!infDash && typeof this.stamina === 'number') {
-            const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 100;
+            const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 200;
             const sRatio = Math.max(0.0, Math.min(1.0, this.stamina / maxS));
             stamMult = this.isStaminaExhausted ? 0.35 : (0.50 + 0.50 * Math.sqrt(sRatio));
         }
@@ -2827,7 +2854,7 @@ class Narwhal {
      * - Lockout clears only once stamina recovers to >= staminaExhaustionThreshold (15%).
      */
     syncStaminaExhaustion() {
-        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 100;
+        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 200;
         if (this.isRobo && typeof this.maxFuel === 'number' && this.maxFuel > 0 && typeof this.fuel === 'number') {
             if (this._lastSyncedRoboFuel !== undefined && this.fuel !== this._lastSyncedRoboFuel) {
                 this.stamina = (this.fuel / this.maxFuel) * maxS;
@@ -2870,7 +2897,7 @@ class Narwhal {
         if (this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes) {
             return this.stamina;
         }
-        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 100;
+        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 200;
         const cur = (typeof this.stamina === 'number') ? this.stamina : maxS;
         this.stamina = Math.max(0, cur - amt);
         if (this.isRobo && typeof this.maxFuel === 'number' && this.maxFuel > 0) {
@@ -2895,7 +2922,7 @@ class Narwhal {
     grantStamina(amount) {
         const amt = Math.max(0, Number(amount) || 0);
         if (amt <= 0) return this.stamina;
-        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 100;
+        const maxS = (typeof this.staminaMax === 'number' && this.staminaMax > 0) ? this.staminaMax : 200;
         const cur = (typeof this.stamina === 'number') ? this.stamina : maxS;
         this.stamina = Math.min(maxS, cur + amt);
         if (this.isRobo && typeof this.maxFuel === 'number' && this.maxFuel > 0) {

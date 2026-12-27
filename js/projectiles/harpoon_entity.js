@@ -247,7 +247,7 @@ class HarpoonProjectile extends Projectile {
 
         // Reached max distance boundary from shooter
         const snout = this.getSnoutPosition();
-        const distFromShooter = Math.hypot(this.x - snout.x, this.y - snout.y);
+        const distFromShooter = Math.sqrt((this.x - snout.x) * (this.x - snout.x) + (this.y - snout.y) * (this.y - snout.y));
         if (distFromShooter >= this.maxRange || this.distanceTraveled >= this.maxRange) return true;
 
         // Tethered to an attached victim
@@ -356,7 +356,7 @@ class HarpoonProjectile extends Projectile {
             const snout = this.getSnoutPosition();
             const dx = snout.x - this.x;
             const dy = snout.y - this.y;
-            const dist = Math.hypot(dx, dy);
+            const dist = Math.sqrt(dx * dx + dy * dy);
             if (dist > this.maxRange * 0.40 && this.tether) {
                 const dirX = dx / (dist || 1);
                 const dirY = dy / (dist || 1);
@@ -389,7 +389,7 @@ class HarpoonProjectile extends Projectile {
         this.dropProgress = 0.0;
         this.hasHitFloor = false;
 
-        const curSpd = Math.hypot(this.vx, this.vy) || this.speed;
+        const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy)) || this.speed;
         const dot = this.vx * normalX + this.vy * normalY;
         this.vx = (this.vx - 2.0 * dot * normalX) * 0.65;
         this.vy = (this.vy - 2.0 * dot * normalY) * 0.65;
@@ -493,9 +493,19 @@ class HarpoonProjectile extends Projectile {
             this.vy *= waterDrag;
 
             // Map boundary check: harpoon collides with map boundary
-            if (this.x < boundPad || this.x > arenaBound - boundPad || this.y < boundPad || this.y > arenaBound - boundPad) {
-                this.x = Math.max(boundPad, Math.min(arenaBound - boundPad, this.x));
-                this.y = Math.max(boundPad, Math.min(arenaBound - boundPad, this.y));
+            const hitCircularWall = (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function')
+                ? clampPointToCircularArena(this.x, this.y, this.vx, this.vy, boundPad, 0.0, arenaBound, arenaBound)
+                : false;
+            const hitRectWall = (!hitCircularWall && !(typeof isCircularArenaMode === 'function' && isCircularArenaMode()))
+                && (this.x < boundPad || this.x > arenaBound - boundPad || this.y < boundPad || this.y > arenaBound - boundPad);
+            if (hitCircularWall || hitRectWall) {
+                if (hitCircularWall) {
+                    this.x = _circularArenaHitScratch.x;
+                    this.y = _circularArenaHitScratch.y;
+                } else {
+                    this.x = Math.max(boundPad, Math.min(arenaBound - boundPad, this.x));
+                    this.y = Math.max(boundPad, Math.min(arenaBound - boundPad, this.y));
+                }
                 this.vx = 0;
                 this.vy = 0;
                 this.state = 'DRIFTING';
@@ -511,7 +521,7 @@ class HarpoonProjectile extends Projectile {
             }
 
             // Check if harpoon reached its maximum range (3.5 whales long ~567px)
-            const distFromShooter = Math.hypot(this.x - snout.x, this.y - snout.y);
+            const distFromShooter = Math.sqrt((this.x - snout.x) * (this.x - snout.x) + (this.y - snout.y) * (this.y - snout.y));
             if (distFromShooter >= this.maxRange || this.distanceTraveled >= this.maxRange) {
                 // Reached max range without hitting anything: stop accelerating and enter unanchored state
                 this.state = 'UNANCHORED';
@@ -560,7 +570,7 @@ class HarpoonProjectile extends Projectile {
                 // Active Winch Reeling: The whale is slowly reeled into the shaft of the harpoon whale!
                 const dx = snout.x - this.x;
                 const dy = snout.y - this.y;
-                const dist = Math.hypot(dx, dy);
+                const dist = Math.sqrt(dx * dx + dy * dy);
                 const dirX = dx / (dist || 1);
                 const dirY = dy / (dist || 1);
                 const shaftDockDist = 36.0;
@@ -594,7 +604,7 @@ class HarpoonProjectile extends Projectile {
                     this.x += pX;
                     this.y += pY;
 
-                    const postDist = Math.hypot(snout.x - this.x, snout.y - this.y);
+                    const postDist = Math.sqrt((snout.x - this.x) * (snout.x - this.x) + (snout.y - this.y) * (snout.y - this.y));
                     if (postDist <= shaftDockDist + 0.05) {
                         this.isReeling = false;
                         this.isAtShaft = true;
@@ -681,7 +691,7 @@ class HarpoonProjectile extends Projectile {
             this.elevation = Math.min(1.0, this.elevation + dt * 4.0);
 
             // Re-dock when close to snout
-            const directDist = Math.hypot(snout.x - this.x, snout.y - this.y);
+            const directDist = Math.sqrt((snout.x - this.x) * (snout.x - this.x) + (snout.y - this.y) * (snout.y - this.y));
             if (directDist < 32.0) {
                 this.dock();
                 if (typeof sfx !== 'undefined' && sfx) {
@@ -698,7 +708,7 @@ class HarpoonProjectile extends Projectile {
             } else {
                 const dx = snout.x - this.x;
                 const dy = snout.y - this.y;
-                const dist = Math.hypot(dx, dy);
+                const dist = Math.sqrt(dx * dx + dy * dy);
                 if (dist < 32.0) {
                     reeledIn = true;
                 } else {
@@ -730,7 +740,7 @@ class HarpoonProjectile extends Projectile {
             this.angularVel *= deflDamp;
 
             // When deflection tumble settles, floats in water unanchored and continues dropping to seabed floor
-            if (Math.hypot(this.vx, this.vy) < 40) {
+            if (Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy)) < 40) {
                 this.state = 'UNANCHORED';
                 this.isUnanchored = true;
                 this.isAnchored = false;
@@ -776,7 +786,7 @@ class HarpoonProjectile extends Projectile {
                 const prevNode = this.tether.nodes[this.tether.nodes.length - 2];
                 const rDx = prevNode.x - this.rootX;
                 const rDy = prevNode.y - this.rootY;
-                const rDist = Math.hypot(rDx, rDy);
+                const rDist = Math.sqrt(rDx * rDx + rDy * rDy);
                 const restSeg = (this.tether.deployedLength || this.maxRange) / (this.tether.nodeCount - 1);
                 if (rDist > restSeg) {
                     const excess = rDist - restSeg;
@@ -794,7 +804,7 @@ class HarpoonProjectile extends Projectile {
             // 3. Taut distance check from shooter
             const curDx = this.x - snout.x;
             const curDy = this.y - snout.y;
-            const curDist = Math.hypot(curDx, curDy);
+            const curDist = Math.sqrt(curDx * curDx + curDy * curDy);
             if (curDist >= this.maxRange) {
                 const dirX = curDx / (curDist || 1);
                 const dirY = curDy / (curDist || 1);
@@ -802,7 +812,7 @@ class HarpoonProjectile extends Projectile {
                 this.y = snout.y + dirY * this.maxRange;
                 const sVx = (this.shooter && !this.shooter.isDead) ? (this.shooter.vx || 0) : 0;
                 const sVy = (this.shooter && !this.shooter.isDead) ? (this.shooter.vy || 0) : 0;
-                const shooterSpd = Math.hypot(sVx, sVy);
+                const shooterSpd = Math.sqrt(sVx * sVx + sVy * sVy);
                 if (shooterSpd > 10) {
                     this.vx = sVx * 0.92;
                     this.vy = sVy * 0.92;
@@ -816,7 +826,7 @@ class HarpoonProjectile extends Projectile {
             // 4. Hydrodynamic Weather-Vaning:
             // The unanchored harpoon is dragged from the root end (connected to the rope).
             // Water drag causes the harpoon to align so the sharp end (tip) trails behind, facing AWAY from the rope!
-            const curSpd = Math.hypot(this.vx, this.vy);
+            const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             if (hasTensionPull) {
                 // Tension pull from rope: sharp tip faces away from pull direction
                 const targetAngle = Math.atan2(-pullDirY, -pullDirX);
@@ -851,7 +861,7 @@ class HarpoonProjectile extends Projectile {
         // TAUT ROPE CONSTRAINT (Rope never extends beyond maxRange):
         const curDx = this.x - snout.x;
         const curDy = this.y - snout.y;
-        const curDist = Math.hypot(curDx, curDy);
+        const curDist = Math.sqrt(curDx * curDx + curDy * curDy);
         if (curDist >= this.maxRange) {
             if (this.state === 'ATTACHED') {
                 this.detach();
@@ -899,8 +909,15 @@ class HarpoonProjectile extends Projectile {
         }
 
         // Universal map boundary containment: harpoon can NEVER go across map boundary
-        this.x = Math.max(boundPad, Math.min(arenaBound - boundPad, this.x));
-        this.y = Math.max(boundPad, Math.min(arenaBound - boundPad, this.y));
+        if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+            if (clampPointToCircularArena(this.x, this.y, 0, 0, boundPad, 0.0, arenaBound, arenaBound)) {
+                this.x = _circularArenaHitScratch.x;
+                this.y = _circularArenaHitScratch.y;
+            }
+        } else {
+            this.x = Math.max(boundPad, Math.min(arenaBound - boundPad, this.x));
+            this.y = Math.max(boundPad, Math.min(arenaBound - boundPad, this.y));
+        }
 
         // Update endpoints
         this.rootX = this.x - Math.cos(this.angle) * 20.0;
@@ -910,15 +927,30 @@ class HarpoonProjectile extends Projectile {
 
         // Hard map boundary clamp for tip and root
         const tipMargin = 4.0;
-        if (this.tipX < tipMargin) { this.x += (tipMargin - this.tipX); this.tipX = tipMargin; }
-        else if (this.tipX > arenaBound - tipMargin) { this.x -= (this.tipX - (arenaBound - tipMargin)); this.tipX = arenaBound - tipMargin; }
-        if (this.tipY < tipMargin) { this.y += (tipMargin - this.tipY); this.tipY = tipMargin; }
-        else if (this.tipY > arenaBound - tipMargin) { this.y -= (this.tipY - (arenaBound - tipMargin)); this.tipY = arenaBound - tipMargin; }
+        if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+            if (clampPointToCircularArena(this.tipX, this.tipY, 0, 0, tipMargin, 0.0, arenaBound, arenaBound)) {
+                this.x += (_circularArenaHitScratch.x - this.tipX);
+                this.y += (_circularArenaHitScratch.y - this.tipY);
+                this.tipX = _circularArenaHitScratch.x;
+                this.tipY = _circularArenaHitScratch.y;
+            }
+            if (clampPointToCircularArena(this.rootX, this.rootY, 0, 0, tipMargin, 0.0, arenaBound, arenaBound)) {
+                this.x += (_circularArenaHitScratch.x - this.rootX);
+                this.y += (_circularArenaHitScratch.y - this.rootY);
+                this.rootX = _circularArenaHitScratch.x;
+                this.rootY = _circularArenaHitScratch.y;
+            }
+        } else {
+            if (this.tipX < tipMargin) { this.x += (tipMargin - this.tipX); this.tipX = tipMargin; }
+            else if (this.tipX > arenaBound - tipMargin) { this.x -= (this.tipX - (arenaBound - tipMargin)); this.tipX = arenaBound - tipMargin; }
+            if (this.tipY < tipMargin) { this.y += (tipMargin - this.tipY); this.tipY = tipMargin; }
+            else if (this.tipY > arenaBound - tipMargin) { this.y -= (this.tipY - (arenaBound - tipMargin)); this.tipY = arenaBound - tipMargin; }
 
-        if (this.rootX < tipMargin) { this.x += (tipMargin - this.rootX); this.rootX = tipMargin; }
-        else if (this.rootX > arenaBound - tipMargin) { this.x -= (this.rootX - (arenaBound - tipMargin)); this.rootX = arenaBound - tipMargin; }
-        if (this.rootY < tipMargin) { this.y += (tipMargin - this.rootY); this.rootY = tipMargin; }
-        else if (this.rootY > arenaBound - tipMargin) { this.y -= (this.rootY - (arenaBound - tipMargin)); this.rootY = arenaBound - tipMargin; }
+            if (this.rootX < tipMargin) { this.x += (tipMargin - this.rootX); this.rootX = tipMargin; }
+            else if (this.rootX > arenaBound - tipMargin) { this.x -= (this.rootX - (arenaBound - tipMargin)); this.rootX = arenaBound - tipMargin; }
+            if (this.rootY < tipMargin) { this.y += (tipMargin - this.rootY); this.rootY = tipMargin; }
+            else if (this.rootY > arenaBound - tipMargin) { this.y -= (this.rootY - (arenaBound - tipMargin)); this.rootY = arenaBound - tipMargin; }
+        }
 
         // Update rope tether physics (when not retracting, as retractStep handles tether retraction)
         if (this.state !== 'RETRACTING') {

@@ -100,7 +100,7 @@
          */
         computeDesiredShotCharge: function(bot, target, arenaW, arenaH) {
             if (!target) return 0.76;
-            const dist = Math.hypot(target.x - bot.x, target.y - bot.y);
+            const dist = Math.sqrt((target.x - bot.x) * (target.x - bot.x) + (target.y - bot.y) * (target.y - bot.y));
             const greenBlocked = this.isShotTrajectoryBlocked(bot.x, bot.y, target.x, target.y, bot, arenaW, arenaH, false);
             const speedBlocked = this.isShotTrajectoryBlocked(bot.x, bot.y, target.x, target.y, bot, arenaW, arenaH, true);
 
@@ -186,7 +186,7 @@
             if (bot._dbOffenseState === 'CHARGE') {
                 bot._dbChargeTimer = (bot._dbChargeTimer || 0) + dt;
                 const reqCharge = Math.max(0.18, (bot._dbTargetCharge !== undefined) ? bot._dbTargetCharge : 0.74);
-                const targetDist = target ? Math.hypot(target.x - bot.x, target.y - bot.y) : 600;
+                const targetDist = target ? Math.sqrt((target.x - bot.x) * (target.x - bot.x) + (target.y - bot.y) * (target.y - bot.y)) : 600;
                 const rangeSufficient = (curTelem.flightRange >= targetDist * 1.12);
 
                 // Continuously track & aim at target while holding charge
@@ -250,7 +250,7 @@
 
                 _applyOffenseTerritory(this, bot, dt, arenaW, arenaH, cx, isHomeLeft, 0.94);
 
-                const targetDist = target ? Math.hypot(target.x - bot.x, target.y - bot.y) : 600;
+                const targetDist = target ? Math.sqrt((target.x - bot.x) * (target.x - bot.x) + (target.y - bot.y) * (target.y - bot.y)) : 600;
                 const greenLaneBlocked = target ? this.isShotTrajectoryBlocked(bot.x, bot.y, target.x, target.y, bot, arenaW, arenaH, false) : false;
                 const speedLaneClear = target ? !this.isShotTrajectoryBlocked(bot.x, bot.y, target.x, target.y, bot, arenaW, arenaH, true) : false;
 
@@ -397,7 +397,7 @@
                 if (otherTeam === myTeam && myTeam !== 0) continue;
 
                 const isInvuln = (other.invulnTimer > 0) || (other.dodgeballPossessInvulnTimer > 0);
-                const d = Math.hypot(other.x - bot.x, other.y - bot.y);
+                const d = Math.sqrt((other.x - bot.x) * (other.x - bot.x) + (other.y - bot.y) * (other.y - bot.y));
                 let score = 2000 - d;
 
                 // Evaluate lane clearance under current charge and potential Speedball charge
@@ -456,7 +456,7 @@
                 const b = ballList[i];
                 if (!b || b.state === 'CARRIED' || b.isDead || b.active === false) continue;
 
-                const bSpd = Math.hypot(b.vx || 0, b.vy || 0);
+                const bSpd = Math.sqrt((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0));
                 // Fast fired balls are threats, not stationary/loose pickup balls
                 if (b.state === 'FIRED' && bSpd > 220) continue;
 
@@ -464,7 +464,7 @@
                 if (isHomeLeft && b.x > cx + this.SOFT_CENTERLINE_CROSS_MARGIN) continue;
                 if (!isHomeLeft && b.x < cx - this.SOFT_CENTERLINE_CROSS_MARGIN) continue;
 
-                const dist = Math.hypot(b.x - bot.x, b.y - bot.y);
+                const dist = Math.sqrt((b.x - bot.x) * (b.x - bot.x) + (b.y - bot.y) * (b.y - bot.y));
                 let score = dist;
 
                 // Mild preference for balls rolling inward onto home side rather than rolling away toward centerline
@@ -497,7 +497,7 @@
          */
         isBallClaimedByCloserAlly: function(ball, bot) {
             const list = (typeof entities !== 'undefined') ? entities : [];
-            const myDist = Math.hypot(ball.x - bot.x, ball.y - bot.y);
+            const myDist = Math.sqrt((ball.x - bot.x) * (ball.x - bot.x) + (ball.y - bot.y) * (ball.y - bot.y));
             const myTeam = bot.jerseyTeam || bot.team;
 
             for (let i = 0; i < list.length; i++) {
@@ -511,7 +511,7 @@
                     return true;
                 }
 
-                const allyDist = Math.hypot(ball.x - ally.x, ball.y - ally.y);
+                const allyDist = Math.sqrt((ball.x - ally.x) * (ball.x - ally.x) + (ball.y - ally.y) * (ball.y - ally.y));
                 const toBallAngle = Math.atan2(ball.y - ally.y, ball.x - ally.x);
                 const headingDiff = Math.abs(this.normalizeAngle(ally.angle - toBallAngle));
                 if (allyDist < myDist - 25 && headingDiff < 1.35) {
@@ -587,7 +587,7 @@
             }
             bot._dbRetrievalTarget = ball;
 
-            const dist = Math.hypot(ball.x - bot.x, ball.y - bot.y);
+            const dist = Math.sqrt((ball.x - bot.x) * (ball.x - bot.x) + (ball.y - bot.y) * (ball.y - bot.y));
             const isNearWall = this.isBallNearWall(ball, arenaW, arenaH);
 
             // Wall Retrieval State Machine: SWIM_AWAY -> PRIME -> DASH
@@ -601,14 +601,14 @@
                     bot._dbWallPickupTimer = (bot._dbWallPickupTimer || 0) + dt;
                     let awayX = bot.x - ball.x;
                     let awayY = bot.y - ball.y;
-                    const d = Math.hypot(awayX, awayY);
+                    const d = Math.sqrt(awayX * awayX + awayY * awayY);
                     if (d > 0.001) {
                         awayX /= d;
                         awayY /= d;
                     } else {
                         awayX = (arenaW * 0.5) - ball.x;
                         awayY = (arenaH * 0.5) - ball.y;
-                        const dC = Math.hypot(awayX, awayY);
+                        const dC = Math.sqrt(awayX * awayX + awayY * awayY);
                         if (dC > 0.001) {
                             awayX /= dC;
                             awayY /= dC;
@@ -737,7 +737,7 @@
             bot._dbPrevChaseHeadingDiff = headingDiff;
             const headingShrinkRate = dt > 0.0001 ? ((hDiffPrev - headingDiff) / dt) : 0;
 
-            const botSpd = Math.hypot(bot.vx || 0, bot.vy || 0);
+            const botSpd = Math.sqrt((bot.vx || 0) * (bot.vx || 0) + (bot.vy || 0) * (bot.vy || 0));
             const radialCloseVel = (bot.vx || 0) * Math.cos(angleToBall) + (bot.vy || 0) * Math.sin(angleToBall);
             const isMisaligned = (headingDiff > 0.42 && radialCloseVel < botSpd * 0.78);
             const isOrbitingClose = (dist < 125 && isMisaligned && headingShrinkRate < 1.25);
@@ -803,7 +803,7 @@
                 return _scratchTrajectory;
             }
 
-            const distToTarget = Math.hypot(target.x - bot.x, target.y - bot.y);
+            const distToTarget = Math.sqrt((target.x - bot.x) * (target.x - bot.x) + (target.y - bot.y) * (target.y - bot.y));
             const ballSpeed = (typeof optProjectileSpeed === 'number' && optProjectileSpeed > 100) ? optProjectileSpeed : 1350;
             // Average flight velocity accounting for drag
             const effSpeed = Math.max(480, ballSpeed - 0.5 * this.BALL_DRAG_RATE * distToTarget * 0.45);
@@ -858,7 +858,7 @@
             const minPlayY = bufY;
             const maxPlayY = arenaH - bufY;
 
-            const curDist = Math.hypot(target.x - bot.x, target.y - bot.y);
+            const curDist = Math.sqrt((target.x - bot.x) * (target.x - bot.x) + (target.y - bot.y) * (target.y - bot.y));
             const maxEffRange = (typeof flightRange === 'number' && flightRange > 200) ? flightRange * 0.88 : 900;
             const idealForwardX = isHomeLeft ? (cx - bufX * 1.45) : (cx + bufX * 1.45);
             const stepForward = (curDist > maxEffRange) ? 0.35 : 0.0;
@@ -876,7 +876,7 @@
             for (let k = 0; k < _lateralOffsets.length; k++) {
                 const candX = (k === 0 && !curBlocked && curDist <= maxEffRange) ? Math.max(minPlayX, Math.min(maxPlayX, bot.x)) : baseCandX;
                 const candY = Math.max(minPlayY, Math.min(maxPlayY, bot.y + _lateralOffsets[k]));
-                const dTarget = Math.hypot(target.x - candX, target.y - candY);
+                const dTarget = Math.sqrt((target.x - candX) * (target.x - candX) + (target.y - candY) * (target.y - candY));
 
                 const blocked = this.isShotTrajectoryBlocked(candX, candY, target.x, target.y, bot, arenaW, arenaH, assumeSpeedBall);
                 const blockedAsSpeed = blocked ? this.isShotTrajectoryBlocked(candX, candY, target.x, target.y, bot, arenaW, arenaH, true) : false;
@@ -899,12 +899,12 @@
                     const ally = entitiesList[e];
                     if (!ally || ally === bot || ally.isDead) continue;
                     if ((ally.jerseyTeam || ally.team || 0) !== myTeam) continue;
-                    const ad = Math.hypot(candX - ally.x, candY - ally.y);
+                    const ad = Math.sqrt((candX - ally.x) * (candX - ally.x) + (candY - ally.y) * (candY - ally.y));
                     if (ad < 150) score -= (150 - ad) * 1.8;
                 }
 
                 // Small travel cost so bot holds a steady lane once already well-angled
-                const moveDist = Math.hypot(candX - bot.x, candY - bot.y);
+                const moveDist = Math.sqrt((candX - bot.x) * (candX - bot.x) + (candY - bot.y) * (candY - bot.y));
                 score -= moveDist * 0.45;
 
                 if (k === 0) currentScore = score;
@@ -917,7 +917,7 @@
 
             const dx = bestX - bot.x;
             const dy = bestY - bot.y;
-            const dMove = Math.hypot(dx, dy);
+            const dMove = Math.sqrt(dx * dx + dy * dy);
             if (dMove > 18 && (curBlocked || bestScore > currentScore + 75)) {
                 const thrust = 260 * dt;
                 bot.vx += (dx / dMove) * thrust;
@@ -933,7 +933,7 @@
 
             const dx = toX - fromX;
             const dy = toY - fromY;
-            const dist = Math.hypot(dx, dy);
+            const dist = Math.sqrt(dx * dx + dy * dy);
             if (dist < 10) return false;
 
             const ux = dx / dist;
@@ -1005,7 +1005,7 @@
                 if (shooterBot && b === shooterBot.heldDodgeball) continue;
 
                 if (willBeSpeedBall) {
-                    const isStationary = Boolean(b.isStationary || b.stationary || (Math.hypot(b.vx || 0, b.vy || 0) <= (typeof DODGEBALL_STATIONARY_SPEED_THRESHOLD !== 'undefined' ? DODGEBALL_STATIONARY_SPEED_THRESHOLD : 40)));
+                    const isStationary = Boolean(b.isStationary || b.stationary || (Math.sqrt((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0)) <= (typeof DODGEBALL_STATIONARY_SPEED_THRESHOLD !== 'undefined' ? DODGEBALL_STATIONARY_SPEED_THRESHOLD : 40)));
                     if (isStationary) {
                         continue;
                     }

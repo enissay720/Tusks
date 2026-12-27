@@ -278,6 +278,8 @@
                 this._shadBatchCapI = capI;
                 this._shadBatchVerts = new Float32Array(capV * 4);
                 this._shadBatchIdx = new Uint16Array(capI);
+                this._shadBatchIdxDirty = true;
+                this._shadBatchLastICount = 0;
                 this._shadBatchGeom = new PIXI.Geometry()
                     .addAttribute('aVertexPosition', this._shadBatchVerts, 2, false, floatType, 16, 0)
                     .addIndex(this._shadBatchIdx);
@@ -354,9 +356,15 @@
             }
             const dstI = this._shadBatchIdx;
             const srcIdx = ng.idxArray;
+            let idxChanged = false;
             for (let i = 0; i < ic; i++) {
-                dstI[baseI + i] = baseV + srcIdx[i];
+                const idxVal = baseV + srcIdx[i];
+                if (dstI[baseI + i] !== idxVal) {
+                    dstI[baseI + i] = idxVal;
+                    idxChanged = true;
+                }
             }
+            if (idxChanged) this._shadBatchIdxDirty = true;
             this._shadBatchVCount = baseV + vc;
             this._shadBatchICount = baseI + ic;
             return true;
@@ -378,7 +386,11 @@
             if (!this._shadBatchIdxBuf && this._shadBatchGeom) {
                 this._shadBatchIdxBuf = this._shadBatchGeom.indexBuffer;
             }
-            if (this._shadBatchIdxBuf) this._shadBatchIdxBuf.update();
+            if (this._shadBatchIdxBuf && (this._shadBatchIdxDirty || this._shadBatchLastICount !== this._shadBatchICount)) {
+                this._shadBatchIdxBuf.update();
+                this._shadBatchIdxDirty = false;
+                this._shadBatchLastICount = this._shadBatchICount;
+            }
         }
         _bakeSharedTextures() { if (typeof _attachPixiWhaleTextures === "function") { _attachPixiWhaleTextures(PixiWhaleMeshRenderer); this._bakeSharedTextures(); } }
         /**
@@ -692,7 +704,7 @@
             const baseWidth = ent.baseWidth || 28;
             const cosA = Math.cos(ent.angle);
             const sinA = Math.sin(ent.angle);
-            const tuskLen = ent.tuskLength || 42;
+            const tuskLen = (ent.hasTusk === false) ? 0 : (ent.tuskLength || 42);
             const snoutDist = head.radius * 0.85;
 
             if (typeof this._syncAllWhaleDetails === 'function') {

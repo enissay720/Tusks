@@ -246,7 +246,7 @@
         const nodeCount = (ent.nodes && ent.nodes.length) ? ent.nodes.length : (ent.maxTargetSegments || (ent.level ? 11 + ent.level : 12));
         const segDist = ent.segmentDist || (typeof advSegmentSpacing !== 'undefined' ? advSegmentSpacing : 11);
         const baseWidth = ent.baseWidth || 28;
-        const tuskLen = ent.tuskLength || (typeof advBaseTuskLen !== 'undefined' ? advBaseTuskLen : 42);
+        const tuskLen = (ent.hasTusk === false) ? 0 : (ent.tuskLength || (typeof advBaseTuskLen !== 'undefined' ? advBaseTuskLen : 42));
 
         // Spine reach from head (node 0) to furthest tail fluke tip, plus fins and curvature margin
         const spineReach = (nodeCount + 2.0) * segDist + (baseWidth * 2.2);
@@ -622,7 +622,13 @@
                 PixiUtils.beginSpritePool(this._hudSpritePool);
                 PixiUtils.endSpritePool(this._hudSpritePool);
             }
-            const gaugeTime = (Date.now() % 1000000) * 0.001;
+            const nowMs = Date.now();
+            const gaugeTime = (nowMs % 1000000) * 0.001;
+            const flash333 = (Math.floor(nowMs / 333.33) % 2 === 0);
+            const flash333i = (Math.floor(nowMs / 333) % 2 === 0);
+            const flash166 = (Math.floor(nowMs / 166) % 2 === 0);
+            const nowSec = nowMs * 0.001;
+            const now5ms = nowMs * 0.005;
             if (this._hasDashBlurContent) {
                 if (this.dashBlurGraphics) this.dashBlurGraphics.clear();
                 if (this.dashBlurShadowGraphics) this.dashBlurShadowGraphics.clear();
@@ -817,7 +823,7 @@
                             sqAlpha *= (typeof invisibleToNpcAlpha !== 'undefined' ? invisibleToNpcAlpha : 0.50);
                         }
                         const isMenuInvuln = Boolean(ent.isPlayer && typeof isSettingsOpen === 'function' && isSettingsOpen());
-                        const isInvulnFlash = ((ent.invulnTimer > 0) || (ent.isPlayer && typeof cheatInvincible !== 'undefined' && cheatInvincible) || isMenuInvuln || (ent.hitGraceTimer > 0)) && (Math.floor(Date.now() / 333) % 2 === 0);
+                        const isInvulnFlash = ((ent.invulnTimer > 0) || (ent.isPlayer && typeof cheatInvincible !== 'undefined' && cheatInvincible) || isMenuInvuln || (ent.hitGraceTimer > 0)) && flash333i;
                         if (isInvulnFlash) sqAlpha *= 0.55;
                         SquidRendererCls.drawSquidEntity(cache.squidGraphics, ent, total3DScale, finalShadX, finalShadY, shadAlpha, sqAlpha);
                     }
@@ -841,7 +847,7 @@
                 // Zero-FBO Pooled Additive Forcefield Shield Glow Sprite (also reused for yellow near-miss dodge flash glow)
                 const isNearMissYellowGlow = Boolean(
                     !ent.isDead && ent.nearMissFlashTimer !== undefined && ent.nearMissFlashTimer > 0
-                    && (Math.floor(Date.now() / 333.33) % 2 === 0)
+                    && flash333
                 );
                 const showGlowAura = Boolean((hasShield && glowShieldEnabled) || isNearMissYellowGlow);
                 if (showGlowAura && this.meshRenderer && this.meshRenderer.shieldAuraTexture && glowLayer) {
@@ -1221,12 +1227,12 @@
                         this._syncDodgeballGaugeForCache(cache, ent, hudTex, useHudSprites, gaugeTime);
                     }
 
-                    // Universal Shared Stamina Bar Readout (0-100%) below non-mothership whales
+                    // Universal Shared Stamina Bar Readout (0-staminaMax) below non-mothership whales
                     if (!ent.isMothership && !ent.isSquid && typeof ent.stamina === 'number') {
-                        const maxStam = (typeof ent.staminaMax === 'number' && ent.staminaMax > 0) ? ent.staminaMax : 100;
+                        const maxStam = (typeof ent.staminaMax === 'number' && ent.staminaMax > 0) ? ent.staminaMax : 200;
                         const stamRatio = Math.max(0, Math.min(1.0, ent.stamina / maxStam));
                         const isExhausted = Boolean(ent.isStaminaExhausted);
-                        const isNearMissFlash = Boolean(ent.nearMissFlashTimer > 0 && (Math.floor(Date.now() / 333.33) % 2 === 0));
+                        const isNearMissFlash = Boolean(ent.nearMissFlashTimer > 0 && flash333);
                         const sBarW = 46;
                         const sBarH = 4;
                         const sBarX = ent.x - sBarW * 0.5;
@@ -1237,7 +1243,7 @@
                         if (isNearMissFlash) {
                             sFillCol = 0xfacc15;
                         } else if (isExhausted) {
-                            const exPulse = (Math.floor(Date.now() / 166) % 2 === 0);
+                            const exPulse = flash166;
                             sFillCol = exPulse ? 0xef4444 : 0xf59e0b;
                         } else if (stamRatio >= 0.999) {
                             sFillCol = 0xe2e8f0;
@@ -1397,7 +1403,7 @@
                         }
                         const dSpeed = (typeof dazedStarOrbitSpeed !== 'undefined' ? dazedStarOrbitSpeed : 4.2);
                         const S = (typeof dazedStarScale !== 'undefined' ? dazedStarScale : 10);
-                        const dTime = (Date.now() * 0.001) * dSpeed;
+                        const dTime = nowSec * dSpeed;
                         const tusk = (typeof ent.getTuskLine === 'function') ? ent.getTuskLine() : null;
                         const midX = tusk ? (tusk.rootX + (tusk.tipX - tusk.rootX) * 0.62) : (ent.x + Math.cos(ent.angle) * 28);
                         const midY = tusk ? (tusk.rootY + (tusk.tipY - tusk.rootY) * 0.62) : (ent.y + Math.sin(ent.angle) * 28);
@@ -1416,7 +1422,7 @@
                             for (let st = 0; st < cache.dazedStarSprites.length; st++) cache.dazedStarSprites[st].visible = false;
                         }
                         if (isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled)) {
-                            const time = Date.now() * 0.005;
+                            const time = now5ms;
                             const headX = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].x : ent.x;
                             const headY = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].y : ent.y;
                             this.hudGraphics.lineStyle(1.0, 0xca8a04, 1.0);
@@ -1850,14 +1856,18 @@
 
         updateNavalMines(camera, width, height) {
             if (typeof navalMines === 'undefined' || !navalMines) return;
+            if (navalMines.length === 0 && this.activeMineCaches.size === 0 && !this._hasMineChainContent) return;
             const pad = 260;
             const viewL = camera.x - pad;
             const viewR = camera.x + width + pad;
             const viewT = camera.y - pad;
             const viewB = camera.y + height + pad;
 
-            if (this.mineChainShadowGraphics) this.mineChainShadowGraphics.clear();
-            if (this.mineChainGraphics) this.mineChainGraphics.clear();
+            if (this._hasMineChainContent) {
+                if (this.mineChainShadowGraphics) this.mineChainShadowGraphics.clear();
+                if (this.mineChainGraphics) this.mineChainGraphics.clear();
+                this._hasMineChainContent = false;
+            }
 
             const seenMines = this._seenMines;
             seenMines.clear();
@@ -1923,6 +1933,7 @@
 
                 if (typeof mine.drawPixiChainAndAnchor === 'function') {
                     mine.drawPixiChainAndAnchor(this.mineChainGraphics, this.mineChainShadowGraphics, gOpacity);
+                    this._hasMineChainContent = true;
                 }
 
                 const pulse = mine.pulseFactor || 0;

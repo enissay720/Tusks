@@ -1,3 +1,9 @@
+let _ragLastD60 = -1;
+let _ragElecP = 0.35;
+let _ragSparkP = 0.45;
+let _ragLimbDamp = 0.90;
+let _ragLastDragKey = -1;
+let _ragWaterDrag = 1.0;
 class SeveredPart {
     constructor(nodes, color, initialVel, angularSpin, hasHead = false, hasTail = false, tuskLength = 41.99, baseWidth = 27.8, isRobo = false, isMothership = false, aiRole = '', segmentDist = 10.9, isPlayer = false, preassignedGib = null, visualVariant = null, hasFins = false, isHeadshot = false, finNodeIndex = undefined) {
         this.color = color;
@@ -536,7 +542,13 @@ class SeveredPart {
             this.electricTimer -= dt;
             const d60 = (dt || 0.016) * 60;
             const woundNode = (this.isHeadshot || !this.hasHead) ? this.nodes[0] : this.nodes[this.nodes.length - 1];
-            if (Math.random() < (1 - Math.pow(0.65, d60))) {
+            if (d60 !== _ragLastD60) {
+                _ragLastD60 = d60;
+                _ragElecP = 1 - Math.pow(0.65, d60);
+                _ragSparkP = 1 - Math.pow(0.55, d60);
+                _ragLimbDamp = Math.pow(0.90, d60);
+            }
+            if (Math.random() < _ragElecP) {
                 const zap = (typeof getPooledElectricZap === 'function')
                     ? getPooledElectricZap(
                         woundNode.x + (Math.random() - 0.5) * woundNode.radius,
@@ -556,7 +568,7 @@ class SeveredPart {
                     sfx.playElectricZapAt(woundNode.x, woundNode.y, 0.35);
                 }
             }
-            if (this.isHeadshot && this.isRobo && Math.random() < (1 - Math.pow(0.55, d60))) {
+            if (this.isHeadshot && this.isRobo && Math.random() < _ragSparkP) {
                 const spd = 30 + Math.random() * 90;
                 const ang = Math.random() * Math.PI * 2;
                 const col = Math.random() < 0.70 ? '#facc15' : '#38bdf8';
@@ -604,7 +616,12 @@ class SeveredPart {
 
         const isWhaleRagdoll = (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll);
         // Match living whale water drag parity: Math.exp(-globalFriction * dt * 42)
-        const waterDrag = Math.exp(-globalFriction * dt * 42);
+        const dragKey = dt * globalFriction;
+        if (dragKey !== _ragLastDragKey) {
+            _ragLastDragKey = dragKey;
+            _ragWaterDrag = Math.exp(-dragKey * 42);
+        }
+        const waterDrag = _ragWaterDrag;
         const whaleSpeedCap = (isWhaleRagdoll && typeof advSpeedCap !== 'undefined')
             ? (advSpeedCap * (typeof globalBaseSpeed !== 'undefined' ? globalBaseSpeed : 1.0))
             : Infinity;
@@ -657,10 +674,19 @@ class SeveredPart {
                     }
                 }
 
-                if (n.x < boundPad) { n.x = boundPad; n.vx = Math.abs(n.vx) * wallBounce; }
-                if (n.x > arenaW - boundPad) { n.x = arenaW - boundPad; n.vx = -Math.abs(n.vx) * wallBounce; }
-                if (n.y < boundPad) { n.y = boundPad; n.vy = Math.abs(n.vy) * wallBounce; }
-                if (n.y > arenaH - boundPad) { n.y = arenaH - boundPad; n.vy = -Math.abs(n.vy) * wallBounce; }
+                if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+                    if (clampPointToCircularArena(n.x, n.y, n.vx, n.vy, boundPad, wallBounce, arenaW, arenaH)) {
+                        n.x = _circularArenaHitScratch.x;
+                        n.y = _circularArenaHitScratch.y;
+                        n.vx = _circularArenaHitScratch.vx;
+                        n.vy = _circularArenaHitScratch.vy;
+                    }
+                } else {
+                    if (n.x < boundPad) { n.x = boundPad; n.vx = Math.abs(n.vx) * wallBounce; }
+                    if (n.x > arenaW - boundPad) { n.x = arenaW - boundPad; n.vx = -Math.abs(n.vx) * wallBounce; }
+                    if (n.y < boundPad) { n.y = boundPad; n.vy = Math.abs(n.vy) * wallBounce; }
+                    if (n.y > arenaH - boundPad) { n.y = arenaH - boundPad; n.vy = -Math.abs(n.vy) * wallBounce; }
+                }
             }
 
             if (nCount > 0) {
@@ -714,7 +740,14 @@ class SeveredPart {
                 }
                 if (this.isSquidBody) {
                     const head = this.nodes[0];
-                    const limbDamp = Math.pow(0.90, (dt || 0.016) * 60);
+                    const ld60 = (dt || 0.016) * 60;
+        if (ld60 !== _ragLastD60) {
+            _ragLastD60 = ld60;
+            _ragElecP = 1 - Math.pow(0.65, ld60);
+            _ragSparkP = 1 - Math.pow(0.55, ld60);
+            _ragLimbDamp = Math.pow(0.90, ld60);
+        }
+        const limbDamp = _ragLimbDamp;
                     const updateDeadLimbGroup = (limbList) => {
                         if (!limbList) return;
                         for (let l = 0; l < limbList.length; l++) {
@@ -957,10 +990,17 @@ function resolveRagdollPieceCollisions(piecesList) {
         } else {
             for (let nIdx = 0; nIdx < p.nodes.length; nIdx++) {
                 const n = p.nodes[nIdx];
-                if (n.x < 15) n.x = 15;
-                else if (n.x > arenaW - 15) n.x = arenaW - 15;
-                if (n.y < 15) n.y = 15;
-                else if (n.y > arenaH - 15) n.y = arenaH - 15;
+                if (typeof isCircularArenaMode === 'function' && isCircularArenaMode() && typeof clampPointToCircularArena === 'function') {
+                    if (clampPointToCircularArena(n.x, n.y, 0, 0, 15, 0.0, arenaW, arenaH)) {
+                        n.x = _circularArenaHitScratch.x;
+                        n.y = _circularArenaHitScratch.y;
+                    }
+                } else {
+                    if (n.x < 15) n.x = 15;
+                    else if (n.x > arenaW - 15) n.x = arenaW - 15;
+                    if (n.y < 15) n.y = 15;
+                    else if (n.y > arenaH - 15) n.y = arenaH - 15;
+                }
             }
         }
     }

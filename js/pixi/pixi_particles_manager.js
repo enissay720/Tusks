@@ -47,14 +47,18 @@
             if (typeof PIXI === 'undefined' || !PIXI.Graphics) return;
 
             try {
-                // 1. Soft circle texture for blood and silt
+                const renderer = (this.particleLayer && this.particleLayer.parent && this.particleLayer.parent.renderer)
+                    ? this.particleLayer.parent.renderer
+                    : null;
+                if (!renderer || typeof renderer.generateTexture !== 'function') return;
+
+                // 1. Soft circle texture for blood and silt (explicit 1x resolution, destroy temp Graphics)
                 const gDot = new PIXI.Graphics();
                 gDot.beginFill(0xffffff, 1.0);
                 gDot.drawCircle(8, 8, 8);
                 gDot.endFill();
-                if (this.particleLayer && this.particleLayer.parent && this.particleLayer.parent.renderer) {
-                    this.textures.dot = this.particleLayer.parent.renderer.generateTexture(gDot);
-                }
+                this.textures.dot = renderer.generateTexture(gDot, { resolution: 1 });
+                if (typeof gDot.destroy === 'function') gDot.destroy();
 
                 // 2. Bubble texture (hollow ring with specular highlight)
                 const gBubble = new PIXI.Graphics();
@@ -63,18 +67,16 @@
                 gBubble.beginFill(0xffffff, 0.45);
                 gBubble.drawCircle(5, 5, 2.5);
                 gBubble.endFill();
-                if (this.particleLayer && this.particleLayer.parent && this.particleLayer.parent.renderer) {
-                    this.textures.bubble = this.particleLayer.parent.renderer.generateTexture(gBubble);
-                }
+                this.textures.bubble = renderer.generateTexture(gBubble, { resolution: 1 });
+                if (typeof gBubble.destroy === 'function') gBubble.destroy();
 
                 // 3. Spark diamond texture
                 const gSpark = new PIXI.Graphics();
                 gSpark.beginFill(0xffffff, 1.0);
                 gSpark.drawPolygon([8, 0, 11, 8, 8, 16, 5, 8]);
                 gSpark.endFill();
-                if (this.particleLayer && this.particleLayer.parent && this.particleLayer.parent.renderer) {
-                    this.textures.spark = this.particleLayer.parent.renderer.generateTexture(gSpark);
-                }
+                this.textures.spark = renderer.generateTexture(gSpark, { resolution: 1 });
+                if (typeof gSpark.destroy === 'function') gSpark.destroy();
             } catch (e) {
                 // Texture generation fallback
             }
@@ -166,7 +168,7 @@
         }
 
         emitBlood(x, y, count = 20, colorHex = '#dc2626') {
-            if (typeof bloodEnabled !== 'undefined' && !bloodEnabled) return;
+            if (typeof bloodyEffectEnabled !== 'undefined' && !bloodyEffectEnabled) return;
             if (this.bloodEmitter && typeof this.bloodEmitter.spawnPos !== 'undefined') {
                 this.bloodEmitter.spawnPos.x = x;
                 this.bloodEmitter.spawnPos.y = y;
@@ -221,9 +223,9 @@
         update(dt) {
             for (let i = 0; i < this.emitters.length; i++) {
                 const em = this.emitters[i];
-                if (em && typeof em.update === 'function') {
-                    em.update(dt);
-                }
+                if (!em || typeof em.update !== 'function') continue;
+                if (typeof em.particleCount === 'number' && em.particleCount <= 0 && !em.emit) continue;
+                em.update(dt);
             }
         }
 

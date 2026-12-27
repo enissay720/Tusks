@@ -430,6 +430,11 @@ const lblSpawnEntityLevel = document.getElementById('lblSpawnEntityLevel');
 const slSpawnEntityLevel = document.getElementById('slSpawnEntityLevel');
 const valSpawnEntityLevel = document.getElementById('valSpawnEntityLevel');
 const btnSpawnNoAIEl = document.getElementById('btnSpawnNoAI');
+const spawnWhaleLoadoutWrap = document.getElementById('spawnWhaleLoadoutWrap');
+const chkSpawnWhaleTuskEl = document.getElementById('chkSpawnWhaleTusk');
+const chkSpawnWhaleArmoredEl = document.getElementById('chkSpawnWhaleArmored');
+const selSpawnLeftFlipperEl = document.getElementById('selSpawnLeftFlipper');
+const selSpawnRightFlipperEl = document.getElementById('selSpawnRightFlipper');
 const LEVEL_SPAWN_TYPES = {
     ffa: 'Whale',
     friendly: 'Whale',
@@ -440,6 +445,18 @@ const LEVEL_SPAWN_TYPES = {
     dodgeball_team2: 'Whale',
     zombie: 'Whale',
     squid: 'Squid'
+};
+const WHALE_LOADOUT_SPAWN_TYPES = {
+    ffa: true,
+    friendly: true,
+    reinforcement: true,
+    enemy: true,
+    robowhale: true,
+    robowhale_t2: true,
+    robowhale_t3: true,
+    dodgeball_team1: true,
+    dodgeball_team2: true,
+    zombie: true
 };
 const NOAI_CAPABLE_SPAWN_TYPES = {
     ffa: true,
@@ -478,6 +495,7 @@ const _setHiddenSafe = (el, hidden) => {
 const syncSpawnEntityLevelVisibility = (entityType) => {
     const kind = LEVEL_SPAWN_TYPES[entityType];
     const hasNoAIToggle = Boolean(NOAI_CAPABLE_SPAWN_TYPES[entityType]);
+    const isWhaleLoadout = Boolean(WHALE_LOADOUT_SPAWN_TYPES[entityType]);
     if (spawnEntityLevelWrap) {
         if (kind || hasNoAIToggle) {
             spawnEntityLevelWrap.classList.remove('hidden');
@@ -489,7 +507,30 @@ const syncSpawnEntityLevelVisibility = (entityType) => {
             spawnEntityLevelWrap.classList.add('hidden');
         }
     }
+    _setHiddenSafe(spawnWhaleLoadoutWrap, !isWhaleLoadout);
 };
+if (chkSpawnWhaleTuskEl) {
+    chkSpawnWhaleTuskEl.checked = (typeof placementWhaleHasTusk === 'undefined') ? true : Boolean(placementWhaleHasTusk);
+    chkSpawnWhaleTuskEl.addEventListener('change', (e) => {
+        placementWhaleHasTusk = Boolean(e.target.checked);
+    });
+}
+if (chkSpawnWhaleArmoredEl) {
+    chkSpawnWhaleArmoredEl.checked = (typeof placementWhaleArmored === 'undefined') ? false : Boolean(placementWhaleArmored);
+    chkSpawnWhaleArmoredEl.addEventListener('change', (e) => {
+        placementWhaleArmored = Boolean(e.target.checked);
+    });
+}
+if (selSpawnLeftFlipperEl) {
+    selSpawnLeftFlipperEl.addEventListener('change', (e) => {
+        placementWhaleLeftItem = e.target.value || 'none';
+    });
+}
+if (selSpawnRightFlipperEl) {
+    selSpawnRightFlipperEl.addEventListener('change', (e) => {
+        placementWhaleRightItem = e.target.value || 'none';
+    });
+}
 if (btnSpawnNoAIEl) {
     syncSpawnNoAIButton();
     btnSpawnNoAIEl.addEventListener('click', () => {
@@ -520,27 +561,64 @@ document.getElementById('btnSpawnEntity').addEventListener('click', () => {
 // Tab 4 Spawn — Grabbable Items subsection
 const _escapeSpawnOptHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 let _lastSpawnItemsSignature = '';
+function _populateFlipperSelect(selEl, registeredItems, sig) {
+    if (!selEl || typeof selEl.innerHTML !== 'string') return;
+    const expectedCount = registeredItems.length + 1;
+    if (sig === selEl._lastLoadoutItemsSig && selEl.options && selEl.options.length === expectedCount) return;
+    const prevValue = selEl.value || 'none';
+    let hasPrev = (prevValue === 'none');
+    let optsHtml = '<option value="none">None</option>';
+    for (let i = 0; i < registeredItems.length; i++) {
+        const it = registeredItems[i];
+        if (!it) continue;
+        if (it.id === prevValue) hasPrev = true;
+        optsHtml += `<option value="${_escapeSpawnOptHtml(it.id)}">${_escapeSpawnOptHtml(it.label || it.id)}</option>`;
+    }
+    selEl.innerHTML = optsHtml;
+    selEl._lastLoadoutItemsSig = sig;
+    selEl.value = hasPrev ? prevValue : 'none';
+}
+
 function syncSpawnItemOptions() {
-    const selEl = document.getElementById('selSpawnItem');
-    if (!selEl || typeof getGrabbableItemTypes !== 'function') return;
+    if (typeof getGrabbableItemTypes !== 'function') return;
     const registeredItems = getGrabbableItemTypes();
-    if (!registeredItems || registeredItems.length === 0 || typeof selEl.innerHTML !== 'string') return;
+    if (!registeredItems || registeredItems.length === 0) return;
     const sig = registeredItems.map(it => `${it.id}|${it.label}|${it.description || ''}`).join(';;');
-    if (sig === _lastSpawnItemsSignature && selEl.options && selEl.options.length === registeredItems.length) return;
-    const prevValue = selEl.value;
-    let hasPrev = false;
-    selEl.innerHTML = registeredItems
-        .map(it => {
-            if (it.id === prevValue) hasPrev = true;
-            const desc = it.description ? ` (${it.description})` : '';
-            return `<option value="${_escapeSpawnOptHtml(it.id)}">${_escapeSpawnOptHtml(it.label + desc)}</option>`;
-        })
-        .join('');
-    _lastSpawnItemsSignature = sig;
-    if (hasPrev) {
-        selEl.value = prevValue;
-    } else if (registeredItems[0]) {
-        selEl.value = registeredItems[0].id;
+
+    const selEl = document.getElementById('selSpawnItem');
+    if (selEl && typeof selEl.innerHTML === 'string') {
+        if (sig !== _lastSpawnItemsSignature || !selEl.options || selEl.options.length !== registeredItems.length) {
+            const prevValue = selEl.value;
+            let hasPrev = false;
+            selEl.innerHTML = registeredItems
+                .map(it => {
+                    if (it.id === prevValue) hasPrev = true;
+                    const desc = it.description ? ` (${it.description})` : '';
+                    return `<option value="${_escapeSpawnOptHtml(it.id)}">${_escapeSpawnOptHtml(it.label + desc)}</option>`;
+                })
+                .join('');
+            _lastSpawnItemsSignature = sig;
+            if (hasPrev) {
+                selEl.value = prevValue;
+            } else if (registeredItems[0]) {
+                selEl.value = registeredItems[0].id;
+            }
+        }
+    }
+
+    const leftFlipEl = document.getElementById('selSpawnLeftFlipper');
+    const rightFlipEl = document.getElementById('selSpawnRightFlipper');
+    _populateFlipperSelect(leftFlipEl, registeredItems, sig);
+    _populateFlipperSelect(rightFlipEl, registeredItems, sig);
+    if (leftFlipEl && typeof placementWhaleLeftItem === 'string') {
+        if (leftFlipEl.value !== placementWhaleLeftItem && Array.from(leftFlipEl.options || []).some(o => o.value === placementWhaleLeftItem)) {
+            leftFlipEl.value = placementWhaleLeftItem;
+        }
+    }
+    if (rightFlipEl && typeof placementWhaleRightItem === 'string') {
+        if (rightFlipEl.value !== placementWhaleRightItem && Array.from(rightFlipEl.options || []).some(o => o.value === placementWhaleRightItem)) {
+            rightFlipEl.value = placementWhaleRightItem;
+        }
     }
 }
 const selSpawnItemEl = document.getElementById('selSpawnItem');

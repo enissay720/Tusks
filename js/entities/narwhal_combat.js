@@ -23,7 +23,8 @@ Narwhal.TUSK_WEAPON_PROFILE = {
     lengthBonus: 0,
     powerBonus: 0,
     weakAgainst: { armor: true, shield: true, dedicatedWeapon: true },
-    armorDamageMult: 0.65,
+    armorDamageMult: 0.50,
+    armorBreakMult: 0.40,
     shieldDamageMult: 0.55,
     weaponDamageMult: 0.70,
     stabBaseDamage: 50,
@@ -34,9 +35,9 @@ Narwhal.TUSK_WEAPON_PROFILE = {
     clashDamageRatio: 0.50,
     clashMinDamage: 6,
     clashMaxDamage: 20,
-    clashStaminaLossMin: 12,
-    clashStaminaLossMax: 34,
-    parryStaminaLoss: 28,
+    clashStaminaLossMin: 0,
+    clashStaminaLossMax: 0,
+    parryStaminaLoss: 0,
     parryWindowSec: 0.12,
     impaleSpeedThreshold: 220,     // forward speed along tusk required to penetrate/impale body
     minValidStrikeSpeed: 75,       // passive touching below this speed deals zero damage
@@ -104,7 +105,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
                 this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 100) - 20);
                 this.chargeMeter = (this.fuel / (this.maxFuel || 100)) * this.maxCharges;
                 this._staminaDrainedThisTick = true;
-                this.stamina = (this.fuel / (this.maxFuel || 100)) * (this.staminaMax || 100);
+                this.stamina = (this.fuel / (this.maxFuel || 100)) * (this.staminaMax || 200);
                 if (this.fuel <= 0) {
                     this.fuel = 0;
                     this.stamina = 0;
@@ -618,7 +619,13 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
             if (ringDmg < 0.25) break;
 
             if (hasL) {
-                const resL = victim.applySegmentDamage(idxL, ringDmg);
+                let effDmgL = ringDmg;
+                let resL = null;
+                if (typeof victim.hasSegmentArmor === 'function' && victim.hasSegmentArmor(idxL) && typeof victim.applySegmentArmorDamage === 'function') {
+                    const aResL = victim.applySegmentArmorDamage(idxL, ringDmg, profile.armorBreakMult || 0.40);
+                    effDmgL = aResL.overflow;
+                }
+                if (effDmgL > 0) resL = victim.applySegmentDamage(idxL, effDmgL);
                 out.damageDealt += ringDmg;
                 out.hitCount++;
                 if (resL && resL.depleted) {
@@ -628,7 +635,13 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
                 }
             }
             if (hasR) {
-                const resR = victim.applySegmentDamage(idxR, ringDmg);
+                let effDmgR = ringDmg;
+                let resR = null;
+                if (typeof victim.hasSegmentArmor === 'function' && victim.hasSegmentArmor(idxR) && typeof victim.applySegmentArmorDamage === 'function') {
+                    const aResR = victim.applySegmentArmorDamage(idxR, ringDmg, profile.armorBreakMult || 0.40);
+                    effDmgR = aResR.overflow;
+                }
+                if (effDmgR > 0) resR = victim.applySegmentDamage(idxR, effDmgR);
                 out.damageDealt += ringDmg;
                 out.hitCount++;
                 if (resR && resR.depleted) {
@@ -667,7 +680,13 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
         if (segIdx < 0 || segIdx >= totalNodes) continue;
         if (canCheck && !this.canHitTuskSegment(victim, segIdx)) continue;
         if (canRecord) this.recordTuskSegmentHit(victim, segIdx, segCd);
-        const res = victim.applySegmentDamage(segIdx, unitDmg);
+        let effDmg = unitDmg;
+        let res = null;
+        if (typeof victim.hasSegmentArmor === 'function' && victim.hasSegmentArmor(segIdx) && typeof victim.applySegmentArmorDamage === 'function') {
+            const aRes = victim.applySegmentArmorDamage(segIdx, unitDmg, profile.armorBreakMult || 0.40);
+            effDmg = aRes.overflow;
+        }
+        if (effDmg > 0) res = victim.applySegmentDamage(segIdx, effDmg);
         out.damageDealt += unitDmg;
         out.hitCount++;
         if (res && res.depleted) {
@@ -872,7 +891,7 @@ Narwhal.prototype.retract = function() {
                     this.fuel = Math.max(0, this.fuel - 10);
                     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
                     this._staminaDrainedThisTick = true;
-                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+                    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
                     if (this.fuel <= 0) {
                         this.fuel = 0;
                         this.stamina = 0;
@@ -908,7 +927,7 @@ Narwhal.prototype.retract = function() {
             this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 70) - 20);
             this.chargeMeter = (this.fuel / (this.maxFuel || 70)) * this.maxCharges;
             this._staminaDrainedThisTick = true;
-            this.stamina = (this.fuel / (this.maxFuel || 70)) * (this.staminaMax || 100);
+            this.stamina = (this.fuel / (this.maxFuel || 70)) * (this.staminaMax || 200);
             if (this.fuel <= 0) {
                 this.fuel = 0;
                 this.stamina = 0;

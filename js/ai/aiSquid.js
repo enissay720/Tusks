@@ -121,7 +121,7 @@
         const sqR = squid.radius || (16 * sc);
         let ux = obs.x - threatX;
         let uy = obs.y - threatY;
-        const len = Math.hypot(ux, uy);
+        const len = Math.sqrt(ux * ux + uy * uy);
         if (len > 0.001) {
             ux /= len;
             uy /= len;
@@ -188,7 +188,7 @@
                     if (hitT < lookDist) {
                         const tx = bx + dirX * hitT - obs.x;
                         const ty = by + dirY * hitT - obs.y;
-                        const tLen = Math.hypot(tx, ty) || 1;
+                        const tLen = Math.sqrt(tx * tx + ty * ty) || 1;
                         const nx = tx / tLen;
                         const ny = ty / tLen;
                         const cross = dirX * (obs.y - by) - dirY * (obs.x - bx);
@@ -362,7 +362,7 @@
                 const d2 = dx * dx + dy * dy;
                 if (d2 > 620 * 620) continue;
                 computeCoverPoint(squid, obs, refThreatX, refThreatY);
-                const dCover = Math.hypot(squid._aiCoverX - bx, squid._aiCoverY - by);
+                const dCover = Math.sqrt((squid._aiCoverX - bx) * (squid._aiCoverX - bx) + (squid._aiCoverY - by) * (squid._aiCoverY - by));
                 if (dCover < bestObsScoreDist) {
                     bestObsScoreDist = dCover;
                     bestObs = obs;
@@ -560,7 +560,7 @@
             squid.aiBoostTimer = 0;
 
             squid.aiPatrolTimer -= stepDt;
-            const dToWp = Math.hypot(squid.aiTargetX - squid.x, squid.aiTargetY - squid.y);
+            const dToWp = Math.sqrt((squid.aiTargetX - squid.x) * (squid.aiTargetX - squid.x) + (squid.aiTargetY - squid.y) * (squid.aiTargetY - squid.y));
             if (squid.aiPatrolTimer <= 0 || dToWp < 90) {
                 squid.aiPatrolTimer = 2.0 + Math.random() * 2.2;
                 const center = maxArena * 0.5;
@@ -573,7 +573,7 @@
                     squid.aiTargetY = Math.max(260, Math.min(maxArena - 260, obs.y + Math.sin(orbitAng) * orbitR));
                 } else {
                     const awayCenter = Math.atan2(squid.y - center, squid.x - center);
-                    const distCenter = Math.hypot(squid.x - center, squid.y - center);
+                    const distCenter = Math.sqrt((squid.x - center) * (squid.x - center) + (squid.y - center) * (squid.y - center));
                     const baseAng = (distCenter < maxArena * 0.18)
                         ? awayCenter + (Math.random() - 0.5) * 1.2
                         : (squid.aiPatrolAngle + (Math.random() - 0.5) * 1.6);
@@ -608,7 +608,7 @@
 
             const dxP = px - squid.x;
             const dyP = py - squid.y;
-            const dPrey = Math.hypot(dxP, dyP);
+            const dPrey = Math.sqrt(dxP * dxP + dyP * dyP);
             const directAng = Math.atan2(dyP, dxP);
             let aimAng = directAng;
             let losBlocked = false;
@@ -694,7 +694,7 @@
             const ty = threat ? threat.y : squid.aiTargetY;
             let escapeX = squid.x - tx;
             let escapeY = squid.y - ty;
-            const eLen = Math.hypot(escapeX, escapeY);
+            const eLen = Math.sqrt(escapeX * escapeX + escapeY * escapeY);
             if (eLen > 0.001) {
                 escapeX /= eLen;
                 escapeY /= eLen;
@@ -749,7 +749,7 @@
 
             const dxC = coverX - squid.x;
             const dyC = coverY - squid.y;
-            const dCover = Math.hypot(dxC, dyC);
+            const dCover = Math.sqrt(dxC * dxC + dyC * dyC);
             const obsR = _getObstacleRadius(obs);
 
             // Check if direct path to cover point crosses through the anchor obstacle
@@ -775,7 +775,7 @@
             const steered = steerAroundObstacles(squid, routeAng, obsList, blockedBySelfObs ? null : obs, maxArena);
             squid.aiMoveAngle = steered;
 
-            const threatDist = threat ? Math.hypot(threat.x - squid.x, threat.y - squid.y) : 999;
+            const threatDist = threat ? Math.sqrt((threat.x - squid.x) * (threat.x - squid.x) + (threat.y - squid.y) * (threat.y - squid.y)) : 999;
             if (dCover > 95 * sc && threatDist < 380 && !squid.isBoostLocked && squid.fuel >= squid.maxFuel * 0.40 && !squid.isBoosting) {
                 if (typeof squid.dash === 'function') squid.dash(0.75);
             } else if (dCover <= 75 * sc) {

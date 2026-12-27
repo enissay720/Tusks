@@ -185,6 +185,83 @@ function updateDodgeballUIState(isDodgeball) {
     }
 }
 
+function updateArenaUIState(isArena) {
+    const isLocked = Boolean(isArena);
+    // 1. Obstacles disabled
+    const selObs = document.getElementById('selObstacles');
+    if (selObs) {
+        selObs.disabled = isLocked;
+        const obsContainer = (typeof selObs.closest === 'function' ? (selObs.closest('.stone-card') || selObs.closest('.bg-slate-50')) : null) || selObs.parentElement;
+        if (obsContainer) {
+            toggleClassSafe(obsContainer, 'opacity-40', isLocked);
+            toggleClassSafe(obsContainer, 'pointer-events-none', isLocked);
+        }
+    }
+    if (isLocked) {
+        obstacleSetting = 'off';
+        obstacles = [];
+    } else if (selObs && currentMode !== 'DODGEBALL') {
+        obstacleSetting = selObs.value;
+    }
+
+    // 2. Fauna disabled
+    const cbFauna = document.getElementById('cbThemeFauna');
+    if (cbFauna) {
+        cbFauna.disabled = isLocked;
+        const faunaContainer = (typeof cbFauna.closest === 'function' ? cbFauna.closest('.border-t') : null) || cbFauna.parentElement;
+        if (faunaContainer) {
+            toggleClassSafe(faunaContainer, 'opacity-40', isLocked);
+            toggleClassSafe(faunaContainer, 'pointer-events-none', isLocked);
+        }
+        if (isLocked) {
+            faunaEnabled = false;
+            if (typeof envFish !== 'undefined' && Array.isArray(envFish)) envFish.length = 0;
+            if (typeof envCrabs !== 'undefined' && Array.isArray(envCrabs)) envCrabs.length = 0;
+            if (typeof envSquids !== 'undefined' && Array.isArray(envSquids)) envSquids.length = 0;
+        } else if (currentMode !== 'DODGEBALL') {
+            faunaEnabled = cbFauna.checked;
+        }
+    }
+
+    // 3. Foliage disabled
+    const cbFoliage = document.getElementById('cbThemeFoliage');
+    if (cbFoliage) {
+        cbFoliage.disabled = isLocked;
+        const foliageContainer = (typeof cbFoliage.closest === 'function' ? cbFoliage.closest('.border-t') : null) || cbFoliage.parentElement;
+        if (foliageContainer) {
+            toggleClassSafe(foliageContainer, 'opacity-40', isLocked);
+            toggleClassSafe(foliageContainer, 'pointer-events-none', isLocked);
+        }
+        if (isLocked) {
+            foliageEnabled = false;
+            if (typeof envGrass !== 'undefined' && Array.isArray(envGrass)) envGrass.length = 0;
+            if (typeof envKelp !== 'undefined' && Array.isArray(envKelp)) envKelp.length = 0;
+        } else if (currentMode !== 'DODGEBALL') {
+            foliageEnabled = cbFoliage.checked;
+        }
+    }
+
+    // 4. Map Size locked to circular Arena
+    const mapBtns = [btnMapSmall, btnMapMedium, btnMapLarge].filter(Boolean);
+    if (isLocked) {
+        const arenaDiam = (typeof ARENA_CIRCLE_DIAMETER !== 'undefined') ? ARENA_CIRCLE_DIAMETER : 2400;
+        mapBtns.forEach(b => {
+            b.disabled = true;
+            b.classList.add('opacity-40', 'cursor-not-allowed');
+            b.classList.remove('hover:bg-gray-100', 'cursor-pointer');
+        });
+        if (mapLockNotice) {
+            mapLockNotice.classList.remove('hidden');
+            mapLockNotice.innerText = `Locked to Circular Arena (${arenaDiam}x${arenaDiam})`;
+        }
+    }
+
+    // 5. XP orbs removed in Arena mode
+    if (isLocked && typeof xpOrbs !== 'undefined' && Array.isArray(xpOrbs)) {
+        xpOrbs.length = 0;
+    }
+}
+
 function setGameMode(mode) {
     if (mode === 'MOTHERSHIP' || mode === 'ROBO') mode = 'HARVEST';
     currentMode = mode;
@@ -211,9 +288,9 @@ function setGameMode(mode) {
         }
     }
     clearPlacementOverlay();
-    const modeBtns = [btnModeFFA, btnModeTDM, btnModeRobo, btnModeHarvest, btnModeInfection, btnModeDodgeball].filter(Boolean);
+    const modeBtns = [btnModeFFA, btnModeTDM, btnModeRobo, btnModeHarvest, btnModeInfection, btnModeDodgeball, btnModeArena].filter(Boolean);
     modeBtns.forEach(btn => {
-        btn.className = "stone-btn mode-select-btn py-2 px-1 text-center text-[10.5px]";
+        btn.className = "stone-btn mode-select-btn py-2 px-1 text-center text-[10px]";
     });
 
     [mmGroupFFA, mmGroupTDM, mmGroupRobo].filter(Boolean).forEach(g => g.classList.add('hidden'));
@@ -253,6 +330,7 @@ function setGameMode(mode) {
                           mode === 'INFECTION' ? 'Infection Outbreak (Active)' :
                           mode === 'FFA' ? 'Free-For-All (Active)' :
                           mode === 'DODGEBALL' ? 'Dodgeball Arena (Active)' :
+                          mode === 'ARENA' ? 'Byzantine Arena (Active)' :
                           'Team Deathmatch (Active)';
         opt.selected = true;
         selGM.appendChild(opt);
@@ -277,7 +355,7 @@ function setGameMode(mode) {
 
     // Handle Harvest Mode 2% locked obstacle rule
     const selObs = document.getElementById('selObstacles');
-    if (selObs && mode !== 'DODGEBALL') {
+    if (selObs && mode !== 'DODGEBALL' && mode !== 'ARENA') {
         if (mode === 'HARVEST') {
             selObs.disabled = true;
             selObs.style.opacity = '0.5';
@@ -295,7 +373,21 @@ function setGameMode(mode) {
         ARENA_SIZE = 2090;
         dodgeballLeftTeam = (Math.random() < 0.5) ? 1 : 2;
         dodgeballRightTeam = (dodgeballLeftTeam === 1) ? 2 : 1;
+        updateArenaUIState(false);
         updateDodgeballUIState(true);
+        if (hudHotlineBox) hudHotlineBox.classList.add('hidden');
+        if (hudHotlinePrompt) hudHotlinePrompt.classList.add('hidden');
+    } else if (mode === 'ARENA') {
+        if (typeof sfx !== 'undefined' && sfx) {
+            if (typeof sfx.stopDodgeballWhoosh === 'function') sfx.stopDodgeballWhoosh();
+            if (typeof sfx.stopDazeSFX === 'function') sfx.stopDazeSFX();
+        }
+        const arenaDiam = (typeof ARENA_CIRCLE_DIAMETER !== 'undefined') ? ARENA_CIRCLE_DIAMETER : 2400;
+        ARENA_WIDTH = arenaDiam;
+        ARENA_HEIGHT = arenaDiam;
+        ARENA_SIZE = arenaDiam;
+        updateDodgeballUIState(false);
+        updateArenaUIState(true);
         if (hudHotlineBox) hudHotlineBox.classList.add('hidden');
         if (hudHotlinePrompt) hudHotlinePrompt.classList.add('hidden');
     } else {
@@ -306,6 +398,7 @@ function setGameMode(mode) {
         ARENA_WIDTH = ARENA_SIZE;
         ARENA_HEIGHT = ARENA_SIZE;
         updateDodgeballUIState(false);
+        updateArenaUIState(false);
 
         if (mode === 'ROBO') {
             if (mapLockNotice) mapLockNotice.classList.remove('hidden');
@@ -390,7 +483,7 @@ function setGameMode(mode) {
         if (hudDodgeballRoster) hudDodgeballRoster.classList.add('hidden');
         if (hudDodgeballControlPrompt) hudDodgeballControlPrompt.classList.add('hidden');
     } else if (mode === 'DODGEBALL') {
-        if (btnModeDodgeball) btnModeDodgeball.className = "stone-btn mode-select-btn is-active py-2 px-1 text-center text-[10.5px]";
+        if (btnModeDodgeball) btnModeDodgeball.className = "stone-btn mode-select-btn is-active py-2 px-1 text-center text-[10px]";
         if (modeDescription) modeDescription.innerText = "Dodgeball Arena: Team dodgeball in a 2090x1188 court. Blue (Team 1) vs Red (Team 2).";
         if (hudModeTag) hudModeTag.innerText = "Dodgeball Arena";
         const leftName = (dodgeballLeftTeam === 1) ? 'Blue (Team 1)' : 'Red (Team 2)';
@@ -403,6 +496,16 @@ function setGameMode(mode) {
             hudDodgeballRoster.classList.remove('hidden');
             if (typeof updateDodgeballWhalesHUD === 'function') updateDodgeballWhalesHUD();
         }
+    } else if (mode === 'ARENA') {
+        if (btnModeArena) btnModeArena.className = "stone-btn mode-select-btn is-active py-2 px-1 text-center text-[10px]";
+        if (modeDescription) modeDescription.innerText = "Byzantine Arena: Clean circular mosaic arena with randomly spawned weapons, shields, and armor clumps.";
+        if (hudModeTag) hudModeTag.innerText = "Byzantine Arena";
+        if (hudTeamInfo) hudTeamInfo.innerText = "Circular Mosaic Arena — Armaments Only";
+        if (hudMissionTimerBox) hudMissionTimerBox.classList.add('hidden');
+        if (hudMothershipFleetStatus) hudMothershipFleetStatus.classList.add('hidden');
+        if (hudHarvestTracker) hudHarvestTracker.classList.add('hidden');
+        if (hudDodgeballRoster) hudDodgeballRoster.classList.add('hidden');
+        if (hudDodgeballControlPrompt) hudDodgeballControlPrompt.classList.add('hidden');
     }
 }
 
@@ -412,9 +515,10 @@ if (btnModeRobo) btnModeRobo.addEventListener('click', () => setGameMode('ROBO')
 if (btnModeHarvest) btnModeHarvest.addEventListener('click', () => setGameMode('HARVEST'));
 if (btnModeInfection) btnModeInfection.addEventListener('click', () => setGameMode('INFECTION'));
 if (btnModeDodgeball) btnModeDodgeball.addEventListener('click', () => setGameMode('DODGEBALL'));
+if (btnModeArena) btnModeArena.addEventListener('click', () => setGameMode('ARENA'));
 
 function setMapSize(size, activeBtn, isForced = false) {
-    if ((currentMode === 'ROBO' || currentMode === 'DODGEBALL') && !isForced) return;
+    if ((currentMode === 'ROBO' || currentMode === 'DODGEBALL' || currentMode === 'ARENA') && !isForced) return;
     ARENA_SIZE = size;
     ARENA_WIDTH = size;
     ARENA_HEIGHT = size;

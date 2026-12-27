@@ -27,7 +27,69 @@ function spawnMothershipWithEscorts(x, y, isManual = false) {
     return ms;
 }
 
-function spawnBotAt(x, y, team = 0, isManual = false, forcedLevel = null) {
+function applyWhaleLoadout(bot, loadoutOpts = null) {
+    if (!bot || !loadoutOpts || bot.isMothership) return bot;
+    if (loadoutOpts.hasTusk === false) {
+        bot.hasTusk = false;
+        bot.tuskLength = 0;
+        bot._tuskCacheValid = false;
+    } else if (loadoutOpts.hasTusk === true && bot.hasTusk === false) {
+        bot.hasTusk = true;
+        if (typeof bot.updateStats === 'function') bot.updateStats(false);
+        bot._tuskCacheValid = false;
+    }
+    if (loadoutOpts.armored === true) {
+        const defaultMaxHp = (typeof Narwhal !== 'undefined' && Number.isFinite(Narwhal.ARMOR_MAX_HP)) ? Narwhal.ARMOR_MAX_HP : 100;
+        if (typeof ensureEntityArmorSlots === 'function') {
+            ensureEntityArmorSlots(bot);
+            if (Array.isArray(bot.segmentArmor)) {
+                for (let i = 0; i < bot.segmentArmor.length; i++) {
+                    const slot = bot.segmentArmor[i];
+                    if (!slot) continue;
+                    const maxHp = (slot.maxHp > 0) ? slot.maxHp : defaultMaxHp;
+                    slot.maxHp = maxHp;
+                    slot.hp = maxHp;
+                    slot.wearRatio = 0;
+                    slot.damageFlash = 0;
+                }
+            }
+            if (bot.flipperArmor) {
+                if (bot.flipperArmor.left) {
+                    const lMax = (bot.flipperArmor.left.maxHp > 0) ? bot.flipperArmor.left.maxHp : defaultMaxHp;
+                    bot.flipperArmor.left.maxHp = lMax;
+                    bot.flipperArmor.left.hp = lMax;
+                    bot.flipperArmor.left.wearRatio = 0;
+                    bot.flipperArmor.left.damageFlash = 0;
+                }
+                if (bot.flipperArmor.right) {
+                    const rMax = (bot.flipperArmor.right.maxHp > 0) ? bot.flipperArmor.right.maxHp : defaultMaxHp;
+                    bot.flipperArmor.right.maxHp = rMax;
+                    bot.flipperArmor.right.hp = rMax;
+                    bot.flipperArmor.right.wearRatio = 0;
+                    bot.flipperArmor.right.damageFlash = 0;
+                }
+            }
+            if (typeof syncEntityArmorSummary === 'function') syncEntityArmorSummary(bot);
+        } else if (typeof bot.equipArmorClump === 'function') {
+            bot.equipArmorClump(defaultMaxHp);
+        }
+    }
+    if (typeof spawnGrabbableItem === 'function') {
+        const equipSide = (side, typeId) => {
+            if (!typeId || typeId === 'none') return;
+            const item = spawnGrabbableItem(typeId, bot.x, bot.y);
+            if (item && typeof item.grab === 'function') {
+                item.grab(bot, side);
+            }
+        };
+        equipSide('left', loadoutOpts.leftFlipperItem);
+        equipSide('right', loadoutOpts.rightFlipperItem);
+    }
+    return bot;
+}
+if (typeof window !== 'undefined') window.applyWhaleLoadout = applyWhaleLoadout;
+
+function spawnBotAt(x, y, team = 0, isManual = false, forcedLevel = null, loadoutOpts = null) {
     let name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
     let isRobo = false;
     let archetypeKey = 'DEFAULT';
@@ -105,11 +167,15 @@ function spawnBotAt(x, y, team = 0, isManual = false, forcedLevel = null) {
         }
     }
 
+    if (loadoutOpts) {
+        applyWhaleLoadout(bot, loadoutOpts);
+    }
+
     entities.push(bot);
     return bot;
 }
 
-function spawnDodgeballBot(x, y, team = 1) {
+function spawnDodgeballBot(x, y, team = 1, loadoutOpts = null) {
     const isTeam1 = (team === 1);
     const names = isTeam1 ? FRIENDLY_NAMES : ENEMY_NAMES;
     const name = names[Math.floor(Math.random() * names.length)];
@@ -147,6 +213,10 @@ function spawnDodgeballBot(x, y, team = 1) {
     bot.angle = (team === leftTeam) ? 0 : Math.PI;
 
     bot.buildInitialSpine();
+    if (loadoutOpts) {
+        applyWhaleLoadout(bot, loadoutOpts);
+    }
+
     entities.push(bot);
     return bot;
 }
@@ -226,5 +296,83 @@ function spawnZombieAtRandomSafe(level = 1) {
         y = 180 + Math.random() * (arenaH - 360);
     }
     return spawnZombieAt(x, y, false, level);
+}
+
+const ARENA_ARMAMENT_TYPES = ['sword', 'axe', 'mace', 'trident', 'javelin', 'shield', 'armor_clump'];
+
+function spawnArenaArmaments(totalCount = 16) {
+    if (typeof currentMode !== 'undefined' && currentMode !== 'ARENA') return 0;
+    if (typeof spawnGrabbableItem !== 'function') return 0;
+
+    const arenaW = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 2400));
+    const arenaH = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : (typeof ARENA_SIZE !== 'undefined' ? ARENA_SIZE : 2400));
+    const cx = arenaW * 0.5;
+    const cy = arenaH * 0.5;
+    const outerR = Math.min(arenaW, arenaH) * 0.5;
+    const minCenterDist = 180;
+    const maxSpawnR = Math.max(minCenterDist + 80, outerR - 180);
+    const minSpacingSq = 115 * 115;
+
+    const count = Math.max(ARENA_ARMAMENT_TYPES.length, Math.floor(totalCount));
+    const spawnedPositions = [];
+    let spawned = 0;
+
+    for (let i = 0; i < count; i++) {
+        // Guarantee at least one of every armament type before random extras
+        const typeId = (i < ARENA_ARMAMENT_TYPES.length)
+            ? ARENA_ARMAMENT_TYPES[i]
+            : ARENA_ARMAMENT_TYPES[Math.floor(Math.random() * ARENA_ARMAMENT_TYPES.length)];
+
+        let sx = cx;
+        let sy = cy;
+        let placed = false;
+        for (let attempt = 0; attempt < 28; attempt++) {
+            const ang = Math.random() * Math.PI * 2;
+            // Uniform area sampling within the annulus [minCenterDist, maxSpawnR]
+            const rMinSq = minCenterDist * minCenterDist;
+            const rMaxSq = maxSpawnR * maxSpawnR;
+            const r = Math.sqrt(rMinSq + Math.random() * (rMaxSq - rMinSq));
+            const tx = cx + Math.cos(ang) * r;
+            const ty = cy + Math.sin(ang) * r;
+
+            let clear = true;
+            for (let j = 0; j < spawnedPositions.length; j++) {
+                const dx = tx - spawnedPositions[j].x;
+                const dy = ty - spawnedPositions[j].y;
+                if (dx * dx + dy * dy < minSpacingSq) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear) {
+                sx = tx;
+                sy = ty;
+                placed = true;
+                break;
+            }
+        }
+        if (!placed) {
+            const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+            const r = minCenterDist + Math.random() * (maxSpawnR - minCenterDist);
+            sx = cx + Math.cos(ang) * r;
+            sy = cy + Math.sin(ang) * r;
+        }
+
+        const item = spawnGrabbableItem(typeId, sx, sy);
+        if (item) {
+            item.angle = Math.random() * Math.PI * 2;
+            spawnedPositions.push({ x: sx, y: sy });
+            spawned++;
+        }
+    }
+    return spawned;
+}
+if (typeof window !== 'undefined') {
+    window.ARENA_ARMAMENT_TYPES = ARENA_ARMAMENT_TYPES;
+    window.spawnArenaArmaments = spawnArenaArmaments;
+}
+if (typeof globalThis !== 'undefined') {
+    globalThis.ARENA_ARMAMENT_TYPES = ARENA_ARMAMENT_TYPES;
+    globalThis.spawnArenaArmaments = spawnArenaArmaments;
 }
 

@@ -216,6 +216,167 @@
         }
     }
 
+    function _createInkDecalSlot() {
+        return {
+            active: false,
+            holdTimer: 0,
+            dissolveTimer: 0,
+            variant: 0,
+            seed: 0,
+            angleOffset: 0,
+            slideDir: 1,
+            bleedSpawned: false,
+            bleedEmittedCount: 0
+        };
+    }
+
+    function createEquipmentWearProfile(maxDurability = 100, seedOpt) {
+        const maxD = (typeof maxDurability === 'number' && Number.isFinite(maxDurability) && maxDurability > 0)
+            ? maxDurability
+            : 100;
+        const seed = (typeof seedOpt === 'number' && Number.isFinite(seedOpt)) ? seedOpt : Math.random();
+        return {
+            maxDurability: maxD,
+            durability: maxD,
+            wearRatio: 0,
+            scratchCount: 0,
+            dentCount: 0,
+            crackLevel: 0,
+            seed: seed,
+            inkSlot: _createInkDecalSlot()
+        };
+    }
+
+    function syncEquipmentWearProfile(profile, durability, maxDurability) {
+        if (!profile) return null;
+        const maxD = (typeof maxDurability === 'number' && Number.isFinite(maxDurability) && maxDurability > 0)
+            ? maxDurability
+            : (profile.maxDurability || 100);
+        const curD = (typeof durability === 'number' && Number.isFinite(durability))
+            ? Math.max(0, Math.min(maxD, durability))
+            : 0;
+        profile.maxDurability = maxD;
+        profile.durability = curD;
+        const wear = Math.max(0, Math.min(1, 1 - curD / maxD));
+        profile.wearRatio = wear;
+        profile.scratchCount = wear > 0.12 ? Math.min(5, Math.floor((wear - 0.12) * 7) + 1) : 0;
+        profile.dentCount = wear > 0.35 ? Math.min(3, Math.floor((wear - 0.35) * 5) + 1) : 0;
+        profile.crackLevel = wear > 0.60 ? (wear > 0.82 ? 2 : 1) : 0;
+        return profile;
+    }
+
+    function createArmorSlot(hp = 0, maxHp = 100, seedOpt) {
+        const maxVal = (typeof maxHp === 'number' && Number.isFinite(maxHp) && maxHp > 0) ? maxHp : 100;
+        const curVal = (typeof hp === 'number' && Number.isFinite(hp)) ? Math.max(0, Math.min(maxVal, hp)) : 0;
+        const wear = maxVal > 0 ? Math.max(0, Math.min(1, 1 - curVal / maxVal)) : 1;
+        return {
+            hp: curVal,
+            maxHp: maxVal,
+            wearRatio: wear,
+            damageFlash: 0,
+            seed: (typeof seedOpt === 'number' && Number.isFinite(seedOpt)) ? seedOpt : Math.random(),
+            inkSlot: _createInkDecalSlot()
+        };
+    }
+
+    function ensureEntityArmorSlots(ent) {
+        if (!ent) return null;
+        const nodeLen = (ent.nodes && ent.nodes.length) ? ent.nodes.length : 0;
+        if (!Array.isArray(ent.segmentArmor)) {
+            ent.segmentArmor = [];
+        }
+        while (ent.segmentArmor.length < nodeLen) {
+            ent.segmentArmor.push(createArmorSlot(0, 100));
+        }
+        if (ent.segmentArmor.length > nodeLen && nodeLen > 0) {
+            ent.segmentArmor.length = nodeLen;
+        }
+        if (!ent.flipperArmor) {
+            ent.flipperArmor = {
+                left: createArmorSlot(0, 100),
+                right: createArmorSlot(0, 100)
+            };
+        } else {
+            if (!ent.flipperArmor.left) ent.flipperArmor.left = createArmorSlot(0, 100);
+            if (!ent.flipperArmor.right) ent.flipperArmor.right = createArmorSlot(0, 100);
+        }
+        return ent.segmentArmor;
+    }
+
+    function syncEntityArmorSummary(ent) {
+        if (!ent) return false;
+        let totalHp = 0;
+        let activeCount = 0;
+        let anyInk = false;
+        const segArr = ent.segmentArmor;
+        if (Array.isArray(segArr)) {
+            for (let i = 0; i < segArr.length; i++) {
+                const a = segArr[i];
+                if (!a) continue;
+                if (a.hp > 0) {
+                    totalHp += a.hp;
+                    activeCount++;
+                    if (a.inkSlot && a.inkSlot.active) anyInk = true;
+                }
+                a.wearRatio = a.maxHp > 0 ? Math.max(0, Math.min(1, 1 - a.hp / a.maxHp)) : 1;
+            }
+        }
+        const fa = ent.flipperArmor;
+        if (fa) {
+            const lf = fa.left;
+            const rf = fa.right;
+            if (lf) {
+                if (lf.hp > 0) {
+                    totalHp += lf.hp;
+                    activeCount++;
+                    if (lf.inkSlot && lf.inkSlot.active) anyInk = true;
+                }
+                lf.wearRatio = lf.maxHp > 0 ? Math.max(0, Math.min(1, 1 - lf.hp / lf.maxHp)) : 1;
+            }
+            if (rf) {
+                if (rf.hp > 0) {
+                    totalHp += rf.hp;
+                    activeCount++;
+                    if (rf.inkSlot && rf.inkSlot.active) anyInk = true;
+                }
+                rf.wearRatio = rf.maxHp > 0 ? Math.max(0, Math.min(1, 1 - rf.hp / rf.maxHp)) : 1;
+            }
+        }
+        const hasAny = activeCount > 0;
+        ent.hasArmor = hasAny;
+        ent.isArmored = hasAny;
+        ent.armor = hasAny ? (totalHp / activeCount) : 0;
+        ent._hasActiveArmorInk = anyInk;
+        return hasAny;
+    }
+
+    function _cloneInkSlot(s) {
+        if (!s || !s.active) return _createInkDecalSlot();
+        return {
+            active: true,
+            holdTimer: s.holdTimer,
+            dissolveTimer: s.dissolveTimer,
+            variant: s.variant || 0,
+            seed: s.seed || 0,
+            angleOffset: s.angleOffset || 0,
+            slideDir: s.slideDir || 1,
+            bleedSpawned: true,
+            bleedEmittedCount: 6
+        };
+    }
+
+    function _cloneArmorSlot(a) {
+        if (!a || !(a.hp > 0)) return createArmorSlot(0, a && a.maxHp ? a.maxHp : 100);
+        return {
+            hp: a.hp,
+            maxHp: a.maxHp || 100,
+            wearRatio: a.maxHp > 0 ? Math.max(0, Math.min(1, 1 - a.hp / a.maxHp)) : 1,
+            damageFlash: 0,
+            seed: a.seed || 0,
+            inkSlot: _cloneInkSlot(a.inkSlot)
+        };
+    }
+
     function cloneVisualVariantForPart(victim, hasHead, startNodeIndex = 0) {
         ensureEntityVisualVariant(victim);
         const src = victim.visualVariant || {};
@@ -293,6 +454,31 @@
             (victim.isDead && liveDaze <= 0 ? victim._deathWasDazedFace : victim.isDazedFaceActive) ||
             dazeAtDeath >= 50
         );
+        let clonedSegmentArmor = null;
+        if (victim && Array.isArray(victim.segmentArmor) && victim.segmentArmor.length > 0) {
+            const startIdx = Math.max(0, startNodeIndex | 0);
+            let anyArm = false;
+            for (let i = startIdx; i < victim.segmentArmor.length; i++) {
+                if (victim.segmentArmor[i] && victim.segmentArmor[i].hp > 0) { anyArm = true; break; }
+            }
+            if (anyArm) {
+                clonedSegmentArmor = [];
+                for (let i = startIdx; i < victim.segmentArmor.length; i++) {
+                    clonedSegmentArmor.push(_cloneArmorSlot(victim.segmentArmor[i]));
+                }
+            }
+        }
+        let clonedFlipperArmor = null;
+        if (victim && victim.flipperArmor) {
+            const la = victim.flipperArmor.left;
+            const ra = victim.flipperArmor.right;
+            if ((la && la.hp > 0) || (ra && ra.hp > 0)) {
+                clonedFlipperArmor = {
+                    left: _cloneArmorSlot(la),
+                    right: _cloneArmorSlot(ra)
+                };
+            }
+        }
         const cloned = {
             wasInjured: isVictimInjured,
             roboHeadStyle: src.roboHeadStyle !== undefined ? src.roboHeadStyle : 0,
@@ -324,6 +510,8 @@
             hasDazedEyes: hasHead ? Boolean(wasDazedFaceAtDeath || dazeCloseAtDeath > 0.01) : false,
             inkedSegments: clonedInkedSegments,
             inkedFlippers: clonedInkedFlippers,
+            segmentArmor: clonedSegmentArmor,
+            flipperArmor: clonedFlipperArmor,
             damagedCutIndex: (typeof victim.damagedCutIndex === 'number' && Number.isFinite(victim.damagedCutIndex))
                 ? (victim.damagedCutIndex - Math.max(0, startNodeIndex | 0))
                 : null,
@@ -371,6 +559,11 @@
         generateSegmentProfiles,
         ensureEntityVisualVariant,
         updateRoboAnglerStalk,
+        createEquipmentWearProfile,
+        syncEquipmentWearProfile,
+        createArmorSlot,
+        ensureEntityArmorSlots,
+        syncEntityArmorSummary,
         cloneVisualVariantForPart
     };
 

@@ -1801,7 +1801,9 @@
 
             // 6. Placement Mode Cursor Overlay (Rotating dual arcs + pure DOM label)
             const hasDomPrompt = (typeof document !== 'undefined' && document.getElementById);
-            const promptEl = hasDomPrompt ? document.getElementById('hudPlacementPrompt') : null;
+            const promptEl = hasDomPrompt
+                ? (this._placementPromptEl || (this._placementPromptEl = document.getElementById('hudPlacementPrompt')))
+                : null;
             if (typeof isPlacementMode !== 'undefined' && isPlacementMode && typeof mouse !== 'undefined') {
                 const radius = 22;
                 const mx = mouse.x;
@@ -1831,7 +1833,7 @@
                     promptEl.classList.remove('hidden');
                     promptEl.style.left = `${Math.round(mx)}px`;
                     promptEl.style.top = `${Math.round(my)}px`;
-                    const titleEl = document.getElementById('hudPlacementTitle');
+                    const titleEl = this._placementTitleEl || (this._placementTitleEl = document.getElementById('hudPlacementTitle'));
                     if (titleEl) {
                         let deployName = 'Random FFA Enemy (T0)';
                         const pType = (typeof placementEntityType !== 'undefined') ? placementEntityType : '';

@@ -74,11 +74,20 @@ window.addEventListener('mousedown', (e) => {
                 ? Math.min(20, Math.max(1, Math.round(placementEntityLevel)))
                 : 1;
             const spawnNoAI = Boolean(typeof placementEntityNoAI !== 'undefined' && placementEntityNoAI);
-            const applySpawnWhaleOpts = (whale, applyLevel = true) => {
+            const spawnLoadoutOpts = {
+                hasTusk: (typeof placementWhaleHasTusk === 'undefined') ? true : Boolean(placementWhaleHasTusk),
+                armored: (typeof placementWhaleArmored === 'undefined') ? false : Boolean(placementWhaleArmored),
+                leftFlipperItem: (typeof placementWhaleLeftItem === 'string' && placementWhaleLeftItem) ? placementWhaleLeftItem : 'none',
+                rightFlipperItem: (typeof placementWhaleRightItem === 'string' && placementWhaleRightItem) ? placementWhaleRightItem : 'none'
+            };
+            const applySpawnWhaleOpts = (whale, applyLevel = true, applyLoadout = true) => {
                 if (!whale) return whale;
                 if (applyLevel && typeof whale.setLevel === 'function') {
                     whale.setLevel(spawnLv, true);
                     if (typeof whale.buildInitialSpine === 'function') whale.buildInitialSpine();
+                }
+                if (applyLoadout && !whale.isMothership && typeof applyWhaleLoadout === 'function') {
+                    applyWhaleLoadout(whale, spawnLoadoutOpts);
                 }
                 if (spawnNoAI) {
                     whale.isNoAI = true;
@@ -122,7 +131,7 @@ window.addEventListener('mousedown', (e) => {
             } else if (placementEntityType === 'dodgeball_team2') {
                 if (typeof spawnDodgeballBot === 'function') applySpawnWhaleOpts(spawnDodgeballBot(spawnX, spawnY, 2));
             } else if (placementEntityType === 'mothership') {
-                applySpawnWhaleOpts(spawnMothershipWithEscorts(spawnX, spawnY, true), false);
+                applySpawnWhaleOpts(spawnMothershipWithEscorts(spawnX, spawnY, true), false, false);
             } else if (placementEntityType === 'robowhale') {
                 const robo = new Narwhal(false, spawnX, spawnY, "ROBOWHALE", 'ROBO', true, 3);
                 robo.tier = 1;
@@ -186,7 +195,7 @@ window.addEventListener('mousedown', (e) => {
                     });
                 }
             } else {
-                applySpawnWhaleOpts(spawnBotAt(spawnX, spawnY, 0, true, spawnLv), false);
+                applySpawnWhaleOpts(spawnBotAt(spawnX, spawnY, 0, true, spawnLv, spawnLoadoutOpts), false, false);
             }
             return;
         } else if (e.button === 2) {

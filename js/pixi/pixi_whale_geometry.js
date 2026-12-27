@@ -74,10 +74,10 @@
     function _emitStation(lx, ly, cx, cy, rx, ry, prevBase, tSpine) {
         const aaPad = _gm.aaPad;
         let nlx = lx - cx, nly = ly - cy;
-        const lLen = Math.hypot(nlx, nly) || 1;
+        const lLen = Math.sqrt(nlx * nlx + nly * nly) || 1;
         nlx /= lLen; nly /= lLen;
         let nrx = rx - cx, nry = ry - cy;
-        const rLen = Math.hypot(nrx, nry) || 1;
+        const rLen = Math.sqrt(nrx * nrx + nry * nry) || 1;
         nrx /= rLen; nry /= rLen;
 
         const base = _gm.vCount;
@@ -139,13 +139,13 @@
 
             const sepX = lx - txPos, sepY = ly - tyPos;
             let nLx = -lty, nLy = ltx;
-            const nLLen = Math.hypot(nLx, nLy) || 1;
+            const nLLen = Math.sqrt(nLx * nLx + nLy * nLy) || 1;
             nLx /= nLLen; nLy /= nLLen;
             if (nLx * sepX + nLy * sepY < 0 || (s === FLUKE_STEPS)) {
                 if (s === FLUKE_STEPS) {
                     nLx = dir.nx * (isLeft ? 1 : -1) - dir.tx * 0.5;
                     nLy = dir.ny * (isLeft ? 1 : -1) - dir.ty * 0.5;
-                    const tipNLen = Math.hypot(nLx, nLy) || 1;
+                    const tipNLen = Math.sqrt(nLx * nLx + nLy * nLy) || 1;
                     nLx /= tipNLen; nLy /= tipNLen;
                 } else {
                     nLx = -nLx; nLy = -nLy;
@@ -153,7 +153,7 @@
             }
 
             let nTx = -tty, nTy = ttx;
-            const nTLen = Math.hypot(nTx, nTy) || 1;
+            const nTLen = Math.sqrt(nTx * nTx + nTy * nTy) || 1;
             nTx /= nTLen; nTy /= nTLen;
             if (-nTx * sepX - nTy * sepY < 0 && s < FLUKE_STEPS) {
                 nTx = -nTx; nTy = -nTy;
@@ -231,7 +231,7 @@
                     tx = workNodes[i - 1].x - workNodes[i + 1].x;
                     ty = workNodes[i - 1].y - workNodes[i + 1].y;
                 }
-                const len = Math.hypot(tx, ty) || 1;
+                const len = Math.sqrt(tx * tx + ty * ty) || 1;
                 tangents[i].tx = tx / len;
                 tangents[i].ty = ty / len;
             }
@@ -390,7 +390,7 @@
                         uVal = 0.5 - 0.5 * t;
                     }
                     const dx = px - head.x, dy = py - head.y;
-                    const dLen = Math.hypot(dx, dy) || 1;
+                    const dLen = Math.sqrt(dx * dx + dy * dy) || 1;
                     const nx = dx / dLen, ny = dy / dLen;
                     const latPx = dx * hNormX + dy * hNormY;
                     const capPx = Math.max(0.0, dx * t0.tx + dy * t0.ty);
@@ -413,8 +413,8 @@
                 const t0 = tangents[0];
                 const lb0 = leftBorder[0], rb0 = rightBorder[0];
                 const c0 = workNodes[0];
-                const lDist = Math.hypot(lb0.x - c0.x, lb0.y - c0.y);
-                const rDist = Math.hypot(rb0.x - c0.x, rb0.y - c0.y);
+                const lDist = Math.sqrt((lb0.x - c0.x) * (lb0.x - c0.x) + (lb0.y - c0.y) * (lb0.y - c0.y));
+                const rDist = Math.sqrt((rb0.x - c0.x) * (rb0.x - c0.x) + (rb0.y - c0.y) * (rb0.y - c0.y));
                 const vL = _addVert(lb0.x, lb0.y, 0.0, 1.0, lDist, 0.0, 0.0);
                 const vC = _addVert(c0.x, c0.y, 0.5, 1.0, 0.0, 0.0, 0.0);
                 const vR = _addVert(rb0.x, rb0.y, 1.0, 1.0, -rDist, 0.0, 0.0);
@@ -451,8 +451,8 @@
                 fl.leadCtrlRightX = tailNode.x - dir.nx * (spread * 0.38) - dir.tx * (flukeDepth * 0.12);
                 fl.leadCtrlRightY = tailNode.y - dir.ny * (spread * 0.38) - dir.ty * (flukeDepth * 0.12);
 
-                const lTailDist = Math.hypot(lbLast.x - tailNode.x, lbLast.y - tailNode.y);
-                const rTailDist = Math.hypot(rbLast.x - tailNode.x, rbLast.y - tailNode.y);
+                const lTailDist = Math.sqrt((lbLast.x - tailNode.x) * (lbLast.x - tailNode.x) + (lbLast.y - tailNode.y) * (lbLast.y - tailNode.y));
+                const rTailDist = Math.sqrt((rbLast.x - tailNode.x) * (rbLast.x - tailNode.x) + (rbLast.y - tailNode.y) * (rbLast.y - tailNode.y));
                 const notchDx = fl.notchX - tailNode.x, notchDy = fl.notchY - tailNode.y;
                 const notchCap = Math.max(0.0, -(notchDx * dir.tx + notchDy * dir.ty));
                 const brL = _addVert(lbLast.x, lbLast.y, 0.0, 1.0, lTailDist, 0.0, 1.0);

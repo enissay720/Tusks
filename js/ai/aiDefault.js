@@ -9,6 +9,29 @@ var AIDefault = {
     // Zero-allocation scratch objects for approach angle scoring & movement vectors
     _angleScoreScratch: { angle: 0, score: 0, moveX: 1, moveY: 0, alignDot: 1 },
     _angleOffsets: [0, 0.785398, -0.785398, 1.570796, -1.570796, 2.356194, -2.356194, Math.PI],
+    _aiEquipScratch: {
+        leftWep: null,
+        rightWep: null,
+        primaryWep: null,
+        primarySlot: null,
+        thrownItem: null,
+        thrownSlot: null,
+        shield: null,
+        shieldSlot: null,
+        hasMelee: false,
+        hasDualMelee: false,
+        hasThrown: false,
+        hasShield: false
+    },
+    _aiThreatScratch: {
+        detected: false,
+        threatX: 0,
+        threatY: 0,
+        threatDist: Infinity,
+        threatEnt: null,
+        isProjectile: false,
+        isUrgent: false
+    },
 
     /**
      * Computes effective AI mistake probability from daze continuum:
@@ -85,7 +108,7 @@ var AIDefault = {
      * Shared Advanced Movement vector application helper reusing MovementSystem alignment physics.
      */
     applyAdvMove: function(bot, moveX, moveY, mag) {
-        var len = Math.hypot(moveX, moveY);
+        var len = Math.sqrt(moveX * moveX + moveY * moveY);
         var nx = len > 1e-6 ? moveX / len : Math.cos(bot.angle || 0);
         var ny = len > 1e-6 ? moveY / len : Math.sin(bot.angle || 0);
         var m = (typeof mag === 'number') ? Math.max(0, Math.min(1, mag)) : 1.0;
@@ -155,7 +178,7 @@ var AIDefault = {
             }
 
             // Aggressive close-quarters sparring distance (~140..180px)
-            var nextDist = Math.hypot(px - target.x, py - target.y);
+            var nextDist = Math.sqrt((px - target.x) * (px - target.x) + (py - target.y) * (py - target.y));
             var distErr = Math.abs(nextDist - 155);
             score -= distErr * 0.50;
 
@@ -441,7 +464,7 @@ var AIDefault = {
         for (var i = 0; i < tracked.length; i++) {
             var other = tracked[i];
             if (!other.isDead && (other.isZombie || other.isTransforming)) {
-                var d = Math.hypot(bot.x - other.x, bot.y - other.y);
+                var d = Math.sqrt((bot.x - other.x) * (bot.x - other.x) + (bot.y - other.y) * (bot.y - other.y));
                 if (d < minDistZombie) {
                     minDistZombie = d;
                     closestZombie = other;
@@ -737,6 +760,27 @@ var AIDefault = {
         var leadAngle = Math.atan2(leadTargetY - bot.y, leadTargetX - bot.x);
 
         // Occasional close-quarters side-to-side tusk sword swipe (40% likely when cramped/cornered)
+        // Skilled AI weapon & shield combat (swords, axes, flails, thrown weapons, shields)
+        if (!target.isMothership && typeof this.updateWeaponAndShieldCombat === 'function') {
+            if (this.updateWeaponAndShieldCombat(bot, stepDt, directAngleToEnemy, leadAngle, d, target)) {
+                return;
+            }
+        }
+
+        // Tuskless unarmed whale avoids bare-tusk lunge spam
+        if (bot.hasTusk === false && !target.isMothership) {
+            var evadeR = 230;
+            var eDirX = Math.cos(directAngleToEnemy);
+            var eDirY = Math.sin(directAngleToEnemy);
+            if (!bot._aiSparSide) bot._aiSparSide = (Math.sin(bot.swimPhase || 0) >= 0 ? 1 : -1);
+            var ePerpX = -eDirY * bot._aiSparSide;
+            var ePerpY = eDirX * bot._aiSparSide;
+            var eRadial = (d < evadeR) ? -0.65 : ((d > evadeR + 120) ? 0.45 : 0.0);
+            bot.targetAngle = leadAngle;
+            this.applyAdvMove(bot, eDirX * eRadial + ePerpX * 0.85, eDirY * eRadial + ePerpY * 0.85, 0.95);
+            return;
+        }
+
         var isCramped = (!isTargetZombie && !target.isMothership && typeof this.isCrampedOrCornered === 'function')
             ? this.isCrampedOrCornered(bot, target, d)
             : false;
@@ -1236,7 +1280,7 @@ var AIDefault = {
         // Tightly circle / stay close around the concussed whale at tusk-clash distance
         var botRad = (bot.nodes && bot.nodes[0] && bot.nodes[0].radius) ? bot.nodes[0].radius : 14;
         var tgtRad = (headNode && headNode.radius) ? headNode.radius : 14;
-        var tuskReach = (bot.tuskLength || 52) + botRad + tgtRad;
+        var tuskReach = (bot.hasTusk === false ? 0 : (bot.tuskLength || 52)) + botRad + tgtRad;
         var tightOrbitR = Math.max(85, tuskReach * 1.15);
         var dirX = Math.cos(directAngleToEnemy);
         var dirY = Math.sin(directAngleToEnemy);
@@ -1418,7 +1462,7 @@ var AIDefault = {
 
         var botRad = (bot.nodes && bot.nodes[0] && bot.nodes[0].radius) ? bot.nodes[0].radius : 14;
         var tgtRad = (target.nodes && target.nodes[0] && target.nodes[0].radius) ? target.nodes[0].radius : 14;
-        var tuskReach = (bot.tuskLength || 52) + botRad + tgtRad;
+        var tuskReach = (bot.hasTusk === false ? 0 : (bot.tuskLength || 52)) + botRad + tgtRad;
         var enterDist = Math.max(155, tuskReach * 2.05);
         var exitDist = Math.max(210, tuskReach * 2.75);
 
@@ -1576,6 +1620,684 @@ var AIDefault = {
             }
         }
 
+        return true;
+    },
+
+    /**
+     * Classifies items currently held in a whale's left/right flippers without allocating.
+     */
+    getHeldEquipmentInfo: function(bot) {
+        var info = this._aiEquipScratch;
+        info.leftWep = null;
+        info.rightWep = null;
+        info.primaryWep = null;
+        info.primarySlot = null;
+        info.thrownItem = null;
+        info.thrownSlot = null;
+        info.shield = null;
+        info.shieldSlot = null;
+        info.hasMelee = false;
+        info.hasDualMelee = false;
+        info.hasThrown = false;
+        info.hasShield = false;
+        if (!bot) return info;
+
+        var leftSevered = (typeof bot.isFlipperSevered === 'function') ? bot.isFlipperSevered('left') : false;
+        var rightSevered = (typeof bot.isFlipperSevered === 'function') ? bot.isFlipperSevered('right') : false;
+        var lIt = leftSevered ? null : (bot.leftFlipperItem || null);
+        var rIt = rightSevered ? null : (bot.rightFlipperItem || null);
+
+        var isThrown = function(it) {
+            return Boolean(it && !it.isDead && !it.isBroken && (it.isThrownWeapon || it.isTrident || it.isJavelin || it.category === 'trident' || it.category === 'javelin'));
+        };
+        var isMelee = function(it) {
+            return Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon') && !isThrown(it));
+        };
+        var isShd = function(it) {
+            return Boolean(it && !it.isDead && !it.isBroken && (it.isShield || it.category === 'shield'));
+        };
+
+        if (isMelee(lIt)) info.leftWep = lIt;
+        if (isMelee(rIt)) info.rightWep = rIt;
+        if (info.rightWep) {
+            info.primaryWep = info.rightWep;
+            info.primarySlot = 'right';
+        } else if (info.leftWep) {
+            info.primaryWep = info.leftWep;
+            info.primarySlot = 'left';
+        }
+        info.hasMelee = Boolean(info.primaryWep);
+        info.hasDualMelee = Boolean(info.leftWep && info.rightWep);
+
+        if (isThrown(rIt)) {
+            info.thrownItem = rIt;
+            info.thrownSlot = 'right';
+        } else if (isThrown(lIt)) {
+            info.thrownItem = lIt;
+            info.thrownSlot = 'left';
+        }
+        info.hasThrown = Boolean(info.thrownItem);
+
+        if (isShd(lIt)) {
+            info.shield = lIt;
+            info.shieldSlot = 'left';
+        } else if (isShd(rIt)) {
+            info.shield = rIt;
+            info.shieldSlot = 'right';
+        }
+        info.hasShield = Boolean(info.shield);
+        return info;
+    },
+
+    /**
+     * Cleanly lowers held shield, clears active weapon flags, and cancels any throw charge.
+     */
+    lowerEquipmentAndCancelThrow: function(bot) {
+        if (!bot) return;
+        if (typeof bot.setActiveEquipmentAction === 'function') {
+            if (bot.isWeaponActive || bot.isShieldRaised || bot.activeEquipmentAction) {
+                bot.setActiveEquipmentAction(null);
+            }
+        }
+        bot.isLeftWeaponActive = false;
+        bot.isRightWeaponActive = false;
+        var held = bot.heldItem;
+        if (held && held.isChargingHeld && typeof held.cancelCharge === 'function') {
+            held.cancelCharge();
+        }
+    },
+
+    /**
+     * Zero-allocation incoming threat detector for shield blocking/parrying.
+     * Detects enemy lunging tusks, swinging active weapons, and incoming thrown projectiles/harpoons.
+     */
+    detectIncomingEquipmentThreat: function(bot, target, isInkBlind) {
+        var out = this._aiThreatScratch;
+        out.detected = false;
+        out.threatX = 0;
+        out.threatY = 0;
+        out.threatDist = Infinity;
+        out.threatEnt = null;
+        out.isProjectile = false;
+        out.isUrgent = false;
+        if (!bot || bot.isDead || isInkBlind) return out;
+
+        var bx = bot.x;
+        var by = bot.y;
+        var bestScore = -1;
+        var scanRange = 360;
+
+        // 1. Scan nearby enemy whales for lunging tusks or active weapon swings
+        var entList = (typeof entities !== 'undefined' && entities) ? entities : null;
+        if (entList) {
+            for (var i = 0; i < entList.length; i++) {
+                var e = entList[i];
+                if (!e || e === bot || e.isDead || e.isMothership) continue;
+                if (bot.team !== 0 && e.team === bot.team) continue;
+                var dx = e.x - bx;
+                var dy = e.y - by;
+                if (dx > scanRange || dx < -scanRange || dy > scanRange || dy < -scanRange) continue;
+                var dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist > scanRange || dist < 1) continue;
+
+                var toBotX = -dx / dist;
+                var toBotY = -dy / dist;
+                var eCos = Math.cos(e.angle || 0);
+                var eSin = Math.sin(e.angle || 0);
+                var facingDot = eCos * toBotX + eSin * toBotY;
+                var relVelTowards = (e.vx || 0) * toBotX + (e.vy || 0) * toBotY;
+
+                var threateningTusk = false;
+                if (e.hasTusk !== false && (e.tuskLength || 0) > 0) {
+                    var eTuskReach = (e.tuskLength || 48) + (e.baseWidth || 28) * 1.4 + (bot.baseWidth || 28) * 1.1;
+                    var isLunging = Boolean(e.isDashing || (e.dashWindupTimer && e.dashWindupTimer > 0) || relVelTowards > 230);
+                    if (isLunging && dist < Math.max(250, eTuskReach * 1.9) && facingDot > 0.35) {
+                        threateningTusk = true;
+                    }
+                }
+
+                var threateningWep = false;
+                var wepX = e.x;
+                var wepY = e.y;
+                if (e.isWeaponActive && !e.isShieldRaised) {
+                    var lW = (e.isLeftWeaponActive !== false && e.leftFlipperItem && e.leftFlipperItem.isWeapon) ? e.leftFlipperItem : null;
+                    var rW = (e.isRightWeaponActive !== false && e.rightFlipperItem && e.rightFlipperItem.isWeapon) ? e.rightFlipperItem : null;
+                    var actW = rW || lW;
+                    if (actW) {
+                        var wx = (actW.tipX !== undefined) ? actW.tipX : e.x;
+                        var wy = (actW.tipY !== undefined) ? actW.tipY : e.y;
+                        var wReach = Math.max(95, (actW.worldLength || 72) * 1.55 + (bot.baseWidth || 28) * 1.4);
+                        if (dist < wReach + 90 || Math.sqrt((wx - bx) * (wx - bx) + (wy - by) * (wy - by)) < wReach) {
+                            threateningWep = true;
+                            wepX = wx;
+                            wepY = wy;
+                        }
+                    }
+                }
+
+                if (threateningTusk || threateningWep) {
+                    var score = (threateningWep ? 240 : 190) + Math.max(0, scanRange - dist) + (e === target ? 40 : 0);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        out.detected = true;
+                        out.threatX = threateningWep ? wepX : e.x;
+                        out.threatY = threateningWep ? wepY : e.y;
+                        out.threatDist = dist;
+                        out.threatEnt = e;
+                        out.isProjectile = false;
+                        out.isUrgent = Boolean(e.isDashing || threateningWep || dist < 170);
+                    }
+                }
+            }
+        }
+
+        // 2. Scan incoming thrown projectiles (tridents, javelins, etc.)
+        var itemPool = (typeof grabbableItems !== 'undefined' && grabbableItems) ? grabbableItems : null;
+        if (itemPool) {
+            var projRange = 460;
+            for (var j = 0; j < itemPool.length; j++) {
+                var it = itemPool[j];
+                if (!it || it.isDead || it.state !== 'projectile') continue;
+                if (it.thrower === bot) continue;
+                if (it.thrower && bot.team !== 0 && it.thrower.team === bot.team) continue;
+                var pdx = bx - it.x;
+                var pdy = by - it.y;
+                if (pdx > projRange || pdx < -projRange || pdy > projRange || pdy < -projRange) continue;
+                var pvx = it.vx || 0;
+                var pvy = it.vy || 0;
+                var pSpd = Math.sqrt(pvx * pvx + pvy * pvy);
+                if (pSpd < 160) continue;
+                var pDist = Math.sqrt(pdx * pdx + pdy * pdy);
+                if (pDist < 1 || pDist > projRange) continue;
+                var approachDot = (pvx * pdx + pvy * pdy) / (pSpd * pDist);
+                if (approachDot < 0.72) continue;
+                var perpDist = Math.abs(pvx * pdy - pvy * pdx) / pSpd;
+                if (perpDist > (bot.baseWidth || 28) * 2.8 + 26) continue;
+                var pScore = 360 + (projRange - pDist);
+                if (pScore > bestScore) {
+                    bestScore = pScore;
+                    out.detected = true;
+                    out.threatX = it.x;
+                    out.threatY = it.y;
+                    out.threatDist = pDist;
+                    out.threatEnt = it.thrower || null;
+                    out.isProjectile = true;
+                    out.isUrgent = true;
+                }
+            }
+        }
+
+        // 3. Scan active harpoons/projectiles in projectiles list
+        var projPool = (typeof projectiles !== 'undefined' && projectiles) ? projectiles : null;
+        if (projPool) {
+            var hRange = 480;
+            for (var k = 0; k < projPool.length; k++) {
+                var pr = projPool[k];
+                if (!pr || pr.isDead) continue;
+                if (pr.owner === bot || pr.shooter === bot || pr.thrower === bot) continue;
+                var owner = pr.owner || pr.shooter || pr.thrower || null;
+                if (owner && bot.team !== 0 && owner.team === bot.team) continue;
+                var hdx = bx - pr.x;
+                var hdy = by - pr.y;
+                if (hdx > hRange || hdx < -hRange || hdy > hRange || hdy < -hRange) continue;
+                var hvx = pr.vx || 0;
+                var hvy = pr.vy || 0;
+                var hSpd = Math.sqrt(hvx * hvx + hvy * hvy);
+                if (hSpd < 140) continue;
+                var hDist = Math.sqrt(hdx * hdx + hdy * hdy);
+                if (hDist < 1 || hDist > hRange) continue;
+                var hDot = (hvx * hdx + hvy * hdy) / (hSpd * hDist);
+                if (hDot < 0.72) continue;
+                var hPerp = Math.abs(hvx * hdy - hvy * hdx) / hSpd;
+                if (hPerp > (bot.baseWidth || 28) * 2.8 + 26) continue;
+                var hScore = 370 + (hRange - hDist);
+                if (hScore > bestScore) {
+                    bestScore = hScore;
+                    out.detected = true;
+                    out.threatX = pr.x;
+                    out.threatY = pr.y;
+                    out.threatDist = hDist;
+                    out.threatEnt = owner;
+                    out.isProjectile = true;
+                    out.isUrgent = true;
+                }
+            }
+        }
+        return out;
+    },
+
+    /**
+     * Checks whether a thrown weapon has an unobstructed line of sight to (tx, ty).
+     */
+    hasClearThrowLOS: function(bot, target, tx, ty) {
+        var sx = bot.x;
+        var sy = bot.y;
+        var dx = tx - sx;
+        var dy = ty - sy;
+        var segLenSq = dx * dx + dy * dy;
+        if (segLenSq < 1) return false;
+        var invLenSq = 1.0 / segLenSq;
+
+        var obsList = (typeof getNearbyObstacles === 'function')
+            ? getNearbyObstacles((sx + tx) * 0.5, (sy + ty) * 0.5, Math.sqrt(segLenSq) * 0.5 + 80)
+            : (typeof obstacles !== 'undefined' ? obstacles : null);
+        if (obsList) {
+            for (var i = 0; i < obsList.length; i++) {
+                var obs = obsList[i];
+                if (!obs || obs.isDead) continue;
+                var t = ((obs.x - sx) * dx + (obs.y - sy) * dy) * invLenSq;
+                if (t <= 0.05 || t >= 0.95) continue;
+                var px = sx + dx * t;
+                var py = sy + dy * t;
+                var r = (obs.radius || Math.max(obs.width || 0, obs.height || 0) * 0.5) + 14;
+                var ox = obs.x - px;
+                var oy = obs.y - py;
+                if (ox * ox + oy * oy < r * r) return false;
+            }
+        }
+
+        if (bot.team !== 0 && typeof entities !== 'undefined' && entities) {
+            for (var j = 0; j < entities.length; j++) {
+                var other = entities[j];
+                if (!other || other === bot || other === target || other.isDead || other.team !== bot.team) continue;
+                var ot = ((other.x - sx) * dx + (other.y - sy) * dy) * invLenSq;
+                if (ot <= 0.08 || ot >= 0.92) continue;
+                var qx = sx + dx * ot;
+                var qy = sy + dy * ot;
+                var rr = (other.baseWidth || 28) * 1.15;
+                var rx = other.x - qx;
+                var ry = other.y - qy;
+                if (rx * rx + ry * ry < rr * rr) return false;
+            }
+        }
+        return true;
+    },
+
+    /**
+     * Keeps AI equipment clean when wandering / unarmed / inked / out of combat.
+     */
+    updateEquipmentIdleOrGuard: function(bot, dt) {
+        if (!bot) return false;
+        var stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+        var info = this.getHeldEquipmentInfo(bot);
+        if (!info.hasMelee && !info.hasThrown && !info.hasShield) return false;
+
+        var isInkBlind = (typeof bot.getHeadInkEffectStrength === 'function' && bot.getHeadInkEffectStrength() > 0.15);
+        if (bot.isDead || bot.isNoAI || bot.isAiDazeLocked || isInkBlind) {
+            this.lowerEquipmentAndCancelThrow(bot);
+            return false;
+        }
+
+        bot._aiShieldRestTimer = Math.max(0, (bot._aiShieldRestTimer || 0) - stepDt);
+        bot._aiShieldBashCooldown = Math.max(0, (bot._aiShieldBashCooldown || 0) - stepDt);
+
+        if (info.hasShield) {
+            var staminaMax = Math.max(1, bot.staminaMax || 200);
+            var staminaRatio = (typeof bot.stamina === 'number' ? bot.stamina : staminaMax) / staminaMax;
+            var threat = this.detectIncomingEquipmentThreat(bot, null, isInkBlind);
+            if (threat.detected && staminaRatio > 0.18 && !bot.isStaminaExhausted && bot._aiShieldRestTimer <= 0) {
+                var ang = Math.atan2(threat.threatY - bot.y, threat.threatX - bot.x);
+                bot.weaponCursorWorldX = bot.x + Math.cos(ang) * 150;
+                bot.weaponCursorWorldY = bot.y + Math.sin(ang) * 150;
+                bot.targetAngle = ang;
+                if (typeof bot.setActiveEquipmentAction === 'function') bot.setActiveEquipmentAction('shield');
+                return true;
+            }
+            if (staminaRatio <= 0.18 || bot.isStaminaExhausted) {
+                bot._aiShieldRestTimer = 0.75;
+            }
+        }
+        this.lowerEquipmentAndCancelThrow(bot);
+        return false;
+    },
+
+    /**
+     * Full weapon & shield combat driver routed exclusively through native Narwhal flipper gates:
+     * setActiveEquipmentAction('weapon' | 'shield' | null), isLeftWeaponActive / isRightWeaponActive,
+     * and weaponCursorWorldX / Y inside FLIPPER_MAX_REAR_ARC_RAD.
+     */
+    updateWeaponAndShieldCombat: function(bot, dt, directAngleToEnemy, leadAngle, d, target) {
+        if (!bot || !target || target.isDead) return false;
+        var info = this.getHeldEquipmentInfo(bot);
+        if (!info.hasMelee && !info.hasThrown && !info.hasShield) return false;
+
+        var stepDt = (dt > 0 && dt < 0.2) ? dt : 0.016;
+        var isInkBlind = (typeof bot.getHeadInkEffectStrength === 'function' && bot.getHeadInkEffectStrength() > 0.15);
+        var isSimple = (typeof aiDifficulty !== 'undefined' && aiDifficulty === 'simple');
+        var mistakeBase = isSimple ? 0.22 : 0.06;
+        var mistakeChance = this.getEffectiveMistakeChance(bot, mistakeBase);
+        var maxRearArc = (typeof Narwhal !== 'undefined' && Number.isFinite(Narwhal.MAX_REAR_FLIPPER_ARC_RAD))
+            ? (Narwhal.MAX_REAR_FLIPPER_ARC_RAD - 0.18)
+            : 2.18;
+        var bodyAng = bot.angle || 0;
+        var clampAimAng = function(desired) {
+            var rel = normalizeAngle(desired - bodyAng);
+            if (rel > maxRearArc) rel = maxRearArc;
+            else if (rel < -maxRearArc) rel = -maxRearArc;
+            return bodyAng + rel;
+        };
+
+        var staminaMax = Math.max(1, bot.staminaMax || 200);
+        var staminaCur = (typeof bot.stamina === 'number') ? bot.stamina : staminaMax;
+        var staminaRatio = staminaCur / staminaMax;
+
+        bot._aiShieldRestTimer = Math.max(0, (bot._aiShieldRestTimer || 0) - stepDt);
+        bot._aiShieldBashCooldown = Math.max(0, (bot._aiShieldBashCooldown || 0) - stepDt);
+        bot._aiWepTimer = Math.max(0, (bot._aiWepTimer || 0) - stepDt);
+        bot._aiWepDualTimer = Math.max(0, (bot._aiWepDualTimer || 0) - stepDt);
+        bot._aiMistakeReactTimer = Math.max(0, (bot._aiMistakeReactTimer || 0) - stepDt);
+        if (!bot._aiSparSide) bot._aiSparSide = (Math.sin(bot.swimPhase || 0) >= 0 ? 1 : -1);
+
+        var dirX = Math.cos(directAngleToEnemy);
+        var dirY = Math.sin(directAngleToEnemy);
+        var perpX = -dirY * bot._aiSparSide;
+        var perpY = dirX * bot._aiSparSide;
+
+        // 1. Thrown weapon logic (Trident / Javelin) when no melee weapon is active in close range
+        var meleeReach = info.hasMelee ? Math.max(58, info.primaryWep.worldLength || info.primaryWep.baseWorldLength || 76) : 0;
+        var wantsThrownNow = Boolean(info.hasThrown && (!info.hasMelee || d > meleeReach * 1.95));
+        if (wantsThrownNow) {
+            var tItem = info.thrownItem;
+            var tSpd = 760;
+            var tLead = Math.min(0.65, d / tSpd);
+            var tx = target.x + (target.vx || 0) * tLead;
+            var ty = target.y + (target.vy || 0) * tLead;
+            var aimAng = Math.atan2(ty - bot.y, tx - bot.x);
+            var headingErr = Math.abs(normalizeAngle(aimAng - bodyAng));
+            var clearLos = !isInkBlind && this.hasClearThrowLOS(bot, target, tx, ty);
+            var inThrowRange = (d >= 200 && d <= 760);
+
+            bot.targetAngle = aimAng;
+            bot.weaponCursorWorldX = tx;
+            bot.weaponCursorWorldY = ty;
+
+            // Keep spacing at medium-long range while lining up throw
+            var throwRadial = (d < 290) ? -0.65 : ((d > 580) ? 0.65 : 0.0);
+            this.applyAdvMove(bot, dirX * throwRadial + perpX * 0.65, dirY * throwRadial + perpY * 0.65, 0.90);
+
+            if (inThrowRange && clearLos && !bot.isStaminaExhausted && staminaRatio > 0.25) {
+                if (typeof bot.setActiveEquipmentAction === 'function' && bot.isShieldRaised) {
+                    bot.setActiveEquipmentAction(null);
+                }
+                if (!tItem.isChargingHeld && typeof tItem.beginCharge === 'function') {
+                    tItem.beginCharge();
+                }
+                var chargeVal = Number(tItem.spinCharge) || 0;
+                var targetCharge = isSimple ? 0.42 : 0.56;
+                if (chargeVal >= targetCharge && headingErr < (isSimple ? 0.34 : 0.22)) {
+                    if (typeof tItem.releaseCharge === 'function') tItem.releaseCharge(true);
+                    else if (typeof bot.throwHeldItem === 'function') bot.throwHeldItem();
+                }
+            } else if (tItem.isChargingHeld && typeof tItem.cancelCharge === 'function') {
+                tItem.cancelCharge();
+            }
+            return true;
+        } else if (info.hasThrown && info.thrownItem.isChargingHeld && typeof info.thrownItem.cancelCharge === 'function') {
+            info.thrownItem.cancelCharge();
+        }
+
+        // 2. Shield Threat Detection & Guard Decision
+        var threat = info.hasShield ? this.detectIncomingEquipmentThreat(bot, target, isInkBlind) : null;
+        if (info.hasShield && (staminaRatio <= 0.16 || bot.isStaminaExhausted)) {
+            bot._aiShieldRestTimer = 0.85;
+        }
+        var canRaiseShield = Boolean(info.hasShield && staminaRatio > 0.18 && !bot.isStaminaExhausted && bot._aiShieldRestTimer <= 0);
+        var shieldMistakeDrop = Boolean(canRaiseShield && !isInkBlind && bot._aiMistakeReactTimer <= 0 && Math.random() < mistakeChance * stepDt * 0.9);
+        if (shieldMistakeDrop) {
+            bot._aiMistakeReactTimer = 0.28 + Math.random() * 0.20;
+        }
+
+        var shouldRaiseShield = false;
+        if (canRaiseShield && threat && threat.detected && bot._aiMistakeReactTimer <= 0) {
+            if (!info.hasMelee) {
+                shouldRaiseShield = true;
+            } else if (threat.isProjectile || threat.isUrgent) {
+                shouldRaiseShield = true;
+            } else if (d > meleeReach * 1.45) {
+                shouldRaiseShield = true;
+            }
+        }
+
+        if (shouldRaiseShield) {
+            var shd = info.shield;
+            var thAng = Math.atan2(threat.threatY - bot.y, threat.threatX - bot.x);
+            var clampedThAng = clampAimAng(thAng);
+            bot.targetAngle = thAng;
+            bot.weaponCursorWorldX = bot.x + Math.cos(clampedThAng) * 160;
+            bot.weaponCursorWorldY = bot.y + Math.sin(clampedThAng) * 160;
+            if (typeof bot.setActiveEquipmentAction === 'function') {
+                bot.setActiveEquipmentAction('shield');
+            }
+            bot.isLeftWeaponActive = false;
+            bot.isRightWeaponActive = false;
+
+            // Opportunistic Shield Bash when an enemy presses straight into the raised shield
+            var shdReach = (shd.worldLength || shd.baseWorldLength || 60);
+            if (!isInkBlind && !threat.isProjectile && threat.threatDist < shdReach + 62 && staminaRatio > 0.48
+                && bot._aiShieldBashCooldown <= 0 && typeof shd.canStartBash === 'function' && shd.canStartBash(bot)) {
+                shd.startBash(bot);
+                bot.isShieldBashing = true;
+                bot.shieldBashTimer = shd.bashTimer || 0.28;
+                bot._aiShieldBashCooldown = 1.65 + Math.random() * 0.9;
+                if (typeof bot.dashInDirection === 'function') {
+                    bot.dashInDirection(Math.cos(thAng), Math.sin(thAng), true);
+                }
+            }
+
+            // Maintain strong guard footwork facing threat
+            var gRadial = (d < 115) ? -0.35 : ((d > 220) ? 0.50 : 0.0);
+            this.applyAdvMove(bot, dirX * gRadial + perpX * 0.58, dirY * gRadial + perpY * 0.58, 0.85);
+            return true;
+        }
+
+        // 3. Shield-only whale (no melee weapon, no immediate threat): lower shield to recover stamina and space carefully
+        if (!info.hasMelee) {
+            this.lowerEquipmentAndCancelThrow(bot);
+            if (bot.hasTusk === false) {
+                var sRadial = (d < 190) ? -0.55 : ((d > 300) ? 0.45 : 0.0);
+                bot.targetAngle = leadAngle;
+                this.applyAdvMove(bot, dirX * sRadial + perpX * 0.84, dirY * sRadial + perpY * 0.84, 0.92);
+                return true;
+            }
+            return false;
+        }
+
+        // 4. Melee Weapon Mastery (Sword, Axe, Flail/Mace) + Dual-Wield Coordination
+        if (staminaRatio <= 0.12 || bot.isStaminaExhausted) {
+            this.lowerEquipmentAndCancelThrow(bot);
+            bot.targetAngle = leadAngle;
+            this.applyAdvMove(bot, -dirX * 0.55 + perpX * 0.82, -dirY * 0.55 + perpY * 0.82, 0.95);
+            return true;
+        }
+
+        // Determine active weapon slot(s) for dual-wield or single-wield
+        var activeSlot = info.primarySlot;
+        var activeWep = info.primaryWep;
+        var dualBoth = false;
+        if (info.hasDualMelee) {
+            var crossToTarget = Math.cos(bodyAng) * dirY - Math.sin(bodyAng) * dirX; // >0 target is on right side
+            if (bot._aiWepDualTimer <= 0) {
+                bot._aiWepLeadSlot = (crossToTarget >= 0) ? 'right' : 'left';
+                bot._aiWepDualTimer = 0.55 + Math.random() * 0.35;
+            }
+            activeSlot = (bot._aiWepLeadSlot === 'left') ? 'left' : 'right';
+            activeWep = (activeSlot === 'left') ? info.leftWep : info.rightWep;
+            if (d < meleeReach * 1.45 && bot._aiWepDualTimer < 0.22 && !isSimple) {
+                dualBoth = true;
+            }
+        }
+
+        var sideSign = (activeSlot === 'left') ? -1 : 1;
+        var wepLen = Math.max(52, activeWep.worldLength || activeWep.baseWorldLength || 76);
+        var aimErr = isInkBlind ? ((Math.sin((bot._aiSimTime || 0) * 9.0) * 0.55)) : ((bot._aiMistakeActive === 'misread') ? (bot._aiMistakeAngleOffset || 0) : 0);
+        var targetCenterAng = leadAngle + aimErr;
+
+        // Compute ideal spacing & cursor motion per weapon archetype
+        var idealMinDist = wepLen * 1.0;
+        var idealMaxDist = wepLen * 1.6;
+        var engageWeaponDist = wepLen * 2.55;
+        var cursorAng = targetCenterAng;
+        var cursorDist = wepLen * 1.52;
+        var moveX = dirX;
+        var moveY = dirY;
+        var moveMag = 1.0;
+        var wantWeaponActive = (d <= engageWeaponDist);
+
+        if (activeWep.isFlail || activeWep.isMace) {
+            // FLAIL / MACE: Medium range (~1.2x-2.0x chain reach).
+            // Broad active side-to-side flipper swings combined with lateral swimming to whip head speed!
+            idealMinDist = wepLen * 1.2;
+            idealMaxDist = wepLen * 2.0;
+            var flailRate = isInkBlind ? 4.4 : (isSimple ? 5.2 : 6.9);
+            bot._aiWepPhase = (bot._aiWepPhase || 0) + stepDt * flailRate;
+            var fWave = Math.sin(bot._aiWepPhase);
+            if (bot._aiWepTimer <= 0) {
+                bot._aiSparSide = -bot._aiSparSide;
+                bot._aiWepTimer = 1.15 + Math.random() * 0.70;
+            }
+            cursorAng = clampAimAng(targetCenterAng + fWave * 1.42);
+            cursorDist = wepLen * 1.72;
+            var fDesired = wepLen * 1.58;
+            var fRadial = Math.max(-0.55, Math.min(0.85, (d - fDesired) / 68));
+            moveX = dirX * fRadial + perpX * 0.92;
+            moveY = dirY * fRadial + perpY * 0.92;
+            moveMag = 0.98;
+            bot.targetAngle = normalizeAngle(targetCenterAng + fWave * 0.14);
+        } else if (activeWep.isAxe) {
+            // AXE: Close range (~0.9x-1.4x haft reach).
+            // Heavy committed arcs: outer windup -> single full-speed cleave -> brief recover (no micro-wiggles).
+            idealMinDist = wepLen * 0.9;
+            idealMaxDist = wepLen * 1.4;
+            if (!bot._aiWepStyle || (bot._aiWepStyle !== 'AXE_WINDUP' && bot._aiWepStyle !== 'AXE_CLEAVE' && bot._aiWepStyle !== 'AXE_RECOVER')) {
+                bot._aiWepStyle = 'AXE_WINDUP';
+                bot._aiWepTimer = 0.34;
+                bot._aiWepDur = 0.34;
+                bot._aiWepSwingSide = sideSign;
+            }
+            if (bot._aiWepTimer <= 0) {
+                if (bot._aiWepStyle === 'AXE_WINDUP') {
+                    bot._aiWepStyle = 'AXE_CLEAVE';
+                    bot._aiWepDur = isInkBlind ? 0.44 : 0.34;
+                    bot._aiWepTimer = bot._aiWepDur;
+                } else if (bot._aiWepStyle === 'AXE_CLEAVE') {
+                    bot._aiWepStyle = 'AXE_RECOVER';
+                    bot._aiWepDur = 0.18;
+                    bot._aiWepTimer = bot._aiWepDur;
+                } else {
+                    bot._aiWepStyle = 'AXE_WINDUP';
+                    bot._aiWepDur = isSimple ? 0.42 : 0.32;
+                    bot._aiWepTimer = bot._aiWepDur;
+                    bot._aiWepSwingSide = -bot._aiWepSwingSide;
+                }
+            }
+            var aProg = Math.max(0, Math.min(1, 1.0 - (bot._aiWepTimer / Math.max(0.05, bot._aiWepDur || 0.32))));
+            var aSwingSign = bot._aiWepSwingSide || sideSign;
+            if (bot._aiWepStyle === 'AXE_WINDUP') {
+                cursorAng = clampAimAng(targetCenterAng + aSwingSign * (0.85 + 0.50 * aProg));
+                cursorDist = wepLen * 1.56;
+            } else if (bot._aiWepStyle === 'AXE_CLEAVE') {
+                var cleaveOff = aSwingSign * 1.35 + (-aSwingSign * 2.40) * aProg;
+                cursorAng = clampAimAng(targetCenterAng + cleaveOff);
+                cursorDist = wepLen * 1.58;
+            } else {
+                cursorAng = clampAimAng(targetCenterAng - aSwingSign * 0.65);
+                cursorDist = wepLen * 1.44;
+                wantWeaponActive = (d <= wepLen * 1.7);
+            }
+            var aDesired = wepLen * 1.15;
+            var aRadial = Math.max(-0.50, Math.min(0.95, (d - aDesired) / 55));
+            moveX = dirX * aRadial + perpX * 0.68;
+            moveY = dirY * aRadial + perpY * 0.68;
+            moveMag = 0.96;
+            bot.targetAngle = targetCenterAng;
+        } else {
+            // SWORD (default melee weapon): Close-Medium range (~1.0x-1.6x blade reach).
+            // Mixes wide lateral arc SLASH sweeps with straight cock-back -> forward THRUST jousts.
+            idealMinDist = wepLen * 1.0;
+            idealMaxDist = wepLen * 1.6;
+            if (!bot._aiWepStyle || (bot._aiWepStyle !== 'SWORD_SLASH' && bot._aiWepStyle !== 'SWORD_COCK' && bot._aiWepStyle !== 'SWORD_THRUST')) {
+                bot._aiWepStyle = 'SWORD_SLASH';
+                bot._aiWepDur = 0.72;
+                bot._aiWepTimer = 0.72;
+                bot._aiWepSwingSide = sideSign;
+            }
+            if (bot._aiWepTimer <= 0) {
+                if (bot._aiWepStyle === 'SWORD_SLASH') {
+                    var doThrust = (!isSimple && Math.random() < 0.45) || (Math.random() < 0.25);
+                    if (doThrust) {
+                        bot._aiWepStyle = 'SWORD_COCK';
+                        bot._aiWepDur = 0.18;
+                        bot._aiWepTimer = 0.18;
+                    } else {
+                        bot._aiWepStyle = 'SWORD_SLASH';
+                        bot._aiWepDur = 0.65 + Math.random() * 0.25;
+                        bot._aiWepTimer = bot._aiWepDur;
+                        bot._aiWepSwingSide = -bot._aiWepSwingSide;
+                    }
+                } else if (bot._aiWepStyle === 'SWORD_COCK') {
+                    bot._aiWepStyle = 'SWORD_THRUST';
+                    bot._aiWepDur = 0.26;
+                    bot._aiWepTimer = 0.26;
+                } else {
+                    bot._aiWepStyle = 'SWORD_SLASH';
+                    bot._aiWepDur = 0.70 + Math.random() * 0.25;
+                    bot._aiWepTimer = bot._aiWepDur;
+                    bot._aiWepSwingSide = -bot._aiWepSwingSide;
+                }
+            }
+            var sProg = Math.max(0, Math.min(1, 1.0 - (bot._aiWepTimer / Math.max(0.05, bot._aiWepDur || 0.65))));
+            if (bot._aiWepStyle === 'SWORD_COCK') {
+                // Pull cursor inside green cock-back region (d < Lf + Lw)
+                cursorAng = clampAimAng(targetCenterAng);
+                cursorDist = Math.max(24, wepLen * 0.42);
+            } else if (bot._aiWepStyle === 'SWORD_THRUST') {
+                // Snap straight forward through target bare flesh
+                cursorAng = clampAimAng(targetCenterAng);
+                cursorDist = wepLen * 2.15;
+            } else {
+                // Wide lateral slash arc sweeping cleanly across front/flanks
+                var swSign = bot._aiWepSwingSide || sideSign;
+                var sweepWave = Math.sin(sProg * Math.PI * 2.0) * swSign;
+                cursorAng = clampAimAng(targetCenterAng + sweepWave * 1.12);
+                cursorDist = wepLen * 1.54;
+            }
+            var sDesired = wepLen * 1.30;
+            var sRadial = Math.max(-0.55, Math.min(0.95, (d - sDesired) / 60));
+            moveX = dirX * sRadial + perpX * 0.78;
+            moveY = dirY * sRadial + perpY * 0.78;
+            moveMag = 0.96;
+            bot.targetAngle = targetCenterAng;
+        }
+
+        // Write desired cursor target strictly inside green perimeter; physics drives arm inertia organically
+        bot.weaponCursorWorldX = bot.x + Math.cos(cursorAng) * cursorDist;
+        bot.weaponCursorWorldY = bot.y + Math.sin(cursorAng) * cursorDist;
+
+        if (wantWeaponActive && Math.random() >= mistakeChance * stepDt * 0.4) {
+            if (typeof bot.setActiveEquipmentAction === 'function') {
+                bot.setActiveEquipmentAction('weapon');
+            }
+            bot.isLeftWeaponActive = Boolean(dualBoth ? info.leftWep : (activeSlot === 'left'));
+            bot.isRightWeaponActive = Boolean(dualBoth ? info.rightWep : (activeSlot === 'right'));
+        } else {
+            this.lowerEquipmentAndCancelThrow(bot);
+        }
+
+        bot.isPrimingFlank = false;
+        this.applyAdvMove(bot, moveX, moveY, moveMag);
+
+        // Occasional closing dash when sword thrusting or closing gap outside weapon reach
+        if (bot.chargeMeter >= 1.0 && !bot.isDashing && !bot.isRetracting && bot.dashWindupTimer <= 0 && !isInkBlind) {
+            if (bot._aiWepStyle === 'SWORD_THRUST' && d > wepLen * 1.2 && d < wepLen * 2.6 && Math.random() < 0.35) {
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(dirX, dirY);
+                }
+            } else if (d > idealMaxDist + 135 && Math.random() < 0.04) {
+                if (typeof bot.startBotDashWindupInDirection === 'function') {
+                    bot.startBotDashWindupInDirection(dirX, dirY);
+                }
+            }
+        }
         return true;
     },
 

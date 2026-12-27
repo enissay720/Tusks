@@ -2,6 +2,7 @@
 const _envCurrentScratch = { vx: 0, vy: 0 };
 
 // Fish Predator Evasion & Fatigue Tuning Knobs
+let _envFishTickParity = 0;
 const FISH_PREDATOR_RADIUS = 360;
 const FISH_NOTICE_CHANCE_BASE = 0.65;
 const FISH_NOTICE_INTERVAL_MIN = 0.5;
@@ -29,13 +30,17 @@ function updateEnvironment(dt, narwhals) {
     const activeObstacles = (typeof obstacles !== 'undefined') ? obstacles : [];
     const hasCurrentNoise = (typeof sampleOceanCurrent === 'function');
     const hasSimplex3D = (typeof simplexNoise3D === 'function');
+    const d60 = dt * 60;
+    const kelpDamp = Math.pow(0.84, d60);
+    const grassDamp = Math.pow(0.88, d60);
+    const crabIdleDamp = Math.pow(0.82, d60);
 
     // Pre-extract live predators (narwhals and squids) once per frame for zero-allocation proximity checks
     _liveWhalesScratch.length = 0;
     for (let i = 0; i < narwhals.length; i++) {
         const w = narwhals[i];
         if (w && !w.isDead) {
-            w._speedTemp = Math.hypot(w.vx, w.vy);
+            w._speedTemp = Math.sqrt((w.vx) * (w.vx) + (w.vy) * (w.vy));
             _liveWhalesScratch.push(w);
         }
     }
@@ -43,7 +48,7 @@ function updateEnvironment(dt, narwhals) {
         for (let s = 0; s < envSquids.length; s++) {
             const sq = envSquids[s];
             if (sq && !sq.isDead && !sq.isPlayer) {
-                sq._speedTemp = Math.hypot(sq.vx, sq.vy);
+                sq._speedTemp = Math.sqrt((sq.vx) * (sq.vx) + (sq.vy) * (sq.vy));
                 _liveWhalesScratch.push(sq);
             }
         }
@@ -144,11 +149,10 @@ function updateEnvironment(dt, narwhals) {
 
                     // Spring restitution & fluid drag damping (dt-normalized for 60/120Hz+ parity)
                     const springK = 32.0;
-                    const damp = Math.pow(0.84, dt * 60);
                     node.vx += (restX - node.x) * springK * dt;
                     node.vy += (restY - node.y) * springK * dt;
-                    node.vx *= damp;
-                    node.vy *= damp;
+                    node.vx *= kelpDamp;
+                    node.vy *= kelpDamp;
 
                     node.x += node.vx * dt;
                     node.y += node.vy * dt;
@@ -219,7 +223,6 @@ function updateEnvironment(dt, narwhals) {
                     }
 
                     // Return smoothly to rest (dt-normalized for 60/120Hz+ parity)
-                    const grassDamp = Math.pow(0.88, dt * 60);
                     blade.dispX *= grassDamp;
                     blade.dispY *= grassDamp;
                 }
@@ -231,11 +234,13 @@ function updateEnvironment(dt, narwhals) {
     // 2. UPDATE FAUNA: FISH (Multi-node spine physics, schooling & whale fright)
     // =========================================================================
     if (faunaEnabled && faunaFishEnabled) {
+        _envFishTickParity ^= 1;
         for (let i = 0; i < envFish.length; i++) {
             const fish = envFish[i];
             if (!fish || fish.isDead) continue;
             if (fish._grabbedBySquid && !fish._grabbedBySquid.isDead) continue;
             const head = fish.spine[0];
+            const doFishSense = (((i + _envFishTickParity) & 1) === 0);
 
             if (typeof fish.angle !== 'number') {
                 fish.angle = (head && typeof head.angle === 'number') ? head.angle : 0;
@@ -448,7 +453,7 @@ function updateEnvironment(dt, narwhals) {
                     if (minOrbDist < (head.radius || 7) + (closestOrb.radius || 6) + 4) {
                         closestOrb.life = 0; // Fish eats the XP orb!
                     }
-                } else if (!isOffscreen) {
+                } else if (!isOffscreen && doFishSense) {
                     // School cohesion & alignment using pre-grouped schoolMembers (bypassed when offscreen)
                     let avgX = 0, avgY = 0, avgAngle = 0, countInSchool = 0;
                     const school = fish.schoolMembers || envFish;
@@ -458,8 +463,7 @@ function updateEnvironment(dt, narwhals) {
                         const dx = head.x - other.spine[0].x;
                         const dy = head.y - other.spine[0].y;
                         if (Math.abs(dx) < 180 && Math.abs(dy) < 180) {
-                            const d = Math.hypot(dx, dy);
-                            if (d < 180) {
+                            if (dx * dx + dy * dy < 32400) {
                                 avgX += other.spine[0].x;
                                 avgY += other.spine[0].y;
                                 avgAngle += other.angle;
@@ -495,10 +499,10 @@ function updateEnvironment(dt, narwhals) {
                 }
 
                 // Simplified linear translation for offscreen fish
-                const mx = Math.cos(fish.angle) * fish.currSpeed * dt;
-                const my = Math.sin(fish.angle) * fish.currSpeed * dt;
-                head.x += mx;
-                head.y += my;
+                const offCosA = Math.cos(fish.angle);
+                const offSinA = Math.sin(fish.angle);
+                head.x += offCosA * fish.currSpeed * dt;
+                head.y += offSinA * fish.currSpeed * dt;
 
                 // Hard boundary clamp & rebound
                 const hardPad = 60;
@@ -508,6 +512,8 @@ function updateEnvironment(dt, narwhals) {
                 if (head.y < hardPad) { head.y = hardPad; fish.angle = -fish.angle; bounced = true; }
                 else if (head.y > arenaBound - hardPad) { head.y = arenaBound - hardPad; fish.angle = -fish.angle; bounced = true; }
 
+                const spCosA = bounced ? Math.cos(fish.angle) : offCosA;
+                const spSinA = bounced ? Math.sin(fish.angle) : offSinA;
                 if (bounced) {
                     fish.angle = normalizeAngle(fish.angle);
                     fish.targetAngle = fish.angle;
@@ -516,8 +522,9 @@ function updateEnvironment(dt, narwhals) {
 
                 const spacing = fish.segSpacing || 8;
                 for (let s = 1; s < fish.spine.length; s++) {
-                    const sx = head.x - Math.cos(fish.angle) * (s * spacing);
-                    const sy = head.y - Math.sin(fish.angle) * (s * spacing);
+                    const distBack = s * spacing;
+                    const sx = head.x - spCosA * distBack;
+                    const sy = head.y - spSinA * distBack;
                     fish.spine[s].x = Math.max(15, Math.min(arenaBound - 15, sx));
                     fish.spine[s].y = Math.max(15, Math.min(arenaBound - 15, sy));
                     fish.spine[s].angle = fish.angle;
@@ -527,20 +534,28 @@ function updateEnvironment(dt, narwhals) {
                 continue;
             }
 
-            // 2. Obstacle Avoidance (Lookahead raycast)
+            // 2. Obstacle Avoidance (Lookahead raycast) — single merged Flatbush query for lookahead + head collision
+            const preCosA = Math.cos(fish.angle);
+            const preSinA = Math.sin(fish.angle);
             const lookDist = 70;
-            const lookX = head.x + Math.cos(fish.angle) * lookDist;
-            const lookY = head.y + Math.sin(fish.angle) * lookDist;
+            const lookX = head.x + preCosA * lookDist;
+            const lookY = head.y + preSinA * lookDist;
+            const midObsX = head.x + preCosA * 35;
+            const midObsY = head.y + preSinA * 35;
+            const mergedObsR = Math.max(185, fish.radius + 95);
 
-            const candLookObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(lookX, lookY, 150) : activeObstacles;
-            for (let o = 0; o < candLookObs.length; o++) {
-                const obs = candLookObs[o];
-                const dObs = Math.hypot(lookX - obs.x, lookY - obs.y);
-                const safeR = (obs.radius || 50) + 35;
-                if (dObs < safeR) {
-                    const awayAng = Math.atan2(head.y - obs.y, head.x - obs.x);
-                    fish.targetAngle = awayAng;
-                    break;
+            const candFishObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(midObsX, midObsY, mergedObsR) : activeObstacles;
+            if (doFishSense) {
+                for (let o = 0; o < candFishObs.length; o++) {
+                    const obs = candFishObs[o];
+                    const ldx = lookX - obs.x;
+                    const ldy = lookY - obs.y;
+                    const safeR = (obs.radius || 50) + 35;
+                    if (ldx * ldx + ldy * ldy < safeR * safeR) {
+                        const awayAng = Math.atan2(head.y - obs.y, head.x - obs.x);
+                        fish.targetAngle = awayAng;
+                        break;
+                    }
                 }
             }
 
@@ -559,10 +574,9 @@ function updateEnvironment(dt, narwhals) {
             head.y += Math.sin(fish.angle) * fish.currSpeed * dt;
             head.angle = fish.angle;
 
-            // 3. Resolve Obstacle Collision on Head (Pushes fish out and bounces velocity)
-            const candHeadObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(head.x, head.y, fish.radius + 60) : activeObstacles;
-            for (let o = 0; o < candHeadObs.length; o++) {
-                const obs = candHeadObs[o];
+            // 3. Resolve Obstacle Collision on Head (reuses merged Flatbush candidates)
+            for (let o = 0; o < candFishObs.length; o++) {
+                const obs = candFishObs[o];
                 const col = obs.resolveCircleCollision(head.x, head.y, fish.radius);
                 if (col) {
                     head.x += col.nx * col.overlap;
@@ -721,7 +735,7 @@ function updateEnvironment(dt, narwhals) {
                 const dx = crab.x - whale.x;
                 const dy = crab.y - whale.y;
                 if (Math.abs(dx) < 260 && Math.abs(dy) < 260) {
-                    const d = Math.hypot(dx, dy);
+                    const d = Math.sqrt(dx * dx + dy * dy);
                     if (d < closestWhaleDist) {
                         closestWhaleDist = d;
                         awayFromWhaleX = dx;
@@ -810,7 +824,6 @@ function updateEnvironment(dt, narwhals) {
                         crab.legPhase += dt * 8.0;
                         crab.pincerCycle += dt * 3.5;
                     } else {
-                        const crabIdleDamp = Math.pow(0.82, dt * 60);
                         crab.vx *= crabIdleDamp;
                         crab.vy *= crabIdleDamp;
                         crab.pincerCycle += dt * 1.2;

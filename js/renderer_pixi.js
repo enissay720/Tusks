@@ -753,10 +753,20 @@
                     }
                 }
                 if (typeof this.overlayManager.updateFloorDepth === 'function') {
-                    const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
-                    const screenArea = this.app ? this.app.screen : null;
-                    this.overlayManager.updateFloorDepth(this.floorLayer, groundDepth, screenArea, width, height);
-                    this.overlayManager.updateFloorDepth(this.propShadowLayer, groundDepth, screenArea, width, height);
+                    const floorWaterIntegrated = Boolean(this.floorManager && typeof this.floorManager.hasWaterShader === 'function' && this.floorManager.hasWaterShader());
+                    if (!floorWaterIntegrated) {
+                        const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+                        const screenArea = this.app ? this.app.screen : null;
+                        this.overlayManager.updateFloorDepth(this.floorLayer, groundDepth, screenArea, width, height);
+                    } else if (this.floorLayer && this.floorLayer.filters !== null && this.floorLayer.filters !== undefined) {
+                        this.floorLayer.filters = null;
+                        this.floorLayer.filterArea = null;
+                    }
+                    // Static seabed shadows/decor skip full-screen FBO blur/ripple pass for 2x saved screen-space FBOs
+                    if (this.propShadowLayer && this.propShadowLayer.filters !== null && this.propShadowLayer.filters !== undefined) {
+                        this.propShadowLayer.filters = null;
+                        this.propShadowLayer.filterArea = null;
+                    }
                 }
 
                 // 8b. Modular Projectile Screen Reticle (Harpoon Whale & Dodgeball Aim Reticle)

@@ -84,7 +84,7 @@ class Dodgeball {
     get isSpeedBall() {
         if (this._overrideSpeedBall !== undefined) return this._overrideSpeedBall;
         if (this.state !== 'FIRED') return false;
-        const curSpeed = Math.hypot(this.vx || 0, this.vy || 0);
+        const curSpeed = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
         const speedThreshold = (typeof DODGEBALL_SPEEDBALL_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_THRESHOLD : 1400;
         const dropThreshold = (typeof DODGEBALL_SPEEDBALL_DROP_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_DROP_THRESHOLD : speedThreshold;
         if (curSpeed >= speedThreshold) {
@@ -112,7 +112,7 @@ class Dodgeball {
         if (this._overrideStationary !== undefined) return Boolean(this._overrideStationary);
         if (this.state === 'CARRIED' || this.state === 'FIRED') return false;
         const threshold = (typeof DODGEBALL_STATIONARY_SPEED_THRESHOLD !== 'undefined') ? DODGEBALL_STATIONARY_SPEED_THRESHOLD : 40;
-        const curSpd = Math.hypot(this.vx || 0, this.vy || 0);
+        const curSpd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
         return curSpd <= threshold;
     }
     set isStationary(val) {
@@ -235,7 +235,7 @@ class Dodgeball {
             return Math.max(0.18, Math.min(1.0, 0.38 + breach));
         }
         if (this.hasTouchedGround) return 0.0;
-        const spd = Math.hypot(this.vx, this.vy);
+        const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
         if (spd < 15) return 0.0;
         const norm = Math.max(0, Math.min(1.0, (spd - 15) / 1600));
         return norm * norm * (3 - 2 * norm); // Hermite smoothstep
@@ -259,7 +259,7 @@ class Dodgeball {
         if (this.state === 'FIRED' && !this.hasTouchedGround) {
             return this.getElevation();
         }
-        const spd = Math.hypot(this.vx || 0, this.vy || 0);
+        const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
         let strayElev = 0.0;
         if (spd >= 15) {
             const norm = Math.max(0, Math.min(1.0, (spd - 15) / 950));
@@ -360,7 +360,7 @@ class Dodgeball {
         this._carryStartElev = prePickupElev;
         this._carryLiftProgress = 0.0;
         this._groundTouchBlend = 1.0;
-        const preAttachSpeed = Math.hypot((this.vx || 0) - (whale.vx || 0), (this.vy || 0) - (whale.vy || 0));
+        const preAttachSpeed = Math.sqrt(((this.vx || 0) - (whale.vx || 0)) * ((this.vx || 0) - (whale.vx || 0)) + ((this.vy || 0) - (whale.vy || 0)) * ((this.vy || 0) - (whale.vy || 0)));
         this.team = whale.team || 0;
         this.thrower = null;
         this.throwerGraceTimer = 0;
@@ -937,7 +937,7 @@ class Dodgeball {
                 if (this.carrier) {
                     this.vx = (this.carrier.vx || 0) * 0.75;
                     this.vy = (this.carrier.vy || 0) * 0.75;
-                    const cSpd = Math.hypot(this.vx, this.vy);
+                    const cSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                     if (cSpd > 20) {
                         this.spinSpeed = (this.vx >= 0 ? 1 : -1) * Math.min(10, cSpd / this.radius);
                     }
@@ -987,7 +987,7 @@ class Dodgeball {
             this.vx *= drag;
             this.vy *= drag;
 
-            const curSpeed = Math.hypot(this.vx, this.vy);
+            const curSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
 
             // Update speedBall status dynamically: same threshold to gain and lose speedball status
             const speedThreshold = (typeof DODGEBALL_SPEEDBALL_THRESHOLD !== 'undefined') ? DODGEBALL_SPEEDBALL_THRESHOLD : 1400;
@@ -1018,7 +1018,7 @@ class Dodgeball {
             }
         } else if (this.state === 'NEUTRAL') {
             // Residual glide for neutral balls: preserves momentum!
-            const curSpd = Math.hypot(this.vx, this.vy);
+            const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
             if (curSpd > 0.05) {
                 this.x += this.vx * dt;
                 this.y += this.vy * dt;
@@ -1038,7 +1038,7 @@ class Dodgeball {
 
         // 2b. Silt FX when low on the seabed / gym floor
         const elev = this.getElevation();
-        const curSpd = Math.hypot(this.vx, this.vy);
+        const curSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
 
         if (this.state !== 'CARRIED' && elev < 0.26 && curSpd > 28) {
             this.siltTimer = (this.siltTimer || 0) + dt;
@@ -1091,7 +1091,7 @@ class Dodgeball {
         const maxY = arenaH - this.radius - 8;
 
         let hitBorder = false;
-        const preBorderSpd = Math.hypot(this.vx, this.vy);
+        const preBorderSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
         let wallNormX = 0;
         let wallNormY = 0;
         let wallHitX = this.x;
@@ -1150,7 +1150,7 @@ class Dodgeball {
                 const obs = obstacles[i];
                 if (!obs) continue;
                 const oRad = obs.radius || 50;
-                const d = Math.hypot(this.x - obs.x, this.y - obs.y);
+                const d = Math.sqrt((this.x - obs.x) * (this.x - obs.x) + (this.y - obs.y) * (this.y - obs.y));
                 const minDist = this.radius + oRad;
                 if (d < minDist && d > 0.001) {
                     const nx = (this.x - obs.x) / d;
@@ -1159,7 +1159,7 @@ class Dodgeball {
                     this.y = obs.y + ny * minDist;
                     const dot = this.vx * nx + this.vy * ny;
                     if (dot < 0) {
-                        const obsImpactSpd = Math.hypot(this.vx, this.vy);
+                        const obsImpactSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                         this.vx = (this.vx - 2 * dot * nx) * 0.85;
                         this.vy = (this.vy - 2 * dot * ny) * 0.85;
                         if (obsImpactSpd > 45 && typeof sfx !== 'undefined' && sfx && typeof sfx.playDodgeballPingAt === 'function') {
@@ -1211,10 +1211,10 @@ class Dodgeball {
 
                 if (this.x >= tMinX && this.x <= tMaxX && this.y >= tMinY && this.y <= tMaxY &&
                     (distToSegment(this.x, this.y, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY) < this.radius + 7 ||
-                     Math.hypot(this.x - tusk.tipX, this.y - tusk.tipY) < tipReach)) {
+                     Math.sqrt((this.x - tusk.tipX) * (this.x - tusk.tipX) + (this.y - tusk.tipY) * (this.y - tusk.tipY)) < tipReach)) {
                     const incomingVx = this.vx;
                     const incomingVy = this.vy;
-                    const incomingSpeed = Math.hypot(incomingVx, incomingVy);
+                    const incomingSpeed = Math.sqrt(incomingVx * incomingVx + incomingVy * incomingVy);
                     const curBallSpd = incomingSpeed;
                     const dotFacing = curBallSpd > 1 ? ((Math.cos(ent.angle) * this.vx + Math.sin(ent.angle) * this.vy) / curBallSpd) : 0;
                     const isFacingIncomingBall = dotFacing <= -0.15;
@@ -1273,7 +1273,7 @@ class Dodgeball {
                             this.vx = -this.vx * 0.65;
                             this.vy = -this.vy * 0.65;
                             this.spinSpeed = -this.spinSpeed * 0.70;
-                            const bSpd = Math.hypot(this.vx, this.vy);
+                            const bSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                             if (bSpd > 0.01) {
                                 this.x += (this.vx / bSpd) * 14;
                                 this.y += (this.vy / bSpd) * 14;
@@ -1313,7 +1313,7 @@ class Dodgeball {
                             this.vx = -this.vx * 0.90;
                             this.vy = -this.vy * 0.90;
                             this.spinSpeed = -this.spinSpeed * 0.90;
-                            const bSpd = Math.hypot(this.vx, this.vy);
+                            const bSpd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
                             if (bSpd > 0.01) {
                                 this.x += (this.vx / bSpd) * 14;
                                 this.y += (this.vy / bSpd) * 14;
@@ -1488,7 +1488,7 @@ class Dodgeball {
                     if (hitNode) {
                         const incomingVx = this.vx;
                         const incomingVy = this.vy;
-                        const incomingSpeed = Math.hypot(incomingVx, incomingVy);
+                        const incomingSpeed = Math.sqrt(incomingVx * incomingVx + incomingVy * incomingVy);
                         const preHitVx = ent.vx || 0;
                         const preHitVy = ent.vy || 0;
                         const isActiveProtected = Boolean((ent.protectionTimer > 0) || ent.isRoboProtecting);
@@ -1514,7 +1514,7 @@ class Dodgeball {
                                     }
                                 }
                                 const hitAng = Math.atan2(this.y - hitNode.y, this.x - hitNode.x);
-                                const bSpeed = Math.max(220, Math.hypot(this.vx, this.vy) * 0.45);
+                                const bSpeed = Math.max(220, Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy)) * 0.45);
                                 this.vx = Math.cos(hitAng) * bSpeed;
                                 this.vy = Math.sin(hitAng) * bSpeed;
                                 this.revertToNeutralOnImpact();
@@ -1527,7 +1527,7 @@ class Dodgeball {
 
                             // Ball bounces off victim
                             const hitAng = Math.atan2(this.y - hitNode.y, this.x - hitNode.x);
-                            const bSpeed = Math.max(220, Math.hypot(this.vx, this.vy) * 0.45);
+                            const bSpeed = Math.max(220, Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy)) * 0.45);
                             this.vx = Math.cos(hitAng) * bSpeed;
                             this.vy = Math.sin(hitAng) * bSpeed;
 
@@ -1585,7 +1585,7 @@ class Dodgeball {
                 const tMaxY = (tusk.rootY > tusk.tipY ? tusk.rootY : tusk.tipY) + tuskPad;
 
                 if (this.x >= tMinX && this.x <= tMaxX && this.y >= tMinY && this.y <= tMaxY) {
-                    const dTip = Math.hypot(this.x - tusk.tipX, this.y - tusk.tipY);
+                    const dTip = Math.sqrt((this.x - tusk.tipX) * (this.x - tusk.tipX) + (this.y - tusk.tipY) * (this.y - tusk.tipY));
                     const dSeg = distToSegment(this.x, this.y, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY);
 
                     if (dTip < tipReach || dSeg < this.radius + 7) {
@@ -1611,13 +1611,13 @@ class Dodgeball {
                             }
                             // Too slow to damage, or hit shaft, or not facing directly: gentle physical bump deflection without picking up
                             const bumpAng = Math.atan2(this.y - tusk.tipY, this.x - tusk.tipX);
-                            const relTuskSpd = Math.hypot(incomingVx - (ent.vx || 0), incomingVy - (ent.vy || 0));
+                            const relTuskSpd = Math.sqrt((incomingVx - (ent.vx || 0)) * (incomingVx - (ent.vx || 0)) + (incomingVy - (ent.vy || 0)) * (incomingVy - (ent.vy || 0)));
                             if (relTuskSpd > 55 && typeof sfx !== 'undefined' && sfx && typeof sfx.playDodgeballPingAt === 'function') {
                                 sfx.playDodgeballPingAt(tusk.tipX, tusk.tipY, 'whale', relTuskSpd, { isTusk: true });
                             }
                             if (typeof trySpawnTuskBallScrapeFX === 'function') {
                                 const incSpd = Math.sqrt(incomingSpdSq);
-                                const entSpd = Math.hypot(ent.vx || 0, ent.vy || 0);
+                                const entSpd = Math.sqrt((ent.vx || 0) * (ent.vx || 0) + (ent.vy || 0) * (ent.vy || 0));
                                 trySpawnTuskBallScrapeFX(this, ent, tusk.tipX, tusk.tipY, bumpAng, Math.max(incSpd, entSpd), 0.95, incSpd);
                             }
                             this.vx += Math.cos(bumpAng) * 18;
@@ -1695,7 +1695,7 @@ class Dodgeball {
                             }
 
                             // Impart momentum from swimming whale into the ball
-                            const wSpeed = Math.hypot(wvx, wvy);
+                            const wSpeed = Math.sqrt(wvx * wvx + wvy * wvy);
                             if (wSpeed > 20) {
                                 this.vx += nx * Math.min(180, wSpeed * 0.65);
                                 this.vy += ny * Math.min(180, wSpeed * 0.65);

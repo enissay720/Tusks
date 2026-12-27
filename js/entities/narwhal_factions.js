@@ -285,7 +285,7 @@ Narwhal.prototype.makeRobo = function() {
     this.wasRoboBoosting = false;
     this.chargeMeter = (this.fuel / this.maxFuel) * this.maxCharges;
     this._lastSyncedRoboFuel = this.fuel;
-    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 100);
+    this.stamina = (this.fuel / this.maxFuel) * (this.staminaMax || 200);
     if (typeof this.syncStaminaExhaustion === 'function') this.syncStaminaExhaustion();
     if (!this.visualVariant) {
         ensureEntityVisualVariant(this);

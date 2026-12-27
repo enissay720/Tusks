@@ -42,7 +42,7 @@
     // Helper: Raycast check verifying if any solid obstacle blocks the blast line-of-sight
     function checkObstacleShielding(ox, oy, tx, ty) {
         if (typeof obstacles === 'undefined' || !obstacles || obstacles.length === 0) return false;
-        const maxDist = Math.hypot(tx - ox, ty - oy);
+        const maxDist = Math.sqrt((tx - ox) * (tx - ox) + (ty - oy) * (ty - oy));
         if (maxDist < 10) return false;
 
         const midX = (ox + tx) * 0.5;
@@ -57,8 +57,8 @@
             const dToSeg = distToSegment(obs.x, obs.y, ox, oy, tx, ty);
             if (dToSeg < obsRadius) {
                 // Ensure obstacle lies between origin and target (not past endpoints)
-                const dOrigin = Math.hypot(obs.x - ox, obs.y - oy);
-                const dTarget = Math.hypot(obs.x - tx, obs.y - ty);
+                const dOrigin = Math.sqrt((obs.x - ox) * (obs.x - ox) + (obs.y - oy) * (obs.y - oy));
+                const dTarget = Math.sqrt((obs.x - tx) * (obs.x - tx) + (obs.y - ty) * (obs.y - ty));
                 if (dOrigin < maxDist && dTarget < maxDist) {
                     return true;
                 }
@@ -397,7 +397,7 @@
             if (spkAlpha > 0.01) {
                 for (let s = 0; s < this.sparks.length; s++) {
                     const spk = this.sparks[s];
-                    const spd = Math.hypot(spk.vx, spk.vy);
+                    const spd = Math.sqrt((spk.vx) * (spk.vx) + (spk.vy) * (spk.vy));
                     if (spd > 5) {
                         const dirX = spk.vx / spd;
                         const dirY = spk.vy / spd;
@@ -420,7 +420,7 @@
         if (!shd || shd.isBroken || shd.isDead || shd.isBashing) return null;
         const dx = blastX - target.x;
         const dy = blastY - target.y;
-        const dLen = Math.hypot(dx, dy);
+        const dLen = Math.sqrt(dx * dx + dy * dy);
         if (dLen < 0.001) return null;
         const nx = (typeof shd.normalX === 'number' && Number.isFinite(shd.normalX)) ? shd.normalX : Math.cos(target.angle || 0);
         const ny = (typeof shd.normalY === 'number' && Number.isFinite(shd.normalY)) ? shd.normalY : Math.sin(target.angle || 0);
@@ -458,7 +458,7 @@
         // 2. Distance-Based Camera Screen Shake
         let playerDist = 9999;
         if (typeof player !== 'undefined' && player && !player.isDead) {
-            playerDist = Math.hypot(player.x - x, player.y - y);
+            playerDist = Math.sqrt((player.x - x) * (player.x - x) + (player.y - y) * (player.y - y));
         }
         const maxShakeDist = blastRadius * 2.5;
         if (playerDist < maxShakeDist) {
@@ -537,7 +537,7 @@
                 const target = entities[i];
                 if (!target || target.isDead) continue;
 
-                const d = Math.hypot(target.x - x, target.y - y);
+                const d = Math.sqrt((target.x - x) * (target.x - x) + (target.y - y) * (target.y - y));
                 const maxBodyPad = (target.nodes && target.nodes.length > 0)
                     ? Math.min(360, target.nodes.length * (target.segmentDist || 12) + 40)
                     : 0;
@@ -551,7 +551,6 @@
                 const shieldCfg = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG) ? SHIELD_CONFIG : null;
                 const blastShieldForceMult = (shieldCfg && shieldCfg.blastForceMult > 0) ? shieldCfg.blastForceMult : 0.30;
                 const blastShieldDazeMult = (shieldCfg && shieldCfg.blastDazeMult > 0) ? shieldCfg.blastDazeMult : 0.25;
-                const blastShieldStamBase = (shieldCfg && shieldCfg.blastStaminaBase > 0) ? shieldCfg.blastStaminaBase : 26.0;
                 const isShieldBlastParry = Boolean(
                     raisedBlockShield && (typeof raisedBlockShield.isParryActive === 'function'
                         ? raisedBlockShield.isParryActive()
@@ -586,7 +585,7 @@
                     for (let n = 0; n < target.nodes.length; n++) {
                         const node = target.nodes[n];
                         if (!node) continue;
-                        const dSeg = Math.hypot(node.x - x, node.y - y);
+                        const dSeg = Math.sqrt((node.x - x) * (node.x - x) + (node.y - y) * (node.y - y));
                         if (dSeg > blastRadius) continue;
                         if (checkObstacleShielding(x, y, node.x, node.y)) continue;
                         const pSeg = Math.max(0, Math.min(1, 1.0 - (dSeg / blastRadius)));
@@ -633,11 +632,10 @@
                             GameEvents.emit('shield:parried', { defender: target, attacker: null, shield: raisedBlockShield, source: 'blast', x, y });
                         }
                     } else {
-                        const blastStam = blastShieldStamBase * powerScale * Math.max(0.35, 1.0 - distRatio * 0.65);
-                        if (typeof target.consumeStamina === 'function') target.consumeStamina(blastStam);
+                        // Taking hits/blasts on raised shields no longer depletes stamina
                         forceMag *= blastShieldForceMult;
                         if (typeof GameEvents !== 'undefined') {
-                            GameEvents.emit('shield:blocked', { defender: target, attacker: null, shield: raisedBlockShield, kind: 'blast', staminaDamage: blastStam, x, y });
+                            GameEvents.emit('shield:blocked', { defender: target, attacker: null, shield: raisedBlockShield, kind: 'blast', staminaDamage: 0, x, y });
                         }
                     }
                 }
@@ -690,7 +688,7 @@
                     for (let n = 0; n < target.nodes.length; n++) {
                         const node = target.nodes[n];
                         if (!node) continue;
-                        const dSeg = Math.hypot(node.x - x, node.y - y);
+                        const dSeg = Math.sqrt((node.x - x) * (node.x - x) + (node.y - y) * (node.y - y));
                         if (dSeg > blastRadius) continue;
                         if (checkObstacleShielding(x, y, node.x, node.y)) continue;
 
@@ -737,7 +735,7 @@
                 const centerNode = piece.nodes[Math.floor(piece.nodes.length * 0.5)] || piece.nodes[0];
                 const rdx = centerNode.x - x;
                 const rdy = centerNode.y - y;
-                const d = Math.hypot(rdx, rdy);
+                const d = Math.sqrt(rdx * rdx + rdy * rdy);
                 if (d > blastRadius) continue;
 
                 const isShielded = checkObstacleShielding(x, y, centerNode.x, centerNode.y);
@@ -765,7 +763,7 @@
                 if (!orb || orb.life <= 0) continue;
                 const odx = orb.x - x;
                 const ody = orb.y - y;
-                const d = Math.hypot(odx, ody);
+                const d = Math.sqrt(odx * odx + ody * ody);
                 if (d > blastRadius) continue;
 
                 const isShielded = checkObstacleShielding(x, y, orb.x, orb.y);
@@ -789,7 +787,7 @@
                 const head = fish.spine[0];
                 const fdx = head.x - x;
                 const fdy = head.y - y;
-                const d = Math.hypot(fdx, fdy);
+                const d = Math.sqrt(fdx * fdx + fdy * fdy);
                 if (d > blastRadius) continue;
                 const isShielded = checkObstacleShielding(x, y, head.x, head.y);
                 const distRatio = d / blastRadius;
@@ -819,7 +817,7 @@
                 if (!crab) continue;
                 const cdx = crab.x - x;
                 const cdy = crab.y - y;
-                const d = Math.hypot(cdx, cdy);
+                const d = Math.sqrt(cdx * cdx + cdy * cdy);
                 if (d > blastRadius) continue;
                 const isShielded = checkObstacleShielding(x, y, crab.x, crab.y);
                 const distRatio = d / blastRadius;
@@ -842,7 +840,7 @@
                 if (!squid || squid.isDead) continue;
                 const sdx = squid.x - x;
                 const sdy = squid.y - y;
-                const d = Math.hypot(sdx, sdy);
+                const d = Math.sqrt(sdx * sdx + sdy * sdy);
                 if (d > blastRadius) continue;
                 const isShielded = checkObstacleShielding(x, y, squid.x, squid.y);
                 const distRatio = d / blastRadius;
@@ -870,7 +868,7 @@
                 if (mdx > blastRadius || mdx < -blastRadius) continue;
                 const mdy = item.y - y;
                 if (mdy > blastRadius || mdy < -blastRadius) continue;
-                const dist = Math.hypot(mdx, mdy);
+                const dist = Math.sqrt(mdx * mdx + mdy * mdy);
                 if (dist > blastRadius) continue;
 
                 const isShielded = checkObstacleShielding(x, y, item.x, item.y);
@@ -901,7 +899,7 @@
                 if (!kelp || !kelp.nodes || kelp.nodes.length < 2) continue;
                 const kdx = kelp.x - x;
                 const kdy = kelp.y - y;
-                const dist = Math.hypot(kdx, kdy);
+                const dist = Math.sqrt(kdx * kdx + kdy * kdy);
                 if (dist > effectR) continue;
                 const distRatio = dist / effectR;
                 const force = 650 * powerScale * (1.0 - distRatio);
@@ -922,7 +920,7 @@
                 if (!grass || !grass.blades) continue;
                 const gdx = grass.x - x;
                 const gdy = grass.y - y;
-                const dist = Math.hypot(gdx, gdy);
+                const dist = Math.sqrt(gdx * gdx + gdy * gdy);
                 if (dist > blastRadius) continue;
                 const distRatio = dist / blastRadius;
                 const force = 42 * powerScale * (1.0 - distRatio);

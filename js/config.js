@@ -34,6 +34,7 @@ const btnModeRobo = document.getElementById('btnModeRobo');
 const btnModeHarvest = document.getElementById('btnModeHarvest');
 const btnModeInfection = document.getElementById('btnModeInfection');
 const btnModeDodgeball = document.getElementById('btnModeDodgeball');
+const btnModeArena = document.getElementById('btnModeArena');
 const selGameMode = document.getElementById('selGameMode');
 
 // Infection Mode Globals
@@ -111,7 +112,8 @@ const closeSettingsBtn = document.getElementById('closeSettingsBtn');
 const closeSettingsX = document.getElementById('closeSettingsX');
 
 // Core Mode & Map Configuration
-let currentMode = 'HARVEST'; // 'HARVEST', 'FFA', 'TDM', 'INFECTION', 'DODGEBALL'
+let currentMode = 'HARVEST'; // 'HARVEST', 'FFA', 'TDM', 'INFECTION', 'DODGEBALL', 'ARENA'
+const ARENA_CIRCLE_DIAMETER = 2400;
 let ARENA_SIZE = 3400;
 let ARENA_WIDTH = 3400;
 let ARENA_HEIGHT = 3400;
@@ -209,6 +211,7 @@ if (typeof globalThis !== 'undefined') {
     globalThis.DODGEBALL_WINDUP_FADE_HYSTERESIS = DODGEBALL_WINDUP_FADE_HYSTERESIS;
     globalThis.DODGEBALL_IMPULSE_FACTOR = DODGEBALL_IMPULSE_FACTOR;
     globalThis.DODGEBALL_RETICLE_MAX_RANGE = DODGEBALL_RETICLE_MAX_RANGE;
+globalThis.ARENA_CIRCLE_DIAMETER = ARENA_CIRCLE_DIAMETER;
     globalThis.dodgeballReticleEnabled = dodgeballReticleEnabled;
     globalThis.dodgeballEliminatedTeam1 = dodgeballEliminatedTeam1;
     globalThis.dodgeballEliminatedTeam2 = dodgeballEliminatedTeam2;
@@ -274,6 +277,10 @@ let isPlacementMode = false;
 let placementEntityType = 'ffa';
 let placementEntityLevel = 1;
 let placementEntityNoAI = false;
+let placementWhaleHasTusk = true;
+let placementWhaleArmored = false;
+let placementWhaleLeftItem = 'none';
+let placementWhaleRightItem = 'none';
 
 // Combat & Precision Slicing Globals
 let playerRespawnDelaySetting = 1.0;
@@ -1521,12 +1528,12 @@ R.register('siltTriggerRagdollFloor', 'cbSiltRagdollFloor', true, 'bool');
 R.register('arenaTheme', 'selArenaTheme', 'sand_light', 'string');
 R.register('uiTheme', 'selUITheme', 'pretty', 'string');
 R.register('fpsCap', 'selFpsCap', 120, 'int');
-R.register('waterShader', 'selWaterShader', 'caustics_vibrant', 'string');
+R.register('waterShader', 'selWaterShaderPreset', 'caustics_vibrant', 'string');
 R.register('waterShaderStrength', 'slWaterShaderStrength', 1.0, 'float');
 R.register('waterShaderSpeed', 'slWaterShaderSpeed', 1.0, 'float');
 R.register('waterShaderScale', 'slWaterShaderScale', 160, 'int');
 R.register('waterShaderColor', 'pickerWaterShaderColor', '#38bdf8', 'string');
-R.register('waterWarpEnabled', 'cbWaterWarp', true, 'bool');
+R.register('waterWarpEnabled', 'cbWaterWarpEnabled', true, 'bool');
 R.register('waterWarpStrength', 'slWaterWarpStrength', 0.50, 'float');
 R.register('waterWarpSpeed', 'slWaterWarpSpeed', 1.0, 'float');
 R.register('waterWarpFrequency', 'slWaterWarpFrequency', 1.0, 'float');

@@ -1,13 +1,27 @@
 const _aliveScratch = [];
+let _maxAliveHalfW = 180;
+function _lowerBoundAliveX(alive, count, targetX) {
+    let lo = 0;
+    let hi = count;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (alive[mid].x < targetX) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
 const _spawnSpark = (x, y, vx, vy, color) => (typeof getPooledSpark === 'function') ? getPooledSpark(x, y, vx, vy, color) : new Spark(x, y, vx, vy, color);
 const _spawnBubble = (x, y, vx, vy, impactSpd, isDash) => (typeof getPooledBubbleParticle === 'function') ? getPooledBubbleParticle(x, y, vx, vy, impactSpd, isDash) : new BubbleParticle(x, y, vx, vy, impactSpd, isDash);
 const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === 'function') ? getPooledBloodDroplet(x, y, vx, vy, color) : new BloodDroplet(x, y, vx, vy, color);
 
 function resolveCollisions() {
     _aliveScratch.length = 0;
+    let maxHalfW = 0;
+    let hasLivingSquid = false;
     for (let i = 0; i < entities.length; i++) {
         const e = entities[i];
         if (e && !e.isDead) {
+            if (e.isSquid) hasLivingSquid = true;
             // Compute tight per-entity spine AABB once per collision step
             const nodes = e.nodes;
             if (nodes && nodes.length > 0) {
@@ -24,16 +38,22 @@ function resolveCollisions() {
                 e._bbMaxX = maxX;
                 e._bbMinY = minY;
                 e._bbMaxY = maxY;
+                const hwL = e.x - minX;
+                const hwR = maxX - e.x;
+                if (hwL > maxHalfW) maxHalfW = hwL;
+                if (hwR > maxHalfW) maxHalfW = hwR;
             } else {
                 const bw = e.baseWidth || 28;
                 e._bbMinX = e.x - bw;
                 e._bbMaxX = e.x + bw;
                 e._bbMinY = e.y - bw;
                 e._bbMaxY = e.y + bw;
+                if (bw > maxHalfW) maxHalfW = bw;
             }
             _aliveScratch.push(e);
         }
     }
+    _maxAliveHalfW = maxHalfW;
     const alive = _aliveScratch;
     const count = alive.length;
 
@@ -49,11 +69,9 @@ function resolveCollisions() {
         alive[j + 1] = cur;
     }
 
-    const needBloodQuery = Boolean(count > 5 && typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodCollisionsOn !== 'undefined' && bloodCollisionsOn && typeof bloodDroplets !== 'undefined' && bloodDroplets && bloodDroplets.length > 0);
-    const needSplatterQuery = Boolean(count > 5 && typeof particles !== 'undefined' && particles && particles.length > 0);
-    const needRagdollQuery = Boolean(count > 5 && typeof ragdollCollisionsOn !== 'undefined' && ragdollCollisionsOn && typeof ragdollPieces !== 'undefined' && ragdollPieces && ragdollPieces.length > 0);
-    const needInkQuery = Boolean(count > 5 && typeof inkParticles !== 'undefined' && inkParticles && inkParticles.length > 0);
-    if ((needBloodQuery || needSplatterQuery || needRagdollQuery || needInkQuery) && typeof rebuildEntitySpatialIndex === 'function') {
+    // Only rebuild RBush when living squids need external getNearbyEntities() queries;
+    // blood, splatter, ragdoll, and ink collisions use zero-alloc binary-search X-sweeps on `alive`.
+    if (hasLivingSquid && count > 5 && typeof rebuildEntitySpatialIndex === 'function') {
         rebuildEntitySpatialIndex(alive);
     }
 
@@ -162,14 +180,14 @@ function resolveCollisions() {
             const drop = bloodDroplets[dIdx];
             if (drop.life <= 0) continue;
 
-            const candidateWhales = (count > 5 && typeof getNearbyEntities === 'function')
-                ? getNearbyEntities(drop.x, drop.y, 160)
-                : alive;
+            const loIdx = _lowerBoundAliveX(alive, count, drop.x - 180);
+            const hiX = drop.x + 180;
 
-            for (let eIdx = 0; eIdx < candidateWhales.length; eIdx++) {
-                const ent = candidateWhales[eIdx];
+            for (let eIdx = loIdx; eIdx < count; eIdx++) {
+                const ent = alive[eIdx];
+                if (ent.x > hiX) break;
                 if (ent.isDead) continue;
-                if (Math.abs(drop.x - ent.x) > 180 || Math.abs(drop.y - ent.y) > 180) continue;
+                if (Math.abs(drop.y - ent.y) > 180) continue;
 
                 for (let nIdx = 0; nIdx < ent.nodes.length; nIdx++) {
                     const node = ent.nodes[nIdx];
@@ -201,15 +219,16 @@ function resolveCollisions() {
             const chunk = particles[pIdx];
             if (!chunk || !chunk.isMatterSplatter || chunk.life <= 0 || chunk.settled || !chunk.canCollide || chunk.entityHitCooldown > 0) continue;
 
-            const candEnts = (count > 5 && typeof getNearbyEntities === 'function')
-                ? getNearbyEntities(chunk.x, chunk.y, 160)
-                : alive;
+            const cr = chunk.size || 4;
+            const searchSpan = cr + maxHalfW;
+            const loIdx = _lowerBoundAliveX(alive, count, chunk.x - searchSpan);
+            const hiX = chunk.x + searchSpan;
 
-            for (let eIdx = 0; eIdx < candEnts.length; eIdx++) {
-                const ent = candEnts[eIdx];
+            for (let eIdx = loIdx; eIdx < count; eIdx++) {
+                const ent = alive[eIdx];
+                if (ent.x > hiX) break;
                 if (!ent || ent.isDead || !ent.nodes || ent.nodes.length === 0) continue;
                 if (ent._bbMinX !== undefined) {
-                    const cr = chunk.size || 4;
                     if (chunk.x + cr < ent._bbMinX || chunk.x - cr > ent._bbMaxX || chunk.y + cr < ent._bbMinY || chunk.y - cr > ent._bbMaxY) {
                         continue;
                     }
@@ -255,13 +274,13 @@ function resolveCollisions() {
             if (piece.life <= 0 || !piece.nodes || piece.nodes.length === 0) continue;
             let wasBumped = false;
             const pHead = piece.nodes[0];
-            const candRagWhales = (count > 5 && typeof getNearbyEntities === 'function')
-                ? getNearbyEntities(pHead.x, pHead.y, 320)
-                : alive;
+            const loIdx = _lowerBoundAliveX(alive, count, pHead.x - 360);
+            const hiX = pHead.x + 360;
 
-            for (let eIdx = 0; eIdx < candRagWhales.length; eIdx++) {
-                const ent = candRagWhales[eIdx];
-                if (Math.abs(pHead.x - ent.x) > 360 || Math.abs(pHead.y - ent.y) > 360) continue;
+            for (let eIdx = loIdx; eIdx < count; eIdx++) {
+                const ent = alive[eIdx];
+                if (ent.x > hiX) break;
+                if (Math.abs(pHead.y - ent.y) > 360) continue;
                 const tusk = ent.getTuskLine();
                 for (let rnIdx = 0; rnIdx < piece.nodes.length; rnIdx++) {
                     const rn = piece.nodes[rnIdx];
@@ -354,6 +373,7 @@ function resolveCollisions() {
 const _INK_CLOUD_MAX_SEGMENTS = 3;
 const _inkFlipperPosScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
 const _inkShieldLineScratch = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 0, dirY: 1, normalX: 1, normalY: 0, length: 0, radius: 0, thickness: 12 };
+const _inkWeaponLineScratch = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 1, dirY: 0, length: 0, radius: 6 };
 
 /**
  * Checks active Squid ink clouds against living whale spine segments and flippers
@@ -364,7 +384,6 @@ function resolveInkCollisions(alive, count) {
     const hasGrabbables = (typeof grabbableItems !== 'undefined' && Array.isArray(grabbableItems) && grabbableItems.length > 0);
     if ((!alive || count <= 0) && !hasGrabbables) return;
 
-    const useSpatial = (count > 5 && typeof getNearbyEntities === 'function');
     const distSegFn = (typeof distToSegment === 'function') ? distToSegment : null;
 
     for (let k = 0; k < inkParticles.length; k++) {
@@ -376,11 +395,14 @@ function resolveInkCollisions(alive, count) {
 
         const hasInkHelpers = (typeof ip.getInkChance === 'function' && typeof ip.hasCheckedInkTarget === 'function' && typeof ip.markInkTargetChecked === 'function');
         const cloudCapReached = ((ip.inkedSegmentCount || 0) >= _INK_CLOUD_MAX_SEGMENTS);
-        const candidates = (alive && count > 0) ? (useSpatial ? getNearbyEntities(ip.x, ip.y, inkHitR + 180) : alive) : null;
+        const inkSpanX = inkHitR + _maxAliveHalfW + 80;
+        const loIdx = (alive && count > 0) ? _lowerBoundAliveX(alive, count, ip.x - inkSpanX) : count;
+        const hiX = ip.x + inkSpanX;
         let hitAny = false;
 
-        if (candidates) for (let eIdx = 0; eIdx < candidates.length; eIdx++) {
-            const ent = candidates[eIdx];
+        if (alive && count > 0) for (let eIdx = loIdx; eIdx < count; eIdx++) {
+            const ent = alive[eIdx];
+            if (ent.x > hiX) break;
             if (!ent || ent.isDead || ent.isSquid || !ent.nodes || ent.nodes.length === 0) continue;
             if (typeof ent.applySegmentInk !== 'function') continue;
 
@@ -423,6 +445,10 @@ function resolveInkCollisions(alive, count) {
                         }
                         ip.x += snx * 4.5;
                         ip.y += sny * 4.5;
+                        // Milestone 7: Stamp inked decal onto the shield that blocked/deflected the ink
+                        if (typeof shd.applyInk === 'function') {
+                            shd.applyInk(ip);
+                        }
                         hitAny = true;
                         continue;
                     }
@@ -533,18 +559,51 @@ function resolveInkCollisions(alive, count) {
             }
         }
 
-        // Also apply squid ink to grabbable items (resting on floor, held, charging, projectile, or armed)
+        // Also apply squid ink to grabbable items (armor clumps, weapons, shields, throwables)
         if (hasGrabbables) {
             for (let gi = 0; gi < grabbableItems.length; gi++) {
                 const gItem = grabbableItems[gi];
                 if (!gItem || gItem.isDead || typeof gItem.applyInk !== 'function') continue;
-                if (gItem.isShield && gItem.isRaised && !gItem.isBashing) continue;
-                const sumR = (gItem.radius || 16) + inkHitR;
-                const dx = ip.x - gItem.x;
-                if (dx > sumR || dx < -sumR) continue;
-                const dy = ip.y - gItem.y;
-                if (dy > sumR || dy < -sumR) continue;
-                if (dx * dx + dy * dy <= sumR * sumR) {
+                let itemHit = false;
+                if (gItem.isShield && !gItem.isBroken) {
+                    const sLine = (typeof gItem.getSegmentLine === 'function')
+                        ? gItem.getSegmentLine(_inkShieldLineScratch)
+                        : (typeof getShieldSegmentLine === 'function' ? getShieldSegmentLine(gItem, _inkShieldLineScratch) : null);
+                    if (sLine && sLine.length > 0) {
+                        const shR = inkHitR + (sLine.thickness || 12) * 0.75 + 4;
+                        const sDist = distSegFn
+                            ? distSegFn(ip.x, ip.y, sLine.rootX, sLine.rootY, sLine.tipX, sLine.tipY)
+                            : Math.hypot(ip.x - (sLine.rootX + sLine.tipX) * 0.5, ip.y - (sLine.rootY + sLine.tipY) * 0.5);
+                        if (sDist <= shR) itemHit = true;
+                    }
+                } else if (gItem.isWeapon || gItem.isTrident || gItem.isJavelin) {
+                    const wLine = (typeof gItem.getSegmentLine === 'function')
+                        ? gItem.getSegmentLine(_inkWeaponLineScratch)
+                        : (typeof getWeaponSegmentLine === 'function' ? getWeaponSegmentLine(gItem, _inkWeaponLineScratch) : null);
+                    if (wLine && wLine.length > 0) {
+                        const wR = inkHitR + Math.max(gItem.radius || 10, wLine.radius || 8) + 4;
+                        const wDist = distSegFn
+                            ? distSegFn(ip.x, ip.y, wLine.rootX, wLine.rootY, wLine.tipX, wLine.tipY)
+                            : Math.hypot(ip.x - wLine.tipX, ip.y - wLine.tipY);
+                        if (wDist <= wR) itemHit = true;
+                    }
+                    if (!itemHit && gItem.isFlail && gItem.chain && gItem.chain.headBody && gItem.chain.headBody.position) {
+                        const hp = gItem.chain.headBody.position;
+                        const hr = (gItem.radius || 13.5) + inkHitR;
+                        const hdx = ip.x - hp.x, hdy = ip.y - hp.y;
+                        if (hdx * hdx + hdy * hdy <= hr * hr) itemHit = true;
+                    }
+                } else {
+                    const sumR = (gItem.radius || 16) + inkHitR;
+                    const dx = ip.x - gItem.x;
+                    if (dx <= sumR && dx >= -sumR) {
+                        const dy = ip.y - gItem.y;
+                        if (dy <= sumR && dy >= -sumR && dx * dx + dy * dy <= sumR * sumR) {
+                            itemHit = true;
+                        }
+                    }
+                }
+                if (itemHit) {
                     gItem.applyInk(ip);
                     hitAny = true;
                 }

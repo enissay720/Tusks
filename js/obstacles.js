@@ -491,7 +491,8 @@ function generateDeepSeaObstacles() {
     obstacles = [];
     const isHarvest = (typeof currentMode !== 'undefined' && currentMode === 'HARVEST');
     const isDodgeball = (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL');
-    if (isDodgeball || (typeof obstacleSetting !== 'undefined' && obstacleSetting === 'off' && !isHarvest)) {
+    const isArena = (typeof currentMode !== 'undefined' && currentMode === 'ARENA');
+    if (isDodgeball || isArena || (typeof obstacleSetting !== 'undefined' && obstacleSetting === 'off' && !isHarvest)) {
         if (typeof rebuildObstacleSpatialIndex === 'function') {
             rebuildObstacleSpatialIndex();
         }

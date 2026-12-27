@@ -130,6 +130,10 @@
             this.bubbleSprites = [];
             this.siltSprites = [];
             this.inkSprites = [];
+            this._lastBloodActiveCount = 0;
+            this._lastBubbleActiveCount = 0;
+            this._lastSiltActiveCount = 0;
+            this._lastInkActiveCount = 0;
 
             // Pre-baked Atlas Textures & Ink Shader Resources
             this.bloodSmearTexture = null;
@@ -477,13 +481,16 @@
                 }
 
                 // Hide unused pooled sprites
-                for (let k = activeCount; k < this.bloodSprites.length; k++) {
+                const prevCount = this._lastBloodActiveCount || 0;
+                const hideEnd = Math.min(this.bloodSprites.length, prevCount);
+                for (let k = activeCount; k < hideEnd; k++) {
                     const sp = this.bloodSprites[k];
                     sp.visible = false;
                     sp.alpha = 0;
                     sp.scale.set(0, 0);
                     sp.position.set(-9999, -9999);
                 }
+                this._lastBloodActiveCount = activeCount;
             } else if (this.bloodGraphics) {
                 this.bloodGraphics.clear();
                 if (typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodDroplets !== 'undefined' && bloodDroplets) {
@@ -548,14 +555,17 @@
                     activeCount++;
                 }
 
-                // Hide unused pooled sprites
-                for (let k = activeCount; k < this.bubbleSprites.length; k++) {
+                // Hide only sprites that were active last frame
+                const prevCount = this._lastBubbleActiveCount || 0;
+                const hideEnd = Math.min(this.bubbleSprites.length, prevCount);
+                for (let k = activeCount; k < hideEnd; k++) {
                     const sp = this.bubbleSprites[k];
                     sp.visible = false;
                     sp.alpha = 0;
                     sp.scale.set(0, 0);
                     sp.position.set(-9999, -9999);
                 }
+                this._lastBubbleActiveCount = activeCount;
             } else if (this.bubbleGraphics) {
                 this.bubbleGraphics.clear();
             }
@@ -604,14 +614,17 @@
                     activeCount++;
                 }
 
-                // Hide unused pooled sprites
-                for (let k = activeCount; k < this.siltSprites.length; k++) {
+                // Hide only sprites that were active last frame
+                const prevCount = this._lastSiltActiveCount || 0;
+                const hideEnd = Math.min(this.siltSprites.length, prevCount);
+                for (let k = activeCount; k < hideEnd; k++) {
                     const sprite = this.siltSprites[k];
                     sprite.visible = false;
                     sprite.alpha = 0;
                     sprite.scale.set(0, 0);
                     sprite.position.set(-9999, -9999);
                 }
+                this._lastSiltActiveCount = activeCount;
             } else if (this.siltGraphics) {
                 this.siltGraphics.clear();
                 if (typeof siltDisturbanceEnabled !== 'undefined' && siltDisturbanceEnabled && typeof siltParticles !== 'undefined' && siltParticles) {
@@ -736,13 +749,16 @@
                     activeCount++;
                 }
 
-                for (let k = activeCount; k < this.inkSprites.length; k++) {
+                const prevCount = this._lastInkActiveCount || 0;
+                const hideEnd = Math.min(this.inkSprites.length, prevCount);
+                for (let k = activeCount; k < hideEnd; k++) {
                     const sp = this.inkSprites[k];
                     if (sp.visible) {
                         sp.visible = false;
                         sp.alpha = 0;
                     }
                 }
+                this._lastInkActiveCount = activeCount;
 
                 // Tight screen-space FBO scissoring & open-water bypass (AGENTS.md standard)
                 if (shadersOn && activeCount > 0) {
@@ -816,6 +832,10 @@
             this.bubbleSprites = [];
             this.siltSprites = [];
             this.inkSprites = [];
+            this._lastBloodActiveCount = 0;
+            this._lastBubbleActiveCount = 0;
+            this._lastSiltActiveCount = 0;
+            this._lastInkActiveCount = 0;
 
             if (this.bloodSmearTexture && typeof this.bloodSmearTexture.destroy === 'function') this.bloodSmearTexture.destroy(true);
             if (this.bloodDotTexture && typeof this.bloodDotTexture.destroy === 'function') this.bloodDotTexture.destroy(true);

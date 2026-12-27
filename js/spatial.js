@@ -11,27 +11,31 @@
 let obstacleIndex = null;
 let obstacleIndexedList = [];
 let entityIndex = null;
+let _cachedFlatbushClass = undefined;
+let _cachedRBushClass = undefined;
 
 function getFlatbushClass() {
-    if (typeof Flatbush !== 'undefined') return Flatbush;
-    if (typeof window !== 'undefined' && window.Flatbush) return window.Flatbush;
-    if (typeof globalThis !== 'undefined' && globalThis.Flatbush) return globalThis.Flatbush;
-    if (typeof global !== 'undefined' && global.Flatbush) return global.Flatbush;
+    if (_cachedFlatbushClass !== undefined) return _cachedFlatbushClass;
+    if (typeof Flatbush !== 'undefined') return (_cachedFlatbushClass = Flatbush);
+    if (typeof window !== 'undefined' && window.Flatbush) return (_cachedFlatbushClass = window.Flatbush);
+    if (typeof globalThis !== 'undefined' && globalThis.Flatbush) return (_cachedFlatbushClass = globalThis.Flatbush);
+    if (typeof global !== 'undefined' && global.Flatbush) return (_cachedFlatbushClass = global.Flatbush);
     if (typeof require !== 'undefined') {
-        try { return require('./lib/flatbush.min.js'); } catch (e) {}
+        try { return (_cachedFlatbushClass = require('./lib/flatbush.min.js')); } catch (e) {}
     }
-    return null;
+    return (_cachedFlatbushClass = null);
 }
 
 function getRBushClass() {
-    if (typeof RBush !== 'undefined') return RBush;
-    if (typeof window !== 'undefined' && window.RBush) return window.RBush;
-    if (typeof globalThis !== 'undefined' && globalThis.RBush) return globalThis.RBush;
-    if (typeof global !== 'undefined' && global.RBush) return global.RBush;
+    if (_cachedRBushClass !== undefined) return _cachedRBushClass;
+    if (typeof RBush !== 'undefined') return (_cachedRBushClass = RBush);
+    if (typeof window !== 'undefined' && window.RBush) return (_cachedRBushClass = window.RBush);
+    if (typeof globalThis !== 'undefined' && globalThis.RBush) return (_cachedRBushClass = globalThis.RBush);
+    if (typeof global !== 'undefined' && global.RBush) return (_cachedRBushClass = global.RBush);
     if (typeof require !== 'undefined') {
-        try { return require('./lib/rbush.min.js'); } catch (e) {}
+        try { return (_cachedRBushClass = require('./lib/rbush.min.js')); } catch (e) {}
     }
-    return null;
+    return (_cachedRBushClass = null);
 }
 
 /**

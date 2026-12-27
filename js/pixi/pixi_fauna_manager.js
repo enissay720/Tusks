@@ -282,14 +282,14 @@
                             const d1x = kneeX - hipX, d1y = kneeY - hipY;
                             sp1.position.set(hipX, hipY);
                             sp1.rotation = Math.atan2(d1y, d1x);
-                            sp1.scale.set(Math.hypot(d1x, d1y) / 16, 0.7);
+                            sp1.scale.set(Math.sqrt(d1x * d1x + d1y * d1y) / 16, 0.7);
                             sp1.tint = crabCol;
 
                             const sp2 = entry.legs[legPtr++];
                             const d2x = footX - kneeX, d2y = footY - kneeY;
                             sp2.position.set(kneeX, kneeY);
                             sp2.rotation = Math.atan2(d2y, d2x);
-                            sp2.scale.set(Math.hypot(d2x, d2y) / 16, 0.48);
+                            sp2.scale.set(Math.sqrt(d2x * d2x + d2y * d2y) / 16, 0.48);
                             sp2.tint = 0x0f172a;
                         }
 
@@ -300,7 +300,7 @@
                         const armSp = entry.arms[sideIdx];
                         armSp.position.set(shX, shY);
                         armSp.rotation = Math.atan2(elY - shY, elX - shX);
-                        armSp.scale.set(Math.hypot(elX - shX, elY - shY) / 16, 0.65);
+                        armSp.scale.set(Math.sqrt(elX - shX * elX - shX + elY - shY * elY - shY) / 16, 0.65);
                         armSp.tint = crabCol;
 
                         const clSp = entry.claws[sideIdx];
@@ -600,7 +600,7 @@
                             tx = spine[s - 1].x - spine[s + 1].x;
                             ty = spine[s - 1].y - spine[s + 1].y;
                         }
-                        const tLen = Math.hypot(tx, ty) || 1;
+                        const tLen = Math.sqrt(tx * tx + ty * ty) || 1;
                         tx /= tLen;
                         ty /= tLen;
                         const r = node.radius;

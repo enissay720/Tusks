@@ -1,4 +1,13 @@
 // Particle Object Pools, Sparks, Blood, Electric Zaps & Silt
+let _ppLastSpinDt = -1;
+let _ppSpinDamp = 1.0;
+let _ppInkStreakDrag = 1.0;
+let _ppInkPuffDrag = 1.0;
+let _ppShrapnelDrag = 1.0;
+let _ppLastSparkD60 = -1;
+let _ppSparkDamp = 0.94;
+let _ppLastBloodKey = -1;
+let _ppBloodDrag = 1.0;
 class FloatingNotice {
     // Overhead text popups above entities are permanently disabled
     constructor(text, x, y, color = '#f59e0b', life = 1.6, anchorEntity = null) {
@@ -216,7 +225,14 @@ class BodyMatterSplatterParticle {
             this.vx *= drag;
             this.vy *= drag;
             this.angle += this.spin * stepDt;
-            this.spin *= Math.exp(-2.2 * stepDt);
+            if (stepDt !== _ppLastSpinDt) {
+                _ppLastSpinDt = stepDt;
+                _ppSpinDamp = Math.exp(-2.2 * stepDt);
+                _ppInkStreakDrag = Math.exp(-4.2 * stepDt);
+                _ppInkPuffDrag = Math.exp(-2.85 * stepDt);
+                _ppShrapnelDrag = Math.exp(-3.4 * stepDt);
+            }
+            this.spin *= _ppSpinDamp;
 
             if (this.endingMode === 'drop_fade') {
                 const elapsed = this.maxLife - Math.max(0, this.life);
@@ -287,7 +303,11 @@ class Spark {
     }
     update(dt) {
         const d60 = (dt || 0.016) * 60;
-        const damp = Math.pow(0.94, d60);
+        if (d60 !== _ppLastSparkD60) {
+            _ppLastSparkD60 = d60;
+            _ppSparkDamp = Math.pow(0.94, d60);
+        }
+        const damp = _ppSparkDamp;
         this.x += this.vx * d60;
         this.y += this.vy * d60;
         this.vx *= damp;
@@ -326,7 +346,12 @@ class BloodDroplet {
     update(dt) {
         this.x += this.vx * dt;
         this.y += this.vy * dt;
-        const drag = Math.exp(-globalFriction * dt * 38);
+        const bKey = dt * globalFriction;
+        if (bKey !== _ppLastBloodKey) {
+            _ppLastBloodKey = bKey;
+            _ppBloodDrag = Math.exp(-bKey * 38);
+        }
+        const drag = _ppBloodDrag;
         this.vx *= drag;
         this.vy *= drag;
 
@@ -639,7 +664,14 @@ class InkCloudParticle {
 
         if (this.kind === 'streak') {
             this.rotation = Math.atan2(this.vy, this.vx);
-            const sDrag = Math.exp(-4.2 * stepDt);
+            if (stepDt !== _ppLastSpinDt) {
+                _ppLastSpinDt = stepDt;
+                _ppSpinDamp = Math.exp(-2.2 * stepDt);
+                _ppInkStreakDrag = Math.exp(-4.2 * stepDt);
+                _ppInkPuffDrag = Math.exp(-2.85 * stepDt);
+                _ppShrapnelDrag = Math.exp(-3.4 * stepDt);
+            }
+            const sDrag = _ppInkStreakDrag;
             this.vx *= sDrag;
             this.vy *= sDrag;
             this.life -= stepDt;
@@ -663,7 +695,14 @@ class InkCloudParticle {
         }
 
         // Strong water drag decelerates puff burst cleanly so distinct clouds linger and grow
-        const drag = Math.exp(-2.85 * stepDt);
+        if (stepDt !== _ppLastSpinDt) {
+            _ppLastSpinDt = stepDt;
+            _ppSpinDamp = Math.exp(-2.2 * stepDt);
+            _ppInkStreakDrag = Math.exp(-4.2 * stepDt);
+            _ppInkPuffDrag = Math.exp(-2.85 * stepDt);
+            _ppShrapnelDrag = Math.exp(-3.4 * stepDt);
+        }
+        const drag = _ppInkPuffDrag;
         this.vx *= drag;
         this.vy *= drag;
 
@@ -690,7 +729,8 @@ class InkCloudParticle {
         this.life -= stepDt;
         const p = Math.max(0, Math.min(1.0, 1.0 - (this.life / Math.max(0.001, this.maxLife))));
         // Classic cartoon smoke expansion: inflates briskly then settles at full puffy size
-        const expandT = 1.0 - Math.pow(1.0 - p, 2.0);
+        const om = 1.0 - p;
+        const expandT = 1.0 - om * om;
         this.radius = this.startRadius * (1.0 + (this.expandMult - 1.0) * expandT);
 
         // Quick pop-in, lingering cartoon puff hold, then varying 0.5s-1.0s smooth fade out to 0
@@ -736,10 +776,17 @@ class ShrapnelFX {
         this.x += this.vx * stepDt;
         this.y += this.vy * stepDt;
         this.angle += this.spin * stepDt;
-        const drag = Math.exp(-3.4 * stepDt);
+        if (stepDt !== _ppLastSpinDt) {
+            _ppLastSpinDt = stepDt;
+            _ppSpinDamp = Math.exp(-2.2 * stepDt);
+            _ppInkStreakDrag = Math.exp(-4.2 * stepDt);
+            _ppInkPuffDrag = Math.exp(-2.85 * stepDt);
+            _ppShrapnelDrag = Math.exp(-3.4 * stepDt);
+        }
+        const drag = _ppShrapnelDrag;
         this.vx *= drag;
         this.vy *= drag;
-        this.spin *= Math.exp(-2.2 * stepDt);
+        this.spin *= _ppSpinDamp;
         this.life -= stepDt;
         const t = Math.max(0, Math.min(1.0, this.life / Math.max(0.001, this.maxLife)));
         this.alpha = t * t * (3.0 - 2.0 * t);

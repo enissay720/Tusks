@@ -20,9 +20,9 @@ function initGame() {
     if (typeof dodgeballs !== 'undefined' && dodgeballs) dodgeballs.length = 0;
     if (typeof xpOrbs !== 'undefined' && xpOrbs) xpOrbs.length = 0;
     if (typeof deadFishCorpses !== 'undefined' && deadFishCorpses) deadFishCorpses.length = 0;
-    // XP is removed in dodgeball mode
-    if (currentMode !== 'DODGEBALL' && typeof spawnAmbientNaturalXpOrbs === 'function') spawnAmbientNaturalXpOrbs(8);
-    if (typeof spawnAmbientNavalMines === 'function') spawnAmbientNavalMines(5);
+    // XP and naval mines are removed in Arena mode (and XP is removed in Dodgeball mode)
+    if (currentMode !== 'DODGEBALL' && currentMode !== 'ARENA' && typeof spawnAmbientNaturalXpOrbs === 'function') spawnAmbientNaturalXpOrbs(8);
+    if (currentMode !== 'ARENA' && typeof spawnAmbientNavalMines === 'function') spawnAmbientNavalMines(5);
     playerDeathTimer = 0;
     playerHeadRagdoll = null;
     lastTime = 0;
@@ -36,11 +36,34 @@ function initGame() {
         obstacles = [];
         faunaEnabled = false;
         foliageEnabled = false;
+        if (typeof updateArenaUIState === 'function') {
+            updateArenaUIState(false);
+        }
         if (typeof updateDodgeballUIState === 'function') {
             updateDodgeballUIState(true);
         }
-    } else if (typeof clearDodgeballOverlays === 'function') {
-        clearDodgeballOverlays();
+    } else if (currentMode === 'ARENA') {
+        if (typeof clearDodgeballOverlays === 'function') clearDodgeballOverlays();
+        const arenaDiam = (typeof ARENA_CIRCLE_DIAMETER !== 'undefined') ? ARENA_CIRCLE_DIAMETER : 2400;
+        ARENA_WIDTH = arenaDiam;
+        ARENA_HEIGHT = arenaDiam;
+        ARENA_SIZE = arenaDiam;
+        obstacles = [];
+        faunaEnabled = false;
+        foliageEnabled = false;
+        if (typeof updateDodgeballUIState === 'function') {
+            updateDodgeballUIState(false);
+        }
+        if (typeof updateArenaUIState === 'function') {
+            updateArenaUIState(true);
+        }
+    } else {
+        if (typeof clearDodgeballOverlays === 'function') {
+            clearDodgeballOverlays();
+        }
+        if (typeof updateArenaUIState === 'function') {
+            updateArenaUIState(false);
+        }
     }
 
     generateDeepSeaObstacles();
@@ -210,6 +233,17 @@ function initGame() {
         }
         if (typeof updateDodgeballWhalesHUD === 'function') {
             updateDodgeballWhalesHUD();
+        }
+    } else if (currentMode === 'ARENA') {
+        isMissionActive = false;
+        hudHotlineBox.classList.add('hidden');
+        hudHotlinePrompt.classList.add('hidden');
+        hudMissionTimerBox.classList.add('hidden');
+        if (typeof hudHarvestTracker !== 'undefined' && hudHarvestTracker) hudHarvestTracker.classList.add('hidden');
+        if (typeof hudDodgeballRoster !== 'undefined' && hudDodgeballRoster) hudDodgeballRoster.classList.add('hidden');
+        if (typeof hudDodgeballControlPrompt !== 'undefined' && hudDodgeballControlPrompt) hudDodgeballControlPrompt.classList.add('hidden');
+        if (typeof spawnArenaArmaments === 'function') {
+            spawnArenaArmaments(16);
         }
     }
 

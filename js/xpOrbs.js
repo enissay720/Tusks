@@ -11,6 +11,8 @@ var crabRespawnQueue = [];
 var ambientOrbSpawnTimer = 0;
 var MAX_NATURAL_XP_ORBS = 40;
 
+var _orbDampLastD60 = -1, _orbClumpDamp = 0.91, _orbSpreadDamp = 0.95, _orbDriftDamp = 0.96;
+
 // Diverse randomized orb shapes
 var XP_SHAPES = ['circle', 'oval', 'square', 'octagon', 'hexagon', 'rhombus', 'trapezoid'];
 
@@ -139,23 +141,41 @@ class XpOrb {
             this.clumpTimer -= dt;
             var cdx = this.targetCentroidX - this.x;
             var cdy = this.targetCentroidY - this.y;
-            var cd = Math.hypot(cdx, cdy);
+            var cd = Math.sqrt(cdx * cdx + cdy * cdy);
             if (cd > 6) {
                 this.vx += (cdx / cd) * 95 * dt;
                 this.vy += (cdy / cd) * 95 * dt;
             }
-            var clumpDamp = Math.pow(0.91, d60);
+            if (d60 !== _orbDampLastD60) {
+                _orbDampLastD60 = d60;
+                _orbClumpDamp = Math.pow(0.91, d60);
+                _orbSpreadDamp = Math.pow(0.95, d60);
+                _orbDriftDamp = Math.pow(0.96, d60);
+            }
+            var clumpDamp = _orbClumpDamp;
             this.vx *= clumpDamp;
             this.vy *= clumpDamp;
         } else if (this.spreadTimer > 0) {
             // Spread around naturally until there is no shape left
             this.spreadTimer -= dt;
-            var spreadDamp = Math.pow(0.95, d60);
+            if (d60 !== _orbDampLastD60) {
+                _orbDampLastD60 = d60;
+                _orbClumpDamp = Math.pow(0.91, d60);
+                _orbSpreadDamp = Math.pow(0.95, d60);
+                _orbDriftDamp = Math.pow(0.96, d60);
+            }
+            var spreadDamp = _orbSpreadDamp;
             this.vx *= spreadDamp;
             this.vy *= spreadDamp;
         } else if (!this.isAttracted) {
             // Ambient gentle water drift & subtle sinusoidal sway
-            var driftDamp = Math.pow(0.96, d60);
+            if (d60 !== _orbDampLastD60) {
+                _orbDampLastD60 = d60;
+                _orbClumpDamp = Math.pow(0.91, d60);
+                _orbSpreadDamp = Math.pow(0.95, d60);
+                _orbDriftDamp = Math.pow(0.96, d60);
+            }
+            var driftDamp = _orbDriftDamp;
             this.vx *= driftDamp;
             this.vy *= driftDamp;
             this.vx += Math.cos(this.pulsePhase * 0.4) * 1.5 * dt;
@@ -257,7 +277,7 @@ function spawnFishBurstXpOrbs(spine) {
  * Spawns natural ambient XP orbs across the arena in low quantities.
  */
 function spawnAmbientNaturalXpOrbs(count) {
-    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return;
+    if (typeof currentMode !== 'undefined' && (currentMode === 'DODGEBALL' || currentMode === 'ARENA')) return;
     count = count || 1;
     var pad = 180;
     var arenaSize = (typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400;
@@ -300,8 +320,8 @@ function routeXpOrbToWhale(whale, orb) {
  * - Collection, segment regrowth, and level progress
  */
 function updateXpOrbs(dt) {
-    // XP is removed in dodgeball mode
-    if (typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') {
+    // XP is removed in dodgeball and arena modes
+    if (typeof currentMode !== 'undefined' && (currentMode === 'DODGEBALL' || currentMode === 'ARENA')) {
         if (xpOrbs.length > 0) xpOrbs.length = 0;
         return;
     }

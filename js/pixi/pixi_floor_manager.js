@@ -88,6 +88,7 @@
         uniform float uTimeScaled;
         uniform float uWarpFactor;
         uniform float uWarpFrequency;
+        uniform float uFloorDepth;
         uniform float uGradeActive;
         uniform float uGammaInv;
         uniform float uContrast;
@@ -96,6 +97,7 @@
         uniform float uBlue;
         void main() {
             vec2 uv = vUv;
+            float depthT = clamp(uFloorDepth, 0.0, 1.0);
             if (uWarpFactor > 0.00001) {
                 vec2 coord = vScreenUv;
                 float freq = uWarpFrequency;
@@ -105,7 +107,19 @@
                 vec2 pxShift = distortion * (uWarpFactor * uResolution);
                 uv = clamp(uv + pxShift / uTexSize, uUvClamp.xy, uUvClamp.zw);
             }
-            vec4 tex = texture2D(uSampler, uv);
+            vec4 tex;
+            if (depthT > 0.001) {
+                // Exact 9-tap 3x3 Gaussian equivalent using 4 hardware bilinear taps (zero extra FBO)
+                vec2 halfStep = vec2(depthT * 0.825) / uTexSize;
+                tex = (
+                    texture2D(uSampler, clamp(uv + vec2(-halfStep.x, -halfStep.y), uUvClamp.xy, uUvClamp.zw)) +
+                    texture2D(uSampler, clamp(uv + vec2( halfStep.x, -halfStep.y), uUvClamp.xy, uUvClamp.zw)) +
+                    texture2D(uSampler, clamp(uv + vec2(-halfStep.x,  halfStep.y), uUvClamp.xy, uUvClamp.zw)) +
+                    texture2D(uSampler, clamp(uv + vec2( halfStep.x,  halfStep.y), uUvClamp.xy, uUvClamp.zw))
+                ) * 0.25;
+            } else {
+                tex = texture2D(uSampler, uv);
+            }
             vec3 rgb = tex.rgb;
             if (uGradeActive > 0.5) {
                 rgb = (rgb - 0.5) * uContrast + 0.5;
@@ -117,6 +131,9 @@
                     rgb = pow(max(rgb, vec3(0.0)), vec3(uGammaInv));
                 }
                 rgb = clamp(rgb, 0.0, 1.0);
+            }
+            if (depthT > 0.001) {
+                rgb *= mix(vec3(1.0), vec3(0.79, 0.81, 0.84), depthT);
             }
             gl_FragColor = vec4(rgb, tex.a);
         }
@@ -153,6 +170,8 @@
             this._bgProgram = null;
             this._waterProgram = null;
             this._resVec = new Float32Array([1920, 1080]);
+            this._shaderConfigKey = '';
+            this._shaderConfigGen = 1;
         }
 
         hasWaterShader() {
@@ -163,8 +182,566 @@
             this.dpr = dpr;
         }
 
+        _drawByzantineArenaFloor(g, arenaW, arenaH) {
+            const cx = arenaW * 0.5;
+            const cy = arenaH * 0.5;
+            const outerR = Math.min(arenaW, arenaH) * 0.5;
+            const TAU = Math.PI * 2;
+
+            // Byzantine mosaic palette inspired by the Church of St. Stephen (Umm ar-Rasas)
+            const C_OUTER_BG = 0x34291f;
+            const C_STONE_A = 0x45372a;
+            const C_STONE_B = 0x524233;
+            const C_STONE_MORTAR = 0x241b14;
+            const C_WALL_SHADOW = 0x544028;
+            const C_WALL_MID = 0x8f7650;
+            const C_WALL_LIGHT = 0xc6af85;
+            const C_WALL_RIM = 0xe3d3b1;
+            const C_INK = 0x2e2116;
+            const C_IVORY = 0xe8dbc0;
+            const C_CREAM = 0xdfd0ad;
+            const C_SAND = 0xd3be93;
+            const C_OCHRE = 0xc99941;
+            const C_GOLD_HI = 0xdfba6c;
+            const C_TERRA = 0x9e4b34;
+            const C_TERRA_HI = 0xbb6242;
+            const C_OLIVE = 0x677242;
+            const C_OLIVE_DK = 0x48502d;
+            const C_SLATE_TEAL = 0x657d76;
+
+            // 1. Excavated limestone ashlar surround outside the circular arena
+            g.beginFill(C_OUTER_BG, 1.0);
+            g.drawRect(-32, -32, arenaW + 64, arenaH + 64);
+            g.endFill();
+
+            const blockH = 74;
+            const blockW = 128;
+            const outerRows = Math.ceil((arenaH + 64) / blockH);
+            const outerCols = Math.ceil((arenaW + 64) / blockW);
+            for (let row = 0; row < outerRows; row++) {
+                const by = -32 + row * blockH;
+                const stagger = (row & 1) ? blockW * 0.5 : 0;
+                for (let col = -1; col <= outerCols; col++) {
+                    const bx = -32 + col * blockW + stagger;
+                    const midX = bx + blockW * 0.5;
+                    const midY = by + blockH * 0.5;
+                    const d = Math.hypot(midX - cx, midY - cy);
+                    if (d < outerR - 40) continue; // hidden inside arena
+                    const hash = Math.abs(Math.sin((row * 12.9898 + col * 78.233)) * 43758.5453) % 1;
+                    g.lineStyle(2, C_STONE_MORTAR, 0.85);
+                    g.beginFill(hash > 0.55 ? C_STONE_B : (hash > 0.22 ? C_STONE_A : C_OUTER_BG), 0.92);
+                    g.drawRect(bx + 1, by + 1, blockW - 2, blockH - 2);
+                    g.endFill();
+                }
+            }
+
+            // 2. Soft drop shadow & outer carved stone parapet ring
+            g.lineStyle(0);
+            g.beginFill(0x1a120c, 0.55);
+            g.drawCircle(cx, cy, outerR + 30);
+            g.endFill();
+
+            g.beginFill(C_WALL_SHADOW, 1.0);
+            g.drawCircle(cx, cy, outerR + 18);
+            g.endFill();
+
+            g.beginFill(C_WALL_MID, 1.0);
+            g.drawCircle(cx, cy, outerR + 10);
+            g.endFill();
+
+            g.beginFill(C_WALL_LIGHT, 1.0);
+            g.drawCircle(cx, cy, outerR + 2);
+            g.endFill();
+
+            // Parapet masonry radial joints (48 dressed sandstone voussoirs)
+            const parapetBlocks = 48;
+            for (let i = 0; i < parapetBlocks; i++) {
+                const a0 = (i / parapetBlocks) * TAU;
+                const a1 = ((i + 1) / parapetBlocks) * TAU;
+                const tone = (i % 3 === 0) ? C_WALL_RIM : ((i % 2 === 0) ? C_WALL_LIGHT : 0xb3996e);
+                g.lineStyle(2, C_WALL_SHADOW, 0.72);
+                g.beginFill(tone, 0.65);
+                g.moveTo(cx + Math.cos(a0) * (outerR - 30), cy + Math.sin(a0) * (outerR - 30));
+                g.arc(cx, cy, outerR - 30, a0, a1, false);
+                g.lineTo(cx + Math.cos(a1) * (outerR + 8), cy + Math.sin(a1) * (outerR + 8));
+                g.arc(cx, cy, outerR + 8, a1, a0, true);
+                g.closePath();
+                g.endFill();
+            }
+
+            // Sunlit base floor disc inside the circular wall
+            g.lineStyle(0);
+            g.beginFill(C_SAND, 1.0);
+            g.drawCircle(cx, cy, outerR - 28);
+            g.endFill();
+            g.beginFill(C_CREAM, 1.0);
+            g.drawCircle(cx, cy, outerR - 42);
+            g.endFill();
+
+            // 3. Outer Espresso Frame & Sawtooth Triangle Band
+            const sawOuterR = outerR - 42;
+            const sawInnerR = outerR - 64;
+            g.lineStyle(4, C_INK, 0.92);
+            g.drawCircle(cx, cy, sawOuterR);
+            g.drawCircle(cx, cy, sawInnerR);
+
+            const sawCount = 96;
+            g.lineStyle(0);
+            for (let i = 0; i < sawCount; i++) {
+                const a0 = (i / sawCount) * TAU;
+                const aMid = ((i + 0.5) / sawCount) * TAU;
+                const a1 = ((i + 1) / sawCount) * TAU;
+                g.beginFill((i & 1) ? C_TERRA : C_INK, 0.90);
+                g.moveTo(cx + Math.cos(a0) * sawInnerR, cy + Math.sin(a0) * sawInnerR);
+                g.lineTo(cx + Math.cos(aMid) * sawOuterR, cy + Math.sin(aMid) * sawOuterR);
+                g.lineTo(cx + Math.cos(a1) * sawInnerR, cy + Math.sin(a1) * sawInnerR);
+                g.closePath();
+                g.endFill();
+            }
+
+            // 4. Byzantine Guilloche (Braided Double-Strand Mosaic Ring)
+            const guiOuterR = outerR - 68;
+            const guiInnerR = outerR - 134;
+            const guiMidR = (guiOuterR + guiInnerR) * 0.5;
+            const guiHalfW = (guiOuterR - guiInnerR) * 0.5;
+            g.beginFill(C_INK, 0.94);
+            g.drawCircle(cx, cy, guiOuterR);
+            g.endFill();
+            g.beginFill(C_IVORY, 0.12);
+            g.drawCircle(cx, cy, guiOuterR - 3);
+            g.endFill();
+            g.beginFill(C_CREAM, 1.0);
+            g.drawCircle(cx, cy, guiInnerR);
+            g.endFill();
+
+            const braidLoops = 56;
+            for (let i = 0; i < braidLoops; i++) {
+                const ang = (i / braidLoops) * TAU;
+                const nextAng = ((i + 1) / braidLoops) * TAU;
+                const midAng = (ang + nextAng) * 0.5;
+                const ribbonCol = (i % 2 === 0) ? C_TERRA_HI : C_OCHRE;
+                const ribbonHi = (i % 2 === 0) ? C_GOLD_HI : C_IVORY;
+                const rLoop = guiHalfW * 0.72;
+
+                // Back strap sweeping outward-to-inward
+                const p0x = cx + Math.cos(ang) * (guiMidR + guiHalfW * 0.56);
+                const p0y = cy + Math.sin(ang) * (guiMidR + guiHalfW * 0.56);
+                const p1x = cx + Math.cos(nextAng) * (guiMidR - guiHalfW * 0.56);
+                const p1y = cy + Math.sin(nextAng) * (guiMidR - guiHalfW * 0.56);
+
+                g.lineStyle(18, C_INK, 0.95);
+                g.moveTo(p0x, p0y); g.lineTo(p1x, p1y);
+                g.lineStyle(12, (i % 2 === 0) ? C_OLIVE : C_TERRA, 1.0);
+                g.moveTo(p0x, p0y); g.lineTo(p1x, p1y);
+                g.lineStyle(4, C_IVORY, 0.75);
+                g.moveTo(p0x, p0y); g.lineTo(p1x, p1y);
+
+                // Front strap sweeping inward-to-outward
+                const q0x = cx + Math.cos(ang) * (guiMidR - guiHalfW * 0.56);
+                const q0y = cy + Math.sin(ang) * (guiMidR - guiHalfW * 0.56);
+                const q1x = cx + Math.cos(nextAng) * (guiMidR + guiHalfW * 0.56);
+                const q1y = cy + Math.sin(nextAng) * (guiMidR + guiHalfW * 0.56);
+
+                g.lineStyle(18, C_INK, 0.95);
+                g.moveTo(q0x, q0y); g.lineTo(q1x, q1y);
+                g.lineStyle(12, ribbonCol, 1.0);
+                g.moveTo(q0x, q0y); g.lineTo(q1x, q1y);
+                g.lineStyle(4, ribbonHi, 0.85);
+                g.moveTo(q0x, q0y); g.lineTo(q1x, q1y);
+
+                // Center braid eyelet boss
+                const ex = cx + Math.cos(midAng) * guiMidR;
+                const ey = cy + Math.sin(midAng) * guiMidR;
+                g.lineStyle(2.5, C_INK, 0.92);
+                g.beginFill(C_IVORY, 1.0);
+                g.drawCircle(ex, ey, Math.max(4.5, rLoop * 0.34));
+                g.endFill();
+                g.lineStyle(0);
+                g.beginFill((i % 2 === 0) ? C_TERRA : C_OLIVE_DK, 0.95);
+                g.drawCircle(ex, ey, Math.max(2.0, rLoop * 0.14));
+                g.endFill();
+            }
+
+            // 5. Colonnaded City Vignette Band (styled after the walled cities & crescents in the photo)
+            const cityOuterR = outerR - 140;
+            const cityInnerR = outerR - 306;
+            const cityMidR = (cityOuterR + cityInnerR) * 0.5;
+
+            g.lineStyle(0);
+            g.beginFill(C_SAND, 1.0);
+            g.drawCircle(cx, cy, cityOuterR);
+            g.endFill();
+            g.beginFill(C_CREAM, 1.0);
+            g.drawCircle(cx, cy, cityOuterR - 10);
+            g.endFill();
+
+            const bays = 20;
+            const bayStep = TAU / bays;
+            for (let b = 0; b < bays; b++) {
+                const aCenter = b * bayStep + bayStep * 0.5;
+                const aStart = b * bayStep;
+                const ux = Math.cos(aCenter);
+                const uy = Math.sin(aCenter);
+                const tx = -uy;
+                const ty = ux;
+
+                // Subtle alternating warm panel tint
+                g.lineStyle(0);
+                g.beginFill((b % 2 === 0) ? 0xefe3c7 : 0xe3d1a9, 0.72);
+                g.moveTo(cx + Math.cos(aStart) * cityInnerR, cy + Math.sin(aStart) * cityInnerR);
+                g.arc(cx, cy, cityInnerR, aStart, aStart + bayStep, false);
+                g.lineTo(cx + Math.cos(aStart + bayStep) * cityOuterR, cy + Math.sin(aStart + bayStep) * cityOuterR);
+                g.arc(cx, cy, cityOuterR, aStart + bayStep, aStart, true);
+                g.closePath();
+                g.endFill();
+
+                // Dividing radial pilaster border (espresso + terracotta double rule)
+                const dx0 = cx + Math.cos(aStart) * cityInnerR;
+                const dy0 = cy + Math.sin(aStart) * cityInnerR;
+                const dx1 = cx + Math.cos(aStart) * cityOuterR;
+                const dy1 = cy + Math.sin(aStart) * cityOuterR;
+                g.lineStyle(8, C_INK, 0.85);
+                g.moveTo(dx0, dy0); g.lineTo(dx1, dy1);
+                g.lineStyle(4, C_TERRA, 0.92);
+                g.moveTo(dx0, dy0); g.lineTo(dx1, dy1);
+
+                const px = (rOff, tOff) => cx + ux * (cityMidR + rOff) + tx * tOff;
+                const py = (rOff, tOff) => cy + uy * (cityMidR + rOff) + ty * tOff;
+
+                const motif = b % 3;
+                if (motif === 0) {
+                    // Byzantine Basilica / Colonnaded Facade with pitched terracotta roof
+                    const hw = 56;
+                    const wallBot = -48;
+                    const wallTop = 20;
+                    const ridge = 56;
+
+                    g.lineStyle(2.8, C_INK, 0.90);
+                    g.beginFill(C_IVORY, 0.98);
+                    g.moveTo(px(wallBot, -hw), py(wallBot, -hw));
+                    g.lineTo(px(wallTop, -hw), py(wallTop, -hw));
+                    g.lineTo(px(wallTop, hw), py(wallTop, hw));
+                    g.lineTo(px(wallBot, hw), py(wallBot, hw));
+                    g.closePath();
+                    g.endFill();
+
+                    g.beginFill(C_TERRA, 0.96);
+                    g.moveTo(px(wallTop - 2, -hw - 8), py(wallTop - 2, -hw - 8));
+                    g.lineTo(px(ridge, 0), py(ridge, 0));
+                    g.lineTo(px(wallTop - 2, hw + 8), py(wallTop - 2, hw + 8));
+                    g.closePath();
+                    g.endFill();
+
+                    g.lineStyle(2, C_INK, 0.9);
+                    g.beginFill(C_GOLD_HI, 1.0);
+                    g.drawCircle(px(ridge + 9, 0), py(ridge + 9, 0), 5.5);
+                    g.endFill();
+
+                    for (let aIdx = -1; aIdx <= 1; aIdx++) {
+                        const off = aIdx * 30;
+                        const aw = aIdx === 0 ? 11 : 8;
+                        const ah = aIdx === 0 ? 34 : 26;
+                        g.lineStyle(2, C_INK, 0.88);
+                        g.beginFill(aIdx === 0 ? 0x3b2a1d : C_SLATE_TEAL, 0.92);
+                        g.moveTo(px(wallBot, off - aw), py(wallBot, off - aw));
+                        g.lineTo(px(wallBot + ah, off - aw), py(wallBot + ah, off - aw));
+                        g.lineTo(px(wallBot + ah + 7, off), py(wallBot + ah + 7, off));
+                        g.lineTo(px(wallBot + ah, off + aw), py(wallBot + ah, off + aw));
+                        g.lineTo(px(wallBot, off + aw), py(wallBot, off + aw));
+                        g.closePath();
+                        g.endFill();
+                    }
+
+                    g.lineStyle(4, C_OCHRE, 0.95);
+                    g.moveTo(px(wallTop - 2, -hw), py(wallTop - 2, -hw));
+                    g.lineTo(px(wallTop - 2, hw), py(wallTop - 2, hw));
+                } else if (motif === 1) {
+                    // Golden Crescent & Olive Vine Medallion (signature motif from the photo)
+                    const ccx = px(-4, 0);
+                    const ccy = py(-4, 0);
+
+                    g.lineStyle(3, C_INK, 0.88);
+                    g.beginFill(C_OCHRE, 0.98);
+                    const cR = 46;
+                    const cStart = aCenter - 1.25;
+                    const cEnd = aCenter + 1.25;
+                    g.moveTo(ccx + Math.cos(cStart) * cR, ccy + Math.sin(cStart) * cR);
+                    g.arc(ccx, ccy, cR, cStart, cEnd, false);
+                    const icx = ccx - ux * 16;
+                    const icy = ccy - uy * 16;
+                    g.lineTo(icx + Math.cos(cEnd) * (cR - 14), icy + Math.sin(cEnd) * (cR - 14));
+                    g.arc(icx, icy, cR - 14, cEnd, cStart, true);
+                    g.closePath();
+                    g.endFill();
+
+                    g.lineStyle(3.5, C_OLIVE_DK, 0.95);
+                    g.moveTo(px(-32, 0), py(-32, 0));
+                    g.lineTo(px(26, 0), py(26, 0));
+                    g.lineStyle(1.8, C_INK, 0.8);
+                    for (let l = -1; l <= 1; l++) {
+                        const rL = -10 + l * 15;
+                        g.beginFill(C_OLIVE, 0.96);
+                        g.drawCircle(px(rL, -13), py(rL, -13), 8.5);
+                        g.drawCircle(px(rL, 13), py(rL, 13), 8.5);
+                        g.endFill();
+                    }
+                    g.beginFill(C_TERRA_HI, 0.95);
+                    g.drawCircle(px(30, 0), py(30, 0), 7.5);
+                    g.endFill();
+                } else {
+                    // Battlemented Twin Towers & Arch Gate
+                    for (let side = -1; side <= 1; side += 2) {
+                        const tCenter = side * 34;
+                        g.lineStyle(2.5, C_INK, 0.90);
+                        g.beginFill(C_SAND, 0.96);
+                        g.moveTo(px(-48, tCenter - 18), py(-48, tCenter - 18));
+                        g.lineTo(px(34, tCenter - 18), py(34, tCenter - 18));
+                        g.lineTo(px(34, tCenter + 18), py(34, tCenter + 18));
+                        g.lineTo(px(-48, tCenter + 18), py(-48, tCenter + 18));
+                        g.closePath();
+                        g.endFill();
+
+                        g.beginFill(C_WALL_LIGHT, 0.98);
+                        for (let m = -1; m <= 1; m++) {
+                            const mo = m * 12;
+                            g.moveTo(px(34, tCenter + mo - 4), py(34, tCenter + mo - 4));
+                            g.lineTo(px(46, tCenter + mo - 4), py(46, tCenter + mo - 4));
+                            g.lineTo(px(46, tCenter + mo + 4), py(46, tCenter + mo + 4));
+                            g.lineTo(px(34, tCenter + mo + 4), py(34, tCenter + mo + 4));
+                            g.closePath();
+                        }
+                        g.endFill();
+
+                        g.lineStyle(0);
+                        g.beginFill(C_TERRA, 0.90);
+                        g.moveTo(px(8, tCenter - 17), py(8, tCenter - 17));
+                        g.lineTo(px(16, tCenter - 17), py(16, tCenter - 17));
+                        g.lineTo(px(16, tCenter + 17), py(16, tCenter + 17));
+                        g.lineTo(px(8, tCenter + 17), py(8, tCenter + 17));
+                        g.closePath();
+                        g.endFill();
+                        g.beginFill(C_INK, 0.85);
+                        g.drawCircle(px(-14, tCenter), py(-14, tCenter), 6);
+                        g.endFill();
+                    }
+                    g.lineStyle(2.5, C_INK, 0.90);
+                    g.beginFill(C_OCHRE, 0.90);
+                    g.moveTo(px(-48, -16), py(-48, -16));
+                    g.lineTo(px(10, -16), py(10, -16));
+                    g.lineTo(px(10, 16), py(10, 16));
+                    g.lineTo(px(-48, 16), py(-48, 16));
+                    g.closePath();
+                    g.endFill();
+                    g.beginFill(C_INK, 0.90);
+                    g.drawCircle(px(-22, 0), py(-22, 0), 11);
+                    g.endFill();
+                }
+            }
+
+            // 6. Inner Espresso/Gold Frame & Diamond Bead Band
+            const beadOuterR = cityInnerR;
+            const beadInnerR = cityInnerR - 46;
+            g.lineStyle(4, C_INK, 0.92);
+            g.drawCircle(cx, cy, beadOuterR);
+            g.drawCircle(cx, cy, beadInnerR);
+
+            g.lineStyle(0);
+            g.beginFill(C_TERRA, 0.88);
+            g.drawCircle(cx, cy, beadOuterR - 2);
+            g.endFill();
+            g.beginFill(C_CREAM, 1.0);
+            g.drawCircle(cx, cy, beadInnerR + 2);
+            g.endFill();
+
+            const beadCount = 64;
+            const beadMidR = (beadOuterR + beadInnerR) * 0.5;
+            for (let i = 0; i < beadCount; i++) {
+                const ang = (i / beadCount) * TAU;
+                const bx = cx + Math.cos(ang) * beadMidR;
+                const by = cy + Math.sin(ang) * beadMidR;
+                const ux = Math.cos(ang), uy = Math.sin(ang);
+                const tx = -uy, ty = ux;
+                g.lineStyle(1.8, C_INK, 0.88);
+                g.beginFill((i & 1) ? C_IVORY : C_GOLD_HI, 1.0);
+                g.moveTo(bx + ux * 13, by + uy * 13);
+                g.lineTo(bx + tx * 11, by + ty * 11);
+                g.lineTo(bx - ux * 13, by - uy * 13);
+                g.lineTo(bx - tx * 11, by - ty * 11);
+                g.closePath();
+                g.endFill();
+            }
+
+            // 7. Central Sunlit Ivory Mosaic Carpet (Inhabited Vine-Scroll Roundels)
+            const fieldR = beadInnerR - 6;
+            g.lineStyle(0);
+            g.beginFill(C_CREAM, 1.0);
+            g.drawCircle(cx, cy, fieldR);
+            g.endFill();
+            g.beginFill(C_IVORY, 0.92);
+            g.drawCircle(cx, cy, fieldR * 0.86);
+            g.endFill();
+            g.beginFill(0xede1c5, 0.88);
+            g.drawCircle(cx, cy, fieldR * 0.56);
+            g.endFill();
+
+            // Subtle tesserae concentric & radial limestone grid lines
+            const tessStep = 46;
+            g.lineStyle(1, 0xbba47a, 0.24);
+            for (let rr = tessStep; rr < fieldR - 4; rr += tessStep) {
+                g.drawCircle(cx, cy, rr);
+            }
+            const tessRays = 36;
+            for (let i = 0; i < tessRays; i++) {
+                const a = (i / tessRays) * TAU;
+                g.moveTo(cx + Math.cos(a) * 120, cy + Math.sin(a) * 120);
+                g.lineTo(cx + Math.cos(a) * fieldR, cy + Math.sin(a) * fieldR);
+            }
+
+            const drawRoundel = (rx, ry, rRad, variant) => {
+                g.lineStyle(6.5, C_INK, 0.72);
+                g.drawCircle(rx, ry, rRad);
+                g.lineStyle(4, C_OLIVE, 0.92);
+                g.drawCircle(rx, ry, rRad);
+                g.lineStyle(2, C_GOLD_HI, 0.75);
+                g.drawCircle(rx, ry, rRad - 6);
+
+                g.lineStyle(0);
+                g.beginFill(variant === 0 ? 0xf1e7ce : (variant === 1 ? 0xe7d6b0 : 0xecdfb9), 0.96);
+                g.drawCircle(rx, ry, rRad - 8);
+                g.endFill();
+
+                if (variant === 0) {
+                    for (let p = 0; p < 8; p++) {
+                        const pa = (p / 8) * TAU;
+                        const pxp = rx + Math.cos(pa) * (rRad * 0.44);
+                        const pyp = ry + Math.sin(pa) * (rRad * 0.44);
+                        g.lineStyle(1.8, C_INK, 0.78);
+                        g.beginFill((p & 1) ? C_OCHRE : C_TERRA_HI, 0.95);
+                        g.drawCircle(pxp, pyp, rRad * 0.22);
+                        g.endFill();
+                    }
+                    g.lineStyle(2, C_INK, 0.85);
+                    g.beginFill(C_IVORY, 1.0);
+                    g.drawCircle(rx, ry, rRad * 0.22);
+                    g.endFill();
+                    g.lineStyle(0);
+                    g.beginFill(C_OLIVE_DK, 0.95);
+                    g.drawCircle(rx, ry, rRad * 0.10);
+                    g.endFill();
+                } else if (variant === 1) {
+                    const dR = rRad * 0.62;
+                    g.lineStyle(2.2, C_INK, 0.82);
+                    g.beginFill(C_TERRA, 0.92);
+                    g.moveTo(rx, ry - dR); g.lineTo(rx + dR, ry); g.lineTo(rx, ry + dR); g.lineTo(rx - dR, ry); g.closePath();
+                    g.endFill();
+                    const sR = rRad * 0.44;
+                    g.beginFill(C_GOLD_HI, 0.96);
+                    g.moveTo(rx - sR, ry - sR); g.lineTo(rx + sR, ry - sR); g.lineTo(rx + sR, ry + sR); g.lineTo(rx - sR, ry + sR); g.closePath();
+                    g.endFill();
+                    g.lineStyle(0);
+                    g.beginFill(C_OLIVE, 0.95);
+                    g.drawCircle(rx, ry, rRad * 0.21);
+                    g.endFill();
+                    g.beginFill(C_IVORY, 1.0);
+                    g.drawCircle(rx, ry, rRad * 0.09);
+                    g.endFill();
+                } else {
+                    g.lineStyle(2.5, C_OLIVE_DK, 0.90);
+                    g.beginFill(C_OLIVE, 0.85);
+                    g.drawCircle(rx, ry, rRad * 0.56);
+                    g.endFill();
+                    g.lineStyle(2.2, C_INK, 0.82);
+                    g.beginFill(C_OCHRE, 0.96);
+                    g.drawCircle(rx, ry + rRad * 0.08, rRad * 0.29);
+                    g.endFill();
+                    g.beginFill(C_TERRA_HI, 0.95);
+                    g.drawRect(rx - rRad * 0.14, ry - rRad * 0.36, rRad * 0.28, rRad * 0.26);
+                    g.endFill();
+                    g.beginFill(C_IVORY, 0.98);
+                    g.drawCircle(rx, ry + rRad * 0.08, rRad * 0.11);
+                    g.endFill();
+                }
+            };
+
+            const outerRingR = fieldR * 0.72;
+            const outerCount = 16;
+            const outerRoundelR = Math.min(82, fieldR * 0.112);
+            g.lineStyle(6, C_OLIVE_DK, 0.58);
+            g.drawCircle(cx, cy, outerRingR);
+            g.lineStyle(3, C_GOLD_HI, 0.75);
+            g.drawCircle(cx, cy, outerRingR);
+            for (let i = 0; i < outerCount; i++) {
+                const a = (i / outerCount) * TAU;
+                drawRoundel(cx + Math.cos(a) * outerRingR, cy + Math.sin(a) * outerRingR, outerRoundelR, i % 3);
+
+                const aMid = ((i + 0.5) / outerCount) * TAU;
+                g.lineStyle(1.8, C_INK, 0.70);
+                g.beginFill((i & 1) ? C_OLIVE : C_OCHRE, 0.90);
+                g.drawCircle(cx + Math.cos(aMid) * (outerRingR + outerRoundelR * 0.62), cy + Math.sin(aMid) * (outerRingR + outerRoundelR * 0.62), 9);
+                g.drawCircle(cx + Math.cos(aMid) * (outerRingR - outerRoundelR * 0.62), cy + Math.sin(aMid) * (outerRingR - outerRoundelR * 0.62), 9);
+                g.endFill();
+            }
+
+            const innerRingR = fieldR * 0.42;
+            const innerCount = 8;
+            const innerRoundelR = Math.min(72, fieldR * 0.102);
+            g.lineStyle(5, C_OLIVE_DK, 0.58);
+            g.drawCircle(cx, cy, innerRingR);
+            for (let i = 0; i < innerCount; i++) {
+                const a = (i / innerCount) * TAU + (TAU / 16);
+                drawRoundel(cx + Math.cos(a) * innerRingR, cy + Math.sin(a) * innerRingR, innerRoundelR, (i + 1) % 3);
+            }
+
+            // 8. Grand Central Compass Rosette Medallion
+            const centerR = Math.min(168, fieldR * 0.23);
+            g.lineStyle(5, C_INK, 0.88);
+            g.beginFill(C_TERRA, 0.92);
+            g.drawCircle(cx, cy, centerR);
+            g.endFill();
+            g.lineStyle(3, C_GOLD_HI, 0.92);
+            g.beginFill(C_IVORY, 0.98);
+            g.drawCircle(cx, cy, centerR - 14);
+            g.endFill();
+            g.lineStyle(3.5, C_OLIVE_DK, 0.85);
+            g.drawCircle(cx, cy, centerR - 26);
+
+            const starR = centerR - 30;
+            for (let sq = 0; sq < 2; sq++) {
+                const rot = sq * (Math.PI * 0.25);
+                g.lineStyle(3.5, C_INK, 0.88);
+                g.beginFill(sq === 0 ? C_OCHRE : C_TERRA_HI, 0.94);
+                for (let v = 0; v < 4; v++) {
+                    const va = rot + v * (Math.PI * 0.5);
+                    const vx = cx + Math.cos(va) * starR;
+                    const vy = cy + Math.sin(va) * starR;
+                    if (v === 0) g.moveTo(vx, vy);
+                    else g.lineTo(vx, vy);
+                }
+                g.closePath();
+                g.endFill();
+            }
+
+            g.lineStyle(3, C_INK, 0.90);
+            g.beginFill(C_IVORY, 1.0);
+            g.drawCircle(cx, cy, centerR * 0.34);
+            g.endFill();
+            g.lineStyle(2.5, C_OLIVE_DK, 0.92);
+            g.beginFill(C_GOLD_HI, 1.0);
+            g.drawCircle(cx, cy, centerR * 0.21);
+            g.endFill();
+            g.lineStyle(0);
+            g.beginFill(C_TERRA, 0.95);
+            g.drawCircle(cx, cy, centerR * 0.09);
+            g.endFill();
+        }
+
         _buildFloorVectorWorld(g, arenaW, arenaH, theme, mode, leftTeam, rightTeam) {
             const cell = (typeof GRID_CELL !== 'undefined' && GRID_CELL > 0) ? GRID_CELL : 100;
+
+            if (mode === 'ARENA') {
+                this._drawByzantineArenaFloor(g, arenaW, arenaH);
+                return;
+            }
 
             if (mode === 'DODGEBALL') {
                 let slatSeamCol = 0xa47634, slatSeamAlpha = 0.22;
@@ -420,7 +997,10 @@
             let borderColor = 0xa47634, borderInner = 0x7c531d;
             let useRadial = true;
 
-            if (mode === 'DODGEBALL') {
+            if (mode === 'ARENA') {
+                bgHex = 0x2a2018; useRadial = false;
+                borderColor = 0xc6af85; borderInner = 0x544028;
+            } else if (mode === 'DODGEBALL') {
                 if (theme === 'sand_dark') {
                     bgHex = 0xb78c4d; gradCenter = 0xbd9152; gradMid = 0xad8043; gradEdge = 0x986c32; midStop = 0.60;
                     borderColor = 0x603d11; borderInner = 0x452906;
@@ -521,7 +1101,7 @@
                 this._buildFloorVectorWorld(vecG, arenaW, arenaH, theme, mode, leftTeam, rightTeam);
                 let floorNoiseTex = null;
                 let floorNoiseLayer = null;
-                const isOrganicOceanTheme = (mode !== 'DODGEBALL' && theme !== 'default' && theme !== 'grid_debug');
+                const isOrganicOceanTheme = (mode !== 'DODGEBALL' && mode !== 'ARENA' && theme !== 'default' && theme !== 'grid_debug');
                 if (isOrganicOceanTheme && PixiUtils && typeof PixiUtils.createSimplexNoiseTexture === 'function' && PIXI.TilingSprite) {
                     try {
                         const isDarkSea = (theme === 'dark_sea_floor' || theme === 'deep_sea' || theme === 'abyss');
@@ -590,6 +1170,7 @@
                                 uTimeScaled: 0.0,
                                 uWarpFactor: 0.0,
                                 uWarpFrequency: 1.0,
+                                uFloorDepth: ((typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40) * 0.01,
                                 uGradeActive: 0.0,
                                 uGammaInv: 1.0,
                                 uContrast: 1.0,
@@ -597,6 +1178,7 @@
                                 uBrightness: 1.0,
                                 uBlue: 1.0
                             });
+                            sh._cfgGen = 0;
 
                             const mesh = new PIXI.Mesh(geom, sh);
                             mesh.position.set(chunkX, chunkY);
@@ -637,10 +1219,22 @@
             }
 
             this.borderGraphics.clear();
-            this.borderGraphics.lineStyle(10, borderColor);
-            this.borderGraphics.drawRect(0, 0, arenaW, arenaH);
-            this.borderGraphics.lineStyle(2.4, borderInner);
-            this.borderGraphics.drawRect(0, 0, arenaW, arenaH);
+            if (mode === 'ARENA') {
+                const cx = arenaW * 0.5;
+                const cy = arenaH * 0.5;
+                const r = Math.min(arenaW, arenaH) * 0.5;
+                this.borderGraphics.lineStyle(12, borderColor, 0.96);
+                this.borderGraphics.drawCircle(cx, cy, r);
+                this.borderGraphics.lineStyle(3, borderInner, 0.95);
+                this.borderGraphics.drawCircle(cx, cy, r);
+                this.borderGraphics.lineStyle(2.5, 0x2e2116, 0.85);
+                this.borderGraphics.drawCircle(cx, cy, r - 6);
+            } else {
+                this.borderGraphics.lineStyle(10, borderColor);
+                this.borderGraphics.drawRect(0, 0, arenaW, arenaH);
+                this.borderGraphics.lineStyle(2.4, borderInner);
+                this.borderGraphics.drawRect(0, 0, arenaW, arenaH);
+            }
         }
 
         updateWaterShader(time, width, height, worldContainer, camArg) {
@@ -687,8 +1281,11 @@
             const filtersEnabled = (typeof waterFiltersEnabled === 'undefined' || waterFiltersEnabled);
 
             const timeScaled = (time || 0) * warpSpeed;
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             const floorDepthFilterActive = Boolean(this.floorLayer && this.floorLayer.filters && this.floorLayer.filters.length > 0);
+            const floorDepthT = (!floorDepthFilterActive && groundDepth > 0.5) ? Math.max(0, Math.min(1, groundDepth * 0.01)) : 0.0;
             const warpFactor = (!floorDepthFilterActive && warpEnabled && warpStrength > 0.001) ? (0.003 * warpStrength) : 0.0;
+            const animateRipple = (warpFactor > 0.00001);
 
             let gradeActive = (filtersEnabled && mode !== 'none') ? 1.0 : 0.0;
             let gammaInv = 1.0, contrast = 1.0, saturation = 1.0, brightness = 1.0, blue = 1.0;
@@ -712,19 +1309,33 @@
                 }
             }
 
+            const cfgKey = `${warpFactor}|${warpFreq}|${floorDepthT}|${gradeActive}|${gammaInv}|${contrast}|${saturation}|${brightness}|${blue}`;
+            if (cfgKey !== this._shaderConfigKey) {
+                this._shaderConfigKey = cfgKey;
+                this._shaderConfigGen++;
+            }
+            const targetGen = this._shaderConfigGen;
+
             for (let i = 0; i < this.floorShaders.length; i++) {
                 const sp = this.floorChunkSprites[i];
                 if (sp && !sp.visible) continue;
-                const u = this.floorShaders[i].uniforms;
-                u.uTimeScaled = timeScaled;
-                u.uWarpFactor = warpFactor;
-                u.uWarpFrequency = warpFreq;
-                u.uGradeActive = gradeActive;
-                u.uGammaInv = gammaInv;
-                u.uContrast = contrast;
-                u.uSaturation = saturation;
-                u.uBrightness = brightness;
-                u.uBlue = blue;
+                const sh = this.floorShaders[i];
+                const u = sh.uniforms;
+                if (animateRipple) {
+                    u.uTimeScaled = timeScaled;
+                }
+                if (sh._cfgGen !== targetGen) {
+                    sh._cfgGen = targetGen;
+                    u.uWarpFactor = warpFactor;
+                    u.uWarpFrequency = warpFreq;
+                    u.uFloorDepth = floorDepthT;
+                    u.uGradeActive = gradeActive;
+                    u.uGammaInv = gammaInv;
+                    u.uContrast = contrast;
+                    u.uSaturation = saturation;
+                    u.uBrightness = brightness;
+                    u.uBlue = blue;
+                }
             }
         }
 

@@ -174,7 +174,7 @@ Narwhal.prototype.checkArmedMineEvacuation = function(dt) {
     if (by < wallMargin) fleeVy += (wallMargin - by) / wallMargin * 1.5;
     else if (by > maxArenaY - wallMargin) fleeVy -= (by - (maxArenaY - wallMargin)) / wallMargin * 1.5;
 
-    const fleeMag = Math.hypot(fleeVx, fleeVy);
+    const fleeMag = Math.sqrt(fleeVx * fleeVx + fleeVy * fleeVy);
     if (fleeMag > 0.001) {
         this.targetAngle = Math.atan2(fleeVy, fleeVx);
     }
@@ -296,7 +296,7 @@ Narwhal.prototype.updateAI = function(dt) {
                 const dx = other.x - this.x;
                 const dy = other.y - this.y;
                 if (dx > minD || dx < -minD || dy > minD || dy < -minD) continue;
-                const d = Math.hypot(dx, dy);
+                const d = Math.sqrt(dx * dx + dy * dy);
                 if (d < minD) { minD = d; threat = other; }
             }
         }
@@ -313,7 +313,7 @@ Narwhal.prototype.updateAI = function(dt) {
                     const dx = dep.x - this.x;
                     const dy = dep.y - this.y;
                     if (dx > minDDep || dx < -minDDep || dy > minDDep || dy < -minDDep) continue;
-                    const d = Math.hypot(dx, dy);
+                    const d = Math.sqrt(dx * dx + dy * dy);
                     if (d < minDDep) { minDDep = d; closestDep = dep; }
                 }
             }
@@ -361,7 +361,7 @@ Narwhal.prototype.updateAI = function(dt) {
 
         // (threat was determined above)
 
-        if (Math.hypot(avoidX, avoidY) > 0.15) {
+        if (Math.sqrt(avoidX * avoidX + avoidY * avoidY) > 0.15) {
             if (threat) {
                 const fleeAng = angleBetween(threat.x, threat.y, this.x, this.y);
                 avoidX += Math.cos(fleeAng) * 0.55;
@@ -497,7 +497,7 @@ Narwhal.prototype.updateAI = function(dt) {
                     const dx = other.x - this.x;
                     const dy = other.y - this.y;
                     if (dx > minDistZombie || dx < -minDistZombie || dy > minDistZombie || dy < -minDistZombie) continue;
-                    const d = Math.hypot(dx, dy);
+                    const d = Math.sqrt(dx * dx + dy * dy);
                     if (d < minDistZombie) {
                         minDistZombie = d;
                         closestZombie = other;
@@ -554,7 +554,7 @@ Narwhal.prototype.updateAI = function(dt) {
                     const dx = other.x - msX;
                     const dy = other.y - msY;
                     if (dx > closestDistToMother || dx < -closestDistToMother || dy > closestDistToMother || dy < -closestDistToMother) continue;
-                    const dMother = Math.hypot(dx, dy);
+                    const dMother = Math.sqrt(dx * dx + dy * dy);
                     if (dMother < closestDistToMother) {
                         closestDistToMother = dMother;
                         interceptTarget = other;
@@ -721,7 +721,7 @@ Narwhal.prototype.updateAI = function(dt) {
                         const dx = dep.x - this.x;
                         const dy = dep.y - this.y;
                         if (dx > minD || dx < -minD || dy > minD || dy < -minD) continue;
-                        const d = Math.hypot(dx, dy);
+                        const d = Math.sqrt(dx * dx + dy * dy);
                         if (d < minD) { minD = d; nearbyDep = dep; }
                     }
                 }
@@ -735,7 +735,7 @@ Narwhal.prototype.updateAI = function(dt) {
                     const dxSelf = other.x - this.x;
                     const dySelf = other.y - this.y;
                     if (dxSelf > minThreatDist || dxSelf < -minThreatDist || dySelf > minThreatDist || dySelf < -minThreatDist) continue;
-                    const distToSelf = Math.hypot(dxSelf, dySelf);
+                    const distToSelf = Math.sqrt(dxSelf * dxSelf + dySelf * dySelf);
                     const distToDep = nearbyDep ? dist(nearbyDep.x, nearbyDep.y, other.x, other.y) : 9999;
                     if (distToDep < 450 || distToSelf < 320) {
                         if (distToSelf < minThreatDist) {
@@ -767,6 +767,9 @@ Narwhal.prototype.updateAI = function(dt) {
         }
 
         if (this.aiState === 0) {
+            if (typeof AIDefault !== 'undefined' && typeof AIDefault.updateEquipmentIdleOrGuard === 'function') {
+                AIDefault.updateEquipmentIdleOrGuard(this, dt);
+            }
             let wanderHandled = false;
             if ((this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER') && typeof AIDefault !== 'undefined' && typeof AIDefault.updateWanderOrHunt === 'function') {
                 wanderHandled = AIDefault.updateWanderOrHunt(this, dt);
@@ -785,6 +788,10 @@ Narwhal.prototype.updateAI = function(dt) {
                 const divertSide = (Math.sin(this.swimPhase) >= 0 ? 1 : -1) * 1.15;
                 this.targetAngle = directAngleToEnemy + divertSide;
             } else if (this.isRobo) {
+                const roboAiMod = (typeof AIDefault !== 'undefined') ? AIDefault : null;
+                if (roboAiMod && typeof roboAiMod.updateWeaponAndShieldCombat === 'function' && roboAiMod.updateWeaponAndShieldCombat(this, dt, directAngleToEnemy, directAngleToEnemy, d, this.aiTarget)) {
+                    // Weapon/shield combat handled organically
+                } else {
                 const isSimple = (typeof aiDifficulty !== 'undefined' && aiDifficulty === 'simple');
                 if (isSimple) {
                     this.targetAngle = directAngleToEnemy;
@@ -802,6 +809,7 @@ Narwhal.prototype.updateAI = function(dt) {
                     if (d < this.archetype.engageDist && angleDiff < 0.40 && Math.random() < this.archetype.dashChance) {
                         this.startBotDashWindup();
                     }
+                }
                 }
             } else if (this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER') {
                 const aiModule = (typeof AIDefault !== 'undefined') ? AIDefault : (typeof AIFlanker !== 'undefined' ? AIFlanker : null);
@@ -852,6 +860,10 @@ Narwhal.prototype.updateAI = function(dt) {
                     }
                 }
             } else if (this.archetype.id === 'ZOMBIE' || this.isZombie) {
+                const zAiMod = (typeof AIDefault !== 'undefined') ? AIDefault : null;
+                if (zAiMod && typeof zAiMod.updateWeaponAndShieldCombat === 'function' && zAiMod.updateWeaponAndShieldCombat(this, dt, directAngleToEnemy, directAngleToEnemy, d, this.aiTarget)) {
+                    // Weapon/shield combat handled organically
+                } else {
                 // Midsection / Tail Interception Steering
                 const totalTargetNodes = this.aiTarget.nodes ? this.aiTarget.nodes.length : 1;
                 const minSeg = Math.min(2, totalTargetNodes - 1);
@@ -873,6 +885,7 @@ Narwhal.prototype.updateAI = function(dt) {
                 const angleDiff = Math.abs(normalizeAngle(this.targetAngle - this.angle));
                 if (dTarget < 380 && angleDiff <= (25 * Math.PI / 180) && Math.random() < this.archetype.dashChance) {
                     this.startBotDashWindup();
+                }
                 }
             } else if (this.aiState === 1) {
                 this.targetAngle = directAngleToEnemy + this.aiAimJitter;

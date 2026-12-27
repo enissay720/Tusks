@@ -2,20 +2,28 @@
 function respawnPlayerInPlace() {
     let rx = ARENA_SIZE / 2;
     let ry = ARENA_SIZE / 2;
-    let attempts = 0;
-    while (attempts < 30) {
-        attempts++;
-        const tx = 260 + Math.random() * (ARENA_SIZE - 520);
-        const ty = 260 + Math.random() * (ARENA_SIZE - 520);
-        let safe = true;
-        const candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(tx, ty, 150) : obstacles;
-        for (let obs of candObs) {
-            if (obs.resolveCircleCollision(tx, ty, 85)) {
-                safe = false;
-                break;
+    if (typeof isCircularArenaMode === 'function' && isCircularArenaMode()) {
+        const outerR = Math.min(typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : ARENA_SIZE, typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : ARENA_SIZE) * 0.5;
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * Math.max(40, outerR - 220);
+        rx = (typeof ARENA_WIDTH !== 'undefined' ? ARENA_WIDTH : ARENA_SIZE) * 0.5 + Math.cos(ang) * r;
+        ry = (typeof ARENA_HEIGHT !== 'undefined' ? ARENA_HEIGHT : ARENA_SIZE) * 0.5 + Math.sin(ang) * r;
+    } else {
+        let attempts = 0;
+        while (attempts < 30) {
+            attempts++;
+            const tx = 260 + Math.random() * (ARENA_SIZE - 520);
+            const ty = 260 + Math.random() * (ARENA_SIZE - 520);
+            let safe = true;
+            const candObs = (typeof getNearbyObstacles === 'function') ? getNearbyObstacles(tx, ty, 150) : obstacles;
+            for (let obs of candObs) {
+                if (obs.resolveCircleCollision(tx, ty, 85)) {
+                    safe = false;
+                    break;
+                }
             }
+            if (safe) { rx = tx; ry = ty; break; }
         }
-        if (safe) { rx = tx; ry = ty; break; }
     }
 
     // Retain 60% of all XP gained (lose 40% on death) instead of restarting at level 1
