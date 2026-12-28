@@ -286,7 +286,7 @@ Narwhal.prototype.update = function(dt) {
             // Emit blood particles that are the color of the stage that's regressed from
             if (typeof bloodyEffectEnabled !== 'undefined' && bloodyEffectEnabled && typeof bloodDroplets !== 'undefined' && bloodDroplets) {
                 const tusk = this.getTuskLine();
-                const dropCount = 6;
+                const dropCount = (tusk && !tusk.isDummy) ? 6 : 0;
                 for (let d = 0; d < dropCount; d++) {
                     const frac = 0.35 + (d / dropCount) * 0.65;
                     const bx = tusk.rootX + (tusk.tipX - tusk.rootX) * frac;
@@ -816,6 +816,7 @@ Narwhal.prototype.update = function(dt) {
         this.rmbDashBufferTimer = Math.max(0, this.rmbDashBufferTimer - dt);
     }
 
+    this._isActivatingNonWeaponFlipper = false;
     if (this.isPlayer) {
         const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
         const advIntent = (typeof MovementSystem !== 'undefined' && MovementSystem)
@@ -837,10 +838,12 @@ Narwhal.prototype.update = function(dt) {
             this._advIsBacktracking = advIntent.isBacktracking;
             this._advIsClassicSteer = advIntent.isClassicSteer;
 
-            const _leftArmWepSteer = Boolean(this.leftFlipperItem && !this.leftFlipperItem.isDead && !this.leftFlipperItem.isBroken && (this.leftFlipperItem.isWeapon || this.leftFlipperItem.category === 'weapon' || this.leftFlipperItem.category === 'trident' || this.leftFlipperItem.category === 'javelin'));
-            const _rightArmWepSteer = Boolean(this.rightFlipperItem && !this.rightFlipperItem.isDead && !this.rightFlipperItem.isBroken && (this.rightFlipperItem.isWeapon || this.rightFlipperItem.category === 'weapon' || this.rightFlipperItem.category === 'trident' || this.rightFlipperItem.category === 'javelin'));
-            const _leftArmShdSteer = Boolean(this.leftFlipperItem && !this.leftFlipperItem.isDead && !this.leftFlipperItem.isBroken && (this.leftFlipperItem.isShield || this.leftFlipperItem.category === 'shield'));
-            const _rightArmShdSteer = Boolean(this.rightFlipperItem && !this.rightFlipperItem.isDead && !this.rightFlipperItem.isBroken && (this.rightFlipperItem.isShield || this.rightFlipperItem.category === 'shield'));
+            const _leftItemAlive = Boolean(this.leftFlipperItem && !this.leftFlipperItem.isDead && !this.leftFlipperItem.isBroken);
+            const _rightItemAlive = Boolean(this.rightFlipperItem && !this.rightFlipperItem.isDead && !this.rightFlipperItem.isBroken);
+            const _leftArmWepSteer = Boolean(_leftItemAlive && (this.leftFlipperItem.isWeapon || this.leftFlipperItem.category === 'weapon') && !this.leftFlipperItem.isTrident && !this.leftFlipperItem.isJavelin && this.leftFlipperItem.category !== 'trident' && this.leftFlipperItem.category !== 'javelin');
+            const _rightArmWepSteer = Boolean(_rightItemAlive && (this.rightFlipperItem.isWeapon || this.rightFlipperItem.category === 'weapon') && !this.rightFlipperItem.isTrident && !this.rightFlipperItem.isJavelin && this.rightFlipperItem.category !== 'trident' && this.rightFlipperItem.category !== 'javelin');
+            const _leftArmShdSteer = Boolean(_leftItemAlive && (this.leftFlipperItem.isShield || this.leftFlipperItem.category === 'shield'));
+            const _rightArmShdSteer = Boolean(_rightItemAlive && (this.rightFlipperItem.isShield || this.rightFlipperItem.category === 'shield'));
             const _isHoldingWeaponSteer = Boolean(!this.heldDodgeball && (
                 _leftArmWepSteer
                 || _rightArmWepSteer
@@ -850,13 +853,20 @@ Narwhal.prototype.update = function(dt) {
                 || (this.heldShield && !this.heldShield.isDead && !this.heldShield.isBroken)
             ));
             this._isHoldingWeaponSteer = _isHoldingWeaponSteer;
-            const _actionBtnHeld = Boolean(inp && (inp.lmbPressed || inp.rmbPressed || inp.ltPressed || inp.rtPressed));
-            const _leftWepHeldDown = Boolean(!this.heldDodgeball && inp && _leftArmWepSteer && (inp.lmbPressed || inp.ltPressed));
-            const _rightWepHeldDown = Boolean(!this.heldDodgeball && inp && _rightArmWepSteer && (inp.rmbPressed || inp.rtPressed));
+            const _leftBtnHeld = Boolean(inp && (inp.lmbPressed || inp.ltPressed));
+            const _rightBtnHeld = Boolean(inp && (inp.rmbPressed || inp.rtPressed));
+            const _actionBtnHeld = Boolean(_leftBtnHeld || _rightBtnHeld);
+            const _leftWepHeldDown = Boolean(!this.heldDodgeball && _leftArmWepSteer && _leftBtnHeld);
+            const _rightWepHeldDown = Boolean(!this.heldDodgeball && _rightArmWepSteer && _rightBtnHeld);
+            const _leftNonWepHeldDown = Boolean(!this.heldDodgeball && _leftItemAlive && !_leftArmWepSteer && !_leftArmShdSteer && _leftBtnHeld);
+            const _rightNonWepHeldDown = Boolean(!this.heldDodgeball && _rightItemAlive && !_rightArmWepSteer && !_rightArmShdSteer && _rightBtnHeld);
+            // When activating a non-weapon throwable flipper (e.g. minimine) while dual-wielding a weapon on the other flipper,
+            // bypass all weapon free-arc/deadzone turn thresholds and off-hand weapon turn multipliers.
+            this._isActivatingNonWeaponFlipper = Boolean((_leftNonWepHeldDown || _rightNonWepHeldDown) && !_leftWepHeldDown && !_rightWepHeldDown);
             const _weaponArmHeldDown = Boolean(
                 _leftWepHeldDown
                 || _rightWepHeldDown
-                || (!this.heldDodgeball && !_leftArmShdSteer && !_rightArmShdSteer && this.heldWeapon && !this.heldWeapon.isDead && !this.heldWeapon.isBroken && _actionBtnHeld)
+                || (!this.heldDodgeball && !_leftItemAlive && !_rightItemAlive && this.heldWeapon && !this.heldWeapon.isDead && !this.heldWeapon.isBroken && _actionBtnHeld)
             );
             const _isGamepadActive = Boolean(inp && inp.activeDevice === 'gamepad' && inp.connected);
             const _hasMouseWorldPos = Boolean(
@@ -986,10 +996,10 @@ Narwhal.prototype.update = function(dt) {
         // Milestone 4: Drop Left (Q / L3) & Drop Right (E / R3) flipper items independently
         if (this.isPlayer && !this.isDead && !menuOpenNow && !(typeof isGameOver !== 'undefined' && isGameOver) && inp) {
             if (inp.dropLeftJustPressed && this.leftFlipperItem && typeof this.dropFlipperItem === 'function') {
-                this.dropFlipperItem('left', (this.vx || 0) * 0.45, (this.vy || 0) * 0.45);
+                this.dropFlipperItem('left');
             }
             if (inp.dropRightJustPressed && this.rightFlipperItem && typeof this.dropFlipperItem === 'function') {
-                this.dropFlipperItem('right', (this.vx || 0) * 0.45, (this.vy || 0) * 0.45);
+                this.dropFlipperItem('right');
             }
         }
 
@@ -1525,12 +1535,11 @@ Narwhal.prototype.update = function(dt) {
                 }
                 this._dbWasCancelOrDepleted = false;
                 this._prevRtDown = chargeHeldNow;
-                const suppressAdvKbmBallDash = Boolean(isAdvPlayer && !isAdvGamepad && (hadHeldBallAtInput || grabbedItemThisTick || this._dbThrowDashLock));
                 // LT, RT, LMB, and RMB have zero dash functionality; only Space / RB / LB / A dash.
                 // When shield is raised, Space / RB is reserved for Shield Bash (requires high stamina).
                 const blockLowStamShieldDash = Boolean(shieldEngaged && rawDashJustNow && !_canShieldBashNow);
-                if (rawDashKeyNow && !triggerShieldBashNow && !blockLowStamShieldDash && this.rmbDashBufferTimer <= 0 && !suppressAdvKbmBallDash && !grabbedItemThisTick) {
-                    this.dash(Boolean((isAdvGamepad && hasThrowableHeld) || weaponEngaged || shieldEngaged));
+                if (rawDashKeyNow && !triggerShieldBashNow && !blockLowStamShieldDash && this.rmbDashBufferTimer <= 0 && !grabbedItemThisTick) {
+                    this.dash(Boolean(hasThrowableHeld || weaponEngaged || shieldEngaged));
                 }
             }
             if (effectiveRetractPressed && this.lmbDashBufferTimer <= 0 && !shieldEngaged) {
@@ -1552,7 +1561,9 @@ Narwhal.prototype.update = function(dt) {
         }
         const dazedTurnMulti = this.getDazedTurnMultiplier();
         const dynamicSpeedMulti = this.getDynamicSpeedTurnMultiplier();
-        const weaponTurnMulti = (typeof this.getWeaponTurnMultiplier === 'function') ? this.getWeaponTurnMultiplier() : 1.0;
+        const weaponTurnMulti = this._isActivatingNonWeaponFlipper
+            ? 1.0
+            : ((typeof this.getWeaponTurnMultiplier === 'function') ? this.getWeaponTurnMultiplier() : 1.0);
 
         const iBody = (typeof this.getBodyInertia === 'function') ? this.getBodyInertia() : (this.bodyInertia || 1827);
         this._activeSteerAngDrag = 3.2;
@@ -1642,7 +1653,9 @@ Narwhal.prototype.update = function(dt) {
                 const dashTurnMulti = this.getDashTurnMultiplier();
                 const dazedTurnMulti = this.getDazedTurnMultiplier();
                 const dynamicSpeedMulti = this.getDynamicSpeedTurnMultiplier();
-                const weaponTurnMulti = (typeof this.getWeaponTurnMultiplier === 'function') ? this.getWeaponTurnMultiplier() : 1.0;
+                const weaponTurnMulti = this._isActivatingNonWeaponFlipper
+            ? 1.0
+            : ((typeof this.getWeaponTurnMultiplier === 'function') ? this.getWeaponTurnMultiplier() : 1.0);
                 if (dashTurnMulti <= 0) {
                     this.omegaSteer = 0;
                     this.omegaSwing = 0;
@@ -2017,7 +2030,7 @@ Narwhal.prototype.update = function(dt) {
                     let alignMulti = 1.0;
                     if (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.computeAlignmentDot === 'function' && typeof MovementSystem.getSwimSpeedMultiplier === 'function') {
                         const aDot = MovementSystem.computeAlignmentDot(this._advMoveX, this._advMoveY, this.angle);
-                        alignMulti = MovementSystem.getSwimSpeedMultiplier(aDot);
+                        alignMulti = MovementSystem.getSwimSpeedMultiplier(aDot, this);
                         this._advAlignDot = aDot;
                         this._advSwimAlignMulti = alignMulti;
                         this._advIsBacktracking = (aDot < -0.25);

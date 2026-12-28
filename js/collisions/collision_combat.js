@@ -11,6 +11,8 @@ const _primaryDistSqScratch = new Float32Array(4);
 const _neighborCandScratch = new Int32Array(8);
 const _neighborDistSqScratch = new Float32Array(8);
 const _sliceSegsScratch = new Int32Array(4);
+const _shieldSliceSegsScratch = new Int32Array([-1]);
+const _clashSliceSegsScratch = new Int32Array([-2]);
 let _hitNodeStamp = 1;
 const _flipperPosScratch = { x: 0, y: 0 };
 const _weaponLineScratchA = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 1, dirY: 0, length: 0, radius: 8 };
@@ -20,6 +22,14 @@ const _weaponSlotsScratchB = [null, null];
 const _closestSegScratch = { x: 0, y: 0, dSq: 0 };
 const _segSegScratch = { x1: 0, y1: 0, x2: 0, y2: 0, dSq: 0 };
 const _wepTuskHitScratch = { x: 0, y: 0, nx: 1, ny: 0, overlap: 0 };
+const _wepPrimsScratchA = [
+    { x1: 0, y1: 0, x2: 0, y2: 0, r: 6 },
+    { x1: 0, y1: 0, x2: 0, y2: 0, r: 6 }
+];
+const _wepPrimsScratchB = [
+    { x1: 0, y1: 0, x2: 0, y2: 0, r: 6 },
+    { x1: 0, y1: 0, x2: 0, y2: 0, r: 6 }
+];
 const _wepContactVelScratch = { vx: 0, vy: 0, bodyVx: 0, bodyVy: 0, muscleVx: 0, muscleVy: 0 };
 const _wepContactVelScratchB = { vx: 0, vy: 0, bodyVx: 0, bodyVy: 0, muscleVx: 0, muscleVy: 0 };
 const _tuskContactVelScratch = { vx: 0, vy: 0 };
@@ -412,11 +422,96 @@ function _closestPointsSegSeg(p1x, p1y, q1x, q1y, p2x, p2y, q2x, q2y, out) {
     return out;
 }
 
+function _fillWeaponCollisionPrims(weapon, line, outPrims) {
+    if (weapon.isFlail) {
+        const p0 = outPrims[0];
+        p0.x1 = line.tipX;
+        p0.y1 = line.tipY;
+        p0.x2 = line.tipX;
+        p0.y2 = line.tipY;
+        p0.r = Math.max(10.0, weapon.radius || line.radius || 13.5);
+        return 1;
+    }
+    if (weapon.isAxe) {
+        const sc = Math.min(1.54, (weapon.levelScale || 1.0) * 1.10);
+        const ux = line.dirX;
+        const uy = line.dirY;
+        const px = -uy;
+        const py = ux;
+        const headCX = line.rootX + ux * (line.length * 0.855);
+        const headCY = line.rootY + uy * (line.length * 0.855);
+        const bladeW = 23.0 * sc;
+        const bladeH = 12.2 * sc;
+        const p0 = outPrims[0];
+        p0.x1 = headCX - px * bladeW;
+        p0.y1 = headCY - py * bladeW;
+        p0.x2 = headCX + px * bladeW;
+        p0.y2 = headCY + py * bladeW;
+        p0.r = Math.max(6.0, bladeH * 0.72);
+        return 1;
+    }
+    const p0 = outPrims[0];
+    p0.x1 = line.rootX;
+    p0.y1 = line.rootY;
+    p0.x2 = line.tipX;
+    p0.y2 = line.tipY;
+    p0.r = Math.max(4.5, (line.radius || 7.5) * 0.65);
+    return 1;
+}
+
+function _testWeaponVsWeapon(wA, lineA, wB, lineB, out) {
+    const nA = _fillWeaponCollisionPrims(wA, lineA, _wepPrimsScratchA);
+    const nB = _fillWeaponCollisionPrims(wB, lineB, _wepPrimsScratchB);
+    let bestOverlap = -1;
+    let bestX1 = 0, bestY1 = 0, bestX2 = 0, bestY2 = 0;
+    for (let i = 0; i < nA; i++) {
+        const pA = _wepPrimsScratchA[i];
+        const aMinX = (pA.x1 < pA.x2 ? pA.x1 : pA.x2) - pA.r;
+        const aMaxX = (pA.x1 > pA.x2 ? pA.x1 : pA.x2) + pA.r;
+        const aMinY = (pA.y1 < pA.y2 ? pA.y1 : pA.y2) - pA.r;
+        const aMaxY = (pA.y1 > pA.y2 ? pA.y1 : pA.y2) + pA.r;
+        for (let j = 0; j < nB; j++) {
+            const pB = _wepPrimsScratchB[j];
+            const sumR = pA.r + pB.r;
+            if ((pB.x1 < pB.x2 ? pB.x1 : pB.x2) - pB.r > aMaxX) continue;
+            if ((pB.x1 > pB.x2 ? pB.x1 : pB.x2) + pB.r < aMinX) continue;
+            if ((pB.y1 < pB.y2 ? pB.y1 : pB.y2) - pB.r > aMaxY) continue;
+            if ((pB.y1 > pB.y2 ? pB.y1 : pB.y2) + pB.r < aMinY) continue;
+            _closestPointsSegSeg(pA.x1, pA.y1, pA.x2, pA.y2, pB.x1, pB.y1, pB.x2, pB.y2, _segSegScratch);
+            if (_segSegScratch.dSq <= sumR * sumR) {
+                const ov = sumR - Math.sqrt(_segSegScratch.dSq);
+                if (ov > bestOverlap) {
+                    bestOverlap = ov;
+                    bestX1 = _segSegScratch.x1;
+                    bestY1 = _segSegScratch.y1;
+                    bestX2 = _segSegScratch.x2;
+                    bestY2 = _segSegScratch.y2;
+                }
+            }
+        }
+    }
+    if (bestOverlap < 0) return false;
+    out.x = (bestX1 + bestX2) * 0.5;
+    out.y = (bestY1 + bestY2) * 0.5;
+    out.overlap = bestOverlap;
+    const dx = bestX2 - bestX1;
+    const dy = bestY2 - bestY1;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len > 0.001) {
+        out.nx = dx / len;
+        out.ny = dy / len;
+    } else {
+        out.nx = 0;
+        out.ny = 0;
+    }
+    return true;
+}
+
 function _testWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk, out) {
     const tuskHalfW = Math.max(3.5, (tusk.baseWidth || tuskOwner.baseWidth || 26) * 0.16);
     const haftR = Math.max(5.5, (wLine.radius || 8) * 0.72);
-    const sc = weapon.isAxe ? Math.min(1.4, weapon.levelScale || 1.0) : 1.0;
-    const axePad = weapon.isAxe ? (20.0 * sc + 15.2 * sc) : 0;
+    const sc = weapon.isAxe ? Math.min(1.54, (weapon.levelScale || 1.0) * 1.10) : 1.0;
+    const axePad = weapon.isAxe ? (23.0 * sc + 12.2 * sc) : 0;
     const maxPad = Math.max(haftR + tuskHalfW, axePad + tuskHalfW);
 
     const wMinX = (wLine.rootX < wLine.tipX ? wLine.rootX : wLine.tipX) - maxPad;
@@ -449,19 +544,17 @@ function _testWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk, out) {
         bestY2 = _segSegScratch.y2;
     }
 
-    // 2. Broad double-edged axe head crossbar (matches _renderWeaponItemPixi geometry)
+    // 2. Broad double-edged axe head crossbar (matches _renderWeaponItemPixi labrys geometry)
     if (weapon.isAxe) {
         const ux = wLine.dirX;
         const uy = wLine.dirY;
         const px = -uy;
         const py = ux;
-        const headBaseX = wLine.rootX + ux * (wLine.length * 0.78);
-        const headBaseY = wLine.rootY + uy * (wLine.length * 0.78);
-        const bladeW = 18.8 * sc;
-        const bladeH = 15.2 * sc;
-        const headCX = headBaseX + ux * (bladeH * 0.65);
-        const headCY = headBaseY + uy * (bladeH * 0.65);
-        const headHitR = tuskHalfW + Math.max(5.5, bladeH * 0.70);
+        const headCX = wLine.rootX + ux * (wLine.length * 0.855);
+        const headCY = wLine.rootY + uy * (wLine.length * 0.855);
+        const bladeW = 23.0 * sc;
+        const bladeH = 12.2 * sc;
+        const headHitR = tuskHalfW + Math.max(5.5, bladeH * 0.72);
         _closestPointsSegSeg(
             headCX - px * bladeW, headCY - py * bladeW,
             headCX + px * bladeW, headCY + py * bladeW,
@@ -561,12 +654,18 @@ function _resolveWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk) {
         return true;
     }
 
+    const isDynBlade = Boolean(weapon.isSword || weapon.isAxe);
+    const canClipWT = Boolean(!weapon.isFlail);
+    const bladeClashClipping = Boolean(isDynBlade && canClipWT && typeof weapon.isSlicingSegment === 'function' && weapon.isSlicingSegment(tuskOwner, -2));
+    const tuskClashClipping = Boolean(canClipWT && typeof tuskOwner.isTuskSlicingSegment === 'function' && tuskOwner.isTuskSlicingSegment(holder, -2));
+    const clashClipping = bladeClashClipping || tuskClashClipping;
+
     // Stage B: Escalate to flipper block / shoulder yield when clash pressure exceeds flipper strength cap
     // (Do NOT overwrite wristSlackAngle in a single frame; clash momentum flows through applyAngularImpulse below.)
     const strengthCap = Math.max(0.05, flipStr * muscleEff);
     const clashPressure = Math.min(1.0, Math.max(blockResist * 0.65, (clashImp.jn * 0.0025) + (clashImp.excessSpd / 220.0)));
     const shoulderEscalated = Boolean(clashImp.reboundCapped || clashPressure > strengthCap);
-    if (shoulderEscalated) {
+    if (!clashClipping && shoulderEscalated) {
         _registerWeaponFlipperContactBlock(holder, weapon, hitX, hitY, nx, ny, relContactVn <= 15 ? Math.min(1.0, blockResist * 1.25) : blockResist, clashPressure);
     }
 
@@ -578,8 +677,7 @@ function _resolveWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk) {
 
     // Unified Newton's 3rd law linear + symmetrical rotational impulse exchange (zero double-bounce, no 1-frame snap)
     // For Swords & Axes, route knockback dynamically into the weapon itself rather than the wielder.
-    const isDynBlade = Boolean(weapon.isSword || weapon.isAxe);
-    if (clashImp.jn > 0.01) {
+    if (!clashClipping && clashImp.jn > 0.01) {
         if (!isDynBlade) {
             holder.vx = (holder.vx || 0) + clashImp.dvAx;
             holder.vy = (holder.vy || 0) + clashImp.dvAy;
@@ -608,9 +706,13 @@ function _resolveWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk) {
     }
 
     if (typeof weapon.canHitTarget === 'function' && !weapon.canHitTarget(tusk, 0.22)) {
-        if (shoulderEscalated && typeof holder.applyFlipperCollisionTorque === 'function' && weapon.attachedFlipper && overlap > 0.25 && clashImp.jn <= 0.01) {
-            const holdMag = Math.min(72, overlap * 5);
-            holder.applyFlipperCollisionTorque(weapon.attachedFlipper, hitX, hitY, -nx * holdMag, -ny * holdMag, 0.65);
+        if (!clashClipping && overlap > 0.25) {
+            if (weapon.isFlail) {
+                _applyFlailHeadRecoil(weapon, -nx * 140, -ny * 140);
+            } else if (shoulderEscalated && typeof holder.applyFlipperCollisionTorque === 'function' && weapon.attachedFlipper && clashImp.jn <= 0.01) {
+                const holdMag = Math.min(72, overlap * 5);
+                holder.applyFlipperCollisionTorque(weapon.attachedFlipper, hitX, hitY, -nx * holdMag, -ny * holdMag, 0.65);
+            }
         }
         return true;
     }
@@ -645,10 +747,32 @@ function _resolveWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk) {
             }
         }
         // Milestone 7: Hits landing on held weapons/tusks deal NO stamina drain or concussive daze to the weapon bearer
+        _spawnWeaponSurfaceFX(weapon, hitX, hitY, -nx, -ny, Math.max(Math.abs(relContactVn), weapon.tipSpeed || 0, holderSpd), tuskOwner.tuskColor || tuskOwner.color || '#ece3d4', false);
         if (typeof GameEvents !== 'undefined') {
             GameEvents.emit('tusk:parried', { parrier: tuskOwner, parried: holder, x: hitX, y: hitY, mutual: false });
         }
         return true;
+    }
+
+    // Velocity + damage-scaled clash clip-through matching weapon-vs-weapon clashes (never against maces or parries)
+    const gSpdWT = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+    const minSpdWT = (weapon.clashSpeedMin !== undefined ? weapon.clashSpeedMin : (weapon.minStrikeSpeed || 70)) * gSpdWT;
+    const maxSpdWT = Math.max(minSpdWT + 1, (weapon.clashSpeedMax !== undefined ? weapon.clashSpeedMax : (weapon.hitSpeedMax || 520)) * gSpdWT);
+    const sWT = _computeBlowStrength(Math.max(Math.max(0, relContactVn), (weapon.tipSpeed || 0) + holderSpd * 0.5), minSpdWT, maxSpdWT);
+    const sTusk = _computeBlowStrength(Math.max(Math.max(0, relContactVn), tuskOwnerSpd), minSpdWT, maxSpdWT);
+    const aiMultWT = (holder && !holder.isPlayer) ? (weapon.isFlail ? 0.50 : (weapon.isAxe ? 0.70 : 1.0)) : 1.0;
+    const dealtWT = _getWeaponMaxArmorDamage(weapon, 'clash') * sWT * aiMultWT;
+    const recvTusk = 20 * sTusk;
+    if (canClipWT) {
+        const clipStrWT = _clamp01(sWT * 0.50 + _clamp01(dealtWT / 40.0) * 0.50);
+        const clipStrTusk = _clamp01(sTusk * 0.50 + _clamp01(recvTusk / 40.0) * 0.50);
+        if (isDynBlade && !bladeClashClipping && clipStrWT >= 0.25) {
+            _enterBladeSlice(weapon, tuskOwner, _clashSliceSegsScratch, 1, clipStrWT, hitX, hitY, null, -1);
+            if (weapon.isAxe) _dampAxeSwingMomentum(weapon, holder, 0.63);
+        }
+        if (!tuskClashClipping && clipStrTusk >= 0.25) {
+            _enterTuskSlice(tuskOwner, holder, _clashSliceSegsScratch, 1, clipStrTusk, hitX, hitY, null, -1);
+        }
     }
 
     // Single-winner clash continuum matching resolveTuskCombatCollisions: ONLY the loser gains daze (no stamina loss on taking hits)
@@ -665,11 +789,18 @@ function _resolveWeaponVsTusk(holder, tuskOwner, weapon, wLine, tusk) {
             loser.addDaze(Math.min(80, clashDazeGain * (weapon.concussiveMult || 1.0)));
         }
         if (typeof weapon.applyDurabilityDamage === 'function') {
-            weapon.applyDurabilityDamage(6 * shareA);
+            weapon.applyDurabilityDamage(dealtWT * 0.125 + recvTusk * 0.25);
         }
     }
     holder.tuskClashFxCooldown = 0.35;
     tuskOwner.tuskClashFxCooldown = 0.35;
+    {
+        const wtRelVx = contactVel.vx - tuskVel.vx;
+        const wtRelVy = contactVel.vy - tuskVel.vy;
+        const wtEffSpd = Math.max(Math.abs(relContactVn), Math.sqrt(wtRelVx * wtRelVx + wtRelVy * wtRelVy), weapon.tipSpeed || 0);
+        const wtGraze = weapon.isFlail ? _isWeaponGrazingContact(wtRelVx, wtRelVy, nx, ny, wtEffSpd) : false;
+        _spawnWeaponSurfaceFX(weapon, hitX, hitY, -nx, -ny, wtEffSpd, tuskOwner.tuskColor || tuskOwner.color || '#ece3d4', wtGraze);
+    }
     if (typeof GameEvents !== 'undefined') {
         GameEvents.emit('weapon:tusk_clash', {
             attacker: holder,
@@ -850,6 +981,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
         const a = alive[i];
         if (a.isMothership || a.isSquid) continue;
         const tuskA = a.getTuskLine();
+        if (!tuskA || tuskA.isDummy) continue;
 
         for (let j = i + 1; j < count; j++) {
             const b = alive[j];
@@ -860,6 +992,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
             if (Math.abs(a.y - b.y) > 300) continue;
 
             const tuskB = b.getTuskLine();
+            if (!tuskB || tuskB.isDummy) continue;
             const hit = (typeof lineIntersectScratch === 'function')
                 ? lineIntersectScratch(tuskA.rootX, tuskA.rootY, tuskA.tipX, tuskA.tipY, tuskB.rootX, tuskB.rootY, tuskB.tipX, tuskB.tipY)
                 : lineIntersect(tuskA.rootX, tuskA.rootY, tuskA.tipX, tuskA.tipY, tuskB.rootX, tuskB.rootY, tuskB.tipX, tuskB.tipY);
@@ -885,13 +1018,20 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 // 2) immediately after one whale was dazed by the pair's recent clash
                 const alreadyDazedPair = ((a.dazeValue || 0) > 0 || (b.dazeValue || 0) > 0) &&
                     (a.tuskClashFxCooldown > 0 && b.tuskClashFxCooldown > 0);
+                // Sword-style tusk clash clip-through: avoid hard-lock positional jitter while actively clipping past each other
+                const tuskPairClipping = Boolean(
+                    (typeof a.isTuskSlicingSegment === 'function' && a.isTuskSlicingSegment(b, -2)) ||
+                    (typeof b.isTuskSlicingSegment === 'function' && b.isTuskSlicingSegment(a, -2))
+                );
                 if (!parryA && !parryB && !a.isDashing && !b.isDashing && (relClosing < -5 || alreadyDazedPair)) {
-                    const totM = Math.max(0.001, massA + massB);
-                    const sepDist = 3.5;
-                    a.x -= sepNx * sepDist * (massB / totM);
-                    a.y -= sepNy * sepDist * (massB / totM);
-                    b.x += sepNx * sepDist * (massA / totM);
-                    b.y += sepNy * sepDist * (massA / totM);
+                    if (!tuskPairClipping) {
+                        const totM = Math.max(0.001, massA + massB);
+                        const sepDist = 3.5;
+                        a.x -= sepNx * sepDist * (massB / totM);
+                        a.y -= sepNy * sepDist * (massB / totM);
+                        b.x += sepNx * sepDist * (massA / totM);
+                        b.y += sepNy * sepDist * (massA / totM);
+                    }
                     continue;
                 }
 
@@ -1239,12 +1379,17 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 b.vx += dvBx;
                 b.vy += dvBy;
 
-                // Separate overlapping tusks proportionally to asymmetric knockback share
-                const combatSepDist = 4.0;
-                a.x -= sepNx * combatSepDist * factorA;
-                a.y -= sepNy * combatSepDist * factorA;
-                b.x += sepNx * combatSepDist * factorB;
-                b.y += sepNy * combatSepDist * factorB;
+                // Separate overlapping tusks proportionally to asymmetric knockback share (skipped during active clash clip-through)
+                if (!tuskPairClipping) {
+                    const combatSepDist = 4.0;
+                    a.x -= sepNx * combatSepDist * factorA;
+                    a.y -= sepNy * combatSepDist * factorA;
+                    b.x += sepNx * combatSepDist * factorB;
+                    b.y += sepNy * combatSepDist * factorB;
+                }
+                const clashClipStr = Math.max(0, Math.min(1, (impactEnergy - cutThreshold) / Math.max(1, cutThreshold * 2.5)));
+                _enterTuskSlice(a, b, _clashSliceSegsScratch, 1, clashClipStr, hit.x, hit.y, null, -1);
+                _enterTuskSlice(b, a, _clashSliceSegsScratch, 1, clashClipStr, hit.x, hit.y, null, -1);
 
                 // Apply rotational collision torque impulse using true relative impact force direction
                 // (using radial bounceAngle = a - hit produces (hit - a) x (a - hit) === 0!)
@@ -1444,7 +1589,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 // Protection Status: Prevents all damage WITHOUT causing knockback (debounced!)
                 if (victim.protectionTimer > 0) {
                     if (!_canSegChk || attacker.canHitTuskSegment(victim, -21)) {
-                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -21, 0.25);
+                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -21, 0.20);
                         if (typeof sfx !== 'undefined' && sfx && typeof sfx.playProtectionDeflectAt === 'function') {
                             sfx.playProtectionDeflectAt(tusk.tipX, tusk.tipY);
                         }
@@ -1456,7 +1601,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 const isVictimInvulnerable = victim.invulnTimer > 0 || (victim.isPlayer && (cheatInvincible || isSettingsOpen()));
                 if (victim.hitGraceTimer > 0 || isVictimInvulnerable) {
                     if (!_canSegChk || attacker.canHitTuskSegment(victim, -23)) {
-                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -23, 0.25);
+                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -23, 0.20);
                         if (typeof sfx !== 'undefined' && sfx && typeof sfx.playProtectionDeflectAt === 'function') {
                             sfx.playProtectionDeflectAt(tusk.tipX, tusk.tipY);
                         }
@@ -1479,27 +1624,31 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     break;
                 }
 
-                // Milestone 6: Raised Shield Blocking & 120 ms Parry against incoming Tusk Strikes
+                // Held Shield Blocking & 120 ms Parry (when raised) against incoming Tusk Strikes
                 // Note: Shield Bash is offensive only and does NOT protect against incoming blows.
-                const _tuskVicShield = (victim && !victim.isDead && victim.isShieldRaised && !victim.isShieldBashing)
+                const _tuskVicShield = (victim && !victim.isDead && !victim.isShieldBashing)
                     ? (victim.heldShield || null) : null;
                 if (_tuskVicShield && !_tuskVicShield.isBroken && !_tuskVicShield.isDead && !_tuskVicShield.isBashing) {
                     const _tvAng = victim.angle || 0;
+                    const _tvNx = (typeof _tuskVicShield.normalX === 'number' && Number.isFinite(_tuskVicShield.normalX)) ? _tuskVicShield.normalX : Math.cos(_tvAng);
+                    const _tvNy = (typeof _tuskVicShield.normalY === 'number' && Number.isFinite(_tuskVicShield.normalY)) ? _tuskVicShield.normalY : Math.sin(_tvAng);
                     const _tvDx = tusk.tipX - victim.x;
                     const _tvDy = tusk.tipY - victim.y;
                     const _tvLen = Math.sqrt(_tvDx * _tvDx + _tvDy * _tvDy);
-                    const _tvDot = _tvLen > 0.001 ? ((_tvDx / _tvLen) * Math.cos(_tvAng) + (_tvDy / _tvLen) * Math.sin(_tvAng)) : 1.0;
+                    const _tvDot = _tvLen > 0.001 ? ((_tvDx / _tvLen) * _tvNx + (_tvDy / _tvLen) * _tvNy) : 1.0;
                     if (_tvDot > -0.15) {
                         if (!_canSegChk || attacker.canHitTuskSegment(victim, -24)) {
-                            if (_canSegRec) attacker.recordTuskSegmentHit(victim, -24, 0.25);
+                            if (_canSegRec) attacker.recordTuskSegmentHit(victim, -24, 0.20);
                             const _tAtkSpd = Math.sqrt((attacker.vx || 0) * (attacker.vx || 0) + (attacker.vy || 0) * (attacker.vy || 0));
                             const _tBlowS = Math.max(0, Math.min(1, (_tAtkSpd - 90) / 560));
                             const _tBaseForce = 180 + _tAtkSpd * 0.65;
-                            const _tNx = _tvLen > 0.001 ? (_tvDx / _tvLen) : Math.cos(_tvAng);
-                            const _tNy = _tvLen > 0.001 ? (_tvDy / _tvLen) : Math.sin(_tvAng);
-                            const _isTuskParry = (typeof _tuskVicShield.isParryActive === 'function')
-                                ? _tuskVicShield.isParryActive()
-                                : ((_tuskVicShield.parryTimer || 0) > 0);
+                            const _tNx = _tvLen > 0.001 ? (_tvDx / _tvLen) : _tvNx;
+                            const _tNy = _tvLen > 0.001 ? (_tvDy / _tvLen) : _tvNy;
+                            const _isTuskParry = Boolean(victim.isShieldRaised) && (
+                                (typeof _tuskVicShield.isParryActive === 'function')
+                                    ? _tuskVicShield.isParryActive()
+                                    : ((_tuskVicShield.parryTimer || 0) > 0)
+                            );
                             if (_isTuskParry) {
                                 _resolveShieldParry(victim, attacker, _tuskVicShield, _tBaseForce, _tNx, _tNy, tusk.tipX, tusk.tipY, null);
                 // Milestone 6 & 7: Blocked tusk blows wear shield durability and deal ZERO daze to defender
@@ -1521,6 +1670,8 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                                     GameEvents.emit('shield:blocked', { defender: victim, attacker, shield: _tuskVicShield, kind: 'tusk', staminaDamage: 0, x: tusk.tipX, y: tusk.tipY });
                                 }
                             }
+                            // Allow smooth tusk follow-through clipping past the shield edge instead of vibrating on repeated frames
+                            _enterTuskSlice(attacker, victim, _shieldSliceSegsScratch, 1, _tBlowS, tusk.tipX, tusk.tipY, null, -1);
                             if (attacker.isDashing) {
                                 attacker.isDashing = false;
                                 attacker.postDashBubbleTimer = (typeof postDashBubbleDuration !== 'undefined' ? postDashBubbleDuration : 0.35);
@@ -1540,7 +1691,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     if (_canSegChk && !attacker.canHitTuskSegment(victim, -20)) {
                         break;
                     }
-                    if (_canSegRec) attacker.recordTuskSegmentHit(victim, -20, 0.25);
+                    if (_canSegRec) attacker.recordTuskSegmentHit(victim, -20, 0.20);
                     const pushAngle = attacker.angle;
                     let pushMulti = 1.0;
                     if (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled) {
@@ -1599,7 +1750,9 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 const hitNodeRef = victim.nodes[Math.min(cutIndex, totalNodes - 1)] || victim.nodes[0];
 
                 if ((victim.tuskHurtCooldown || 0) > 0) {
-                    _resolveSolidTuskBodyCollision(attacker, victim, hitNodeRef, primaryHitX, primaryHitY, atkDirX, atkDirY, Math.sqrt((attacker.vx || 0) * (attacker.vx || 0) + (attacker.vy || 0) * (attacker.vy || 0)));
+                    if (!_tryTuskSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, victim.nodes, cutIndex, atkDirX, atkDirY, Math.sqrt((attacker.vx || 0) * (attacker.vx || 0) + (attacker.vy || 0) * (attacker.vy || 0)), 1.0)) {
+                        _resolveSolidTuskBodyCollision(attacker, victim, hitNodeRef, primaryHitX, primaryHitY, atkDirX, atkDirY, Math.sqrt((attacker.vx || 0) * (attacker.vx || 0) + (attacker.vy || 0) * (attacker.vy || 0)));
+                    }
                     break;
                 }
 
@@ -1641,7 +1794,9 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                 // When a whale touches OR validly hits another whale with its tusk, the touched/hit whale
                 // cannot hurt the touching/attacking whale for 80 ms unless it lands a high-velocity hit.
                 if (!isHighVelocityHit && typeof attacker.isCounterHitLockedBy === 'function' && attacker.isCounterHitLockedBy(victim)) {
-                    _resolveSolidTuskBodyCollision(attacker, victim, hitNodeRef, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed);
+                    if (!_tryTuskSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, victim.nodes, cutIndex, atkDirX, atkDirY, totalStrikeSpeed, 1.0)) {
+                        _resolveSolidTuskBodyCollision(attacker, victim, hitNodeRef, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed);
+                    }
                     break;
                 }
                 if (typeof victim.recordCounterHitLock === 'function') {
@@ -1657,11 +1812,13 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                     strikeType = 'clash';
                 }
 
-                // Passive touching a whale body with a tusk deals NO damage — only solid physical tusk-to-body collision!
+                // Passive touching a whale body with a tusk deals NO damage — only solid physical tusk-to-body collision (unless actively slicing)!
                 if (strikeType === null) {
-                    _resolveSolidTuskBodyCollision(attacker, victim, hitNodeRef, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed);
+                    if (!_tryTuskSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, victim.nodes, cutIndex, atkDirX, atkDirY, totalStrikeSpeed, 1.0)) {
+                        _resolveSolidTuskBodyCollision(attacker, victim, hitNodeRef, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed);
+                    }
                     if (!_canSegChk || attacker.canHitTuskSegment(victim, -22)) {
-                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -22, 0.25);
+                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -22, 0.20);
                         if (totalStrikeSpeed > 25) {
                             particles.push(_spawnSpark(primaryHitX, primaryHitY, (Math.random() - 0.5) * 60, (Math.random() - 0.5) * 60, '#ffffff'));
                         }
@@ -1693,7 +1850,7 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         spawnSporeBurst(hitNode.x, hitNode.y, 25);
                         attacker.addKill();
                     } else if (!_canSegChk || attacker.canHitTuskSegment(victim, -22)) {
-                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -22, 0.25);
+                        if (_canSegRec) attacker.recordTuskSegmentHit(victim, -22, 0.20);
                         // Deflect/bump if not having attack momentum, preventing any segment severing
                         const pushAngle = attacker.angle;
                         victim.vx += Math.cos(pushAngle) * 160 * globalBounce;
@@ -1749,9 +1906,11 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                         null
                     );
 
-                    // Debounced: all contacted segments are currently on cooldown -> still collide solidly (no FX/SFX spam)
+                    // Debounced: all contacted segments are currently on cooldown -> still collide solidly unless slicing (no FX/SFX spam)
                     if (strikeRes.hitCount === 0 && !strikeRes.leftFlipperHit && !strikeRes.rightFlipperHit) {
-                        _resolveSolidTuskBodyCollision(attacker, victim, hitNode, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed);
+                        if (!_tryTuskSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, victim.nodes, cutIndex, atkDirX, atkDirY, totalStrikeSpeed, 1.0)) {
+                            _resolveSolidTuskBodyCollision(attacker, victim, hitNode, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed);
+                        }
                         break;
                     }
                 } else if (victim.health > 1) {
@@ -1883,8 +2042,13 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                             fnSplatterStab(primaryHitX, primaryHitY, attacker.angle, sliceCol, attacker.vx, attacker.vy, totalStrikeSpeed, { isMechanical: isRoboVictim });
                         }
                     } else if (strikeType === 'slash') {
-                        // Non-impaling slash still collides solidly with the whale body (no penetration); half attacker knockback when severing
-                        _resolveSolidTuskBodyCollision(attacker, victim, hitNode, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed, atkKbMult);
+                        // Enter sword-style tusk slice clip-through on struck bare or armored segments
+                        const cutThreshS = Math.max(1, sliceSpeedThresholdSetting * globalBaseSpeed);
+                        const slashClipStr = Math.max(0, Math.min(1, (totalStrikeSpeed - cutThreshS * 0.5) / Math.max(1, cutThreshS * 2.5)));
+                        _enterTuskSlice(attacker, victim, _hitNodeIdxScratch, hitNodeCount, slashClipStr, primaryHitX, primaryHitY, victim.nodes, hitSegIndex);
+                        if (!_tryTuskSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, victim.nodes, cutIndex, atkDirX, atkDirY, totalStrikeSpeed, atkKbMult)) {
+                            _resolveSolidTuskBodyCollision(attacker, victim, hitNode, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed, atkKbMult);
+                        }
                         const retentionFactor = Math.max(0.10, 1.0 - advSliceMomentumPenalty * atkKbMult);
                         attacker.vx *= retentionFactor;
                         attacker.vy *= retentionFactor;
@@ -1899,8 +2063,13 @@ const _spawnBlood = (x, y, vx, vy, color) => (typeof getPooledBloodDroplet === '
                             fnSegCutSlash(primaryHitX, primaryHitY, attacker.angle, segDirX, segDirY, 1.0, 1.0, totalStrikeSpeed, sliceCol, cutThresh, fallbackAng);
                         }
                     } else {
-                        // 'clash' contact (including steep thrusts below impale threshold): solid collision, no penetration; half attacker knockback when severing
-                        _resolveSolidTuskBodyCollision(attacker, victim, hitNode, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed, atkKbMult);
+                        // 'clash' contact (including armored hits downgraded from stab): allow sword-style clip-through instead of hard frame-1 bounce
+                        const cutThreshC = Math.max(1, sliceSpeedThresholdSetting * globalBaseSpeed);
+                        const clashClipStr = Math.max(0, Math.min(1, (totalStrikeSpeed - cutThreshC * 0.35) / Math.max(1, cutThreshC * 2.5)));
+                        _enterTuskSlice(attacker, victim, _hitNodeIdxScratch, hitNodeCount, clashClipStr, primaryHitX, primaryHitY, victim.nodes, hitSegIndex);
+                        if (!_tryTuskSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, victim.nodes, cutIndex, atkDirX, atkDirY, totalStrikeSpeed, atkKbMult)) {
+                            _resolveSolidTuskBodyCollision(attacker, victim, hitNode, primaryHitX, primaryHitY, atkDirX, atkDirY, totalStrikeSpeed, atkKbMult);
+                        }
                         for (let s = 0; s < 3; s++) {
                             particles.push(_spawnSpark(primaryHitX, primaryHitY, (Math.random() - 0.5) * 95, (Math.random() - 0.5) * 95, '#fef08a'));
                         }
@@ -2159,11 +2328,11 @@ const _shieldLineScratchB = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 0, dir
 const _shieldFlipperPosScratch = { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 };
 
 /**
- * Returns the victim's active raised shield ONLY if raised AND not currently shield-bashing.
+ * Returns the victim's held shield as long as it is intact and not currently shield-bashing.
  * Shield Bash is strictly offensive and provides zero defensive protection.
  */
 function _getActiveBlockingShield(victim) {
-    if (!victim || victim.isDead || !victim.isShieldRaised || victim.isShieldBashing) return null;
+    if (!victim || victim.isDead || victim.isShieldBashing) return null;
     const shield = victim.heldShield || (
         typeof victim.getEquippedShieldSlot === 'function'
         && victim.getEquippedShieldSlot()
@@ -2242,6 +2411,10 @@ function _resolveShieldParry(defender, attacker, shield, incomingForce, reflectD
     }
     if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') {
         sfx.playClashAt(hitX, hitY);
+    }
+    if (weaponOpt) {
+        _spawnWeaponCombatFX(hitX, hitY, 'clash', Math.atan2(reflectDirY, reflectDirX) + Math.PI * 0.5, Math.max(260, incomingForce), 1.0, null, false);
+        _spawnWeaponSurfaceFX(weaponOpt, hitX, hitY, reflectDirX, reflectDirY, Math.max(incomingForce, weaponOpt.tipSpeed || 0), '#6b7280', false);
     }
     if (typeof GameEvents !== 'undefined') {
         GameEvents.emit('shield:parried', {
@@ -2395,11 +2568,6 @@ function _resolveShieldBashCollisions(alive, count) {
                                 else if (typeof b.addDaze === 'function') b.addDaze(concussDaze * 0.80);
                                 if (typeof b.triggerReflexBlink === 'function') b.triggerReflexBlink(0.28);
                             }
-                        } else if (bashArmorHit) {
-                            // Milestone 7: Hits landing on armor deal concussive daze even outside head
-                            concussed = true;
-                            if (typeof b.addDazeHit === 'function') b.addDazeHit(concussDaze * 0.75);
-                            else if (typeof b.addDaze === 'function') b.addDaze(concussDaze * 0.60);
                         }
                         break;
                     }
@@ -2443,8 +2611,8 @@ function _isWeaponBlockedByShield(attacker, victim, weapon, hitX, hitY, headX, h
     if (!shield) return false;
 
     const vAng = victim.angle || 0;
-    const vfx = Math.cos(vAng);
-    const vfy = Math.sin(vAng);
+    const vfx = (typeof shield.normalX === 'number' && Number.isFinite(shield.normalX)) ? shield.normalX : Math.cos(vAng);
+    const vfy = (typeof shield.normalY === 'number' && Number.isFinite(shield.normalY)) ? shield.normalY : Math.sin(vAng);
 
     // Direction from victim center toward incoming weapon contact
     const refX = (weapon && weapon.isFlail && headX !== undefined) ? headX : hitX;
@@ -2484,14 +2652,6 @@ function _isWeaponBlockedByShield(attacker, victim, weapon, hitX, hitY, headX, h
  * - Segment armor HP lookup & damage absorption (vulnerability hierarchy: Maces/Flails > Axes > Swords/Tusks)
  */
 const _armorHitResScratch = { hit: false, absorbed: 0, overflow: 0, hp: 0, shattered: false };
-
-function _isUpperBodyOrHeadSegment(victim, segIdx) {
-    if (!victim || !victim.nodes || victim.nodes.length === 0) return segIdx === 0;
-    const total = victim.nodes.length;
-    // Head (0) + upper body / shoulders (1..2), scaled down for short whales
-    const maxUpper = Math.min(2, Math.max(0, Math.floor((total - 1) * 0.35)));
-    return (segIdx >= 0 && segIdx <= maxUpper);
-}
 
 function _getSegmentArmorHp(victim, segIdx) {
     if (!victim) return 0;
@@ -2758,6 +2918,33 @@ function _clamp01(v) {
     return v <= 0 ? 0 : (v >= 1 ? 1 : v);
 }
 
+const _shdHitResScratch = { absorbed: 0, overflow: 0 };
+
+function _getWeaponMaxArmorDamage(weapon, subKind) {
+    if (!weapon) return 0;
+    if (weapon.isSword) {
+        if (subKind === 'stab') return (typeof weapon.armorStabMaxDmg === 'number') ? weapon.armorStabMaxDmg : 100;
+        if (subKind === 'clash') return (typeof weapon.armorClashMaxDmg === 'number') ? weapon.armorClashMaxDmg : 20;
+        return (typeof weapon.armorSlashMaxDmg === 'number') ? weapon.armorSlashMaxDmg : 40;
+    }
+    if (weapon.isAxe) return (typeof weapon.armorStrikeMaxDmg === 'number') ? weapon.armorStrikeMaxDmg : 40;
+    if (weapon.isFlail) return (typeof weapon.armorStrikeMaxDmg === 'number') ? weapon.armorStrikeMaxDmg : 50;
+    return (typeof weapon.armorStrikeMaxDmg === 'number') ? weapon.armorStrikeMaxDmg : (weapon.baseDamage || 30);
+}
+
+function _applyShieldDurabilityHit(shield, rawShieldDmg) {
+    _shdHitResScratch.absorbed = 0;
+    _shdHitResScratch.overflow = 0;
+    if (!shield || !(rawShieldDmg > 0)) return _shdHitResScratch;
+    const prevHp = (typeof shield.durability === 'number' && Number.isFinite(shield.durability)) ? Math.max(0, shield.durability) : 0;
+    _shdHitResScratch.absorbed = Math.min(prevHp, rawShieldDmg);
+    _shdHitResScratch.overflow = Math.max(0, rawShieldDmg - prevHp);
+    if (typeof shield.applyDurabilityDamage === 'function') {
+        shield.applyDurabilityDamage(rawShieldDmg);
+    }
+    return _shdHitResScratch;
+}
+
 function _computeBlowStrength(vEff, vMin, vMax) {
     const span = Math.max(1e-3, vMax - vMin);
     return _clamp01((vEff - vMin) / span);
@@ -2838,6 +3025,72 @@ function _collectAdjacentNonPrimaryNeighbors(primarySegs, primaryCount, totalNod
 }
 
 /**
+ * Enters sword/axe slice clip-through state using the weapon's configured clip & duration ranges.
+ */
+function _enterBladeSlice(weapon, victim, segIndices, segCount, blowStrength, hitX, hitY, nodes, hitSegIndex) {
+    if (!weapon || segCount <= 0 || typeof weapon.startSlice !== 'function') return false;
+    const s = Math.max(0, Math.min(1, Number(blowStrength) || 0));
+    const defaultMin = weapon.isAxe ? (1 / 12) : (1 / 6);
+    const defaultMax = weapon.isAxe ? (1 / 4) : (1 / 2);
+    const cMin = (weapon.sliceClipMin !== undefined) ? weapon.sliceClipMin : defaultMin;
+    const cMax = (weapon.sliceClipMax !== undefined) ? weapon.sliceClipMax : defaultMax;
+    const clipFrac = cMin + (cMax - cMin) * s;
+    const dMin = (weapon.sliceDurationMin !== undefined) ? weapon.sliceDurationMin : (weapon.isAxe ? 0.04 : 0.08);
+    const dMax = (weapon.sliceDurationMax !== undefined) ? weapon.sliceDurationMax : (weapon.isAxe ? 0.09 : 0.18);
+    const sliceDur = dMin + (dMax - dMin) * s;
+    const primaryNd = (nodes && hitSegIndex >= 0 && hitSegIndex < nodes.length) ? nodes[hitSegIndex] : null;
+    const ndx = (primaryNd ? primaryNd.x : victim.x) - hitX;
+    const ndy = (primaryNd ? primaryNd.y : victim.y) - hitY;
+    const ndl = Math.sqrt(ndx * ndx + ndy * ndy) || 1;
+    return weapon.startSlice(victim, segIndices, segCount, clipFrac, sliceDur, hitX, hitY, ndx / ndl, ndy / ndl);
+}
+
+/**
+ * Enters sword-style tusk slice clip-through state using Narwhal's clip & duration ranges.
+ */
+function _enterTuskSlice(attacker, victim, segIndices, segCount, strength, hitX, hitY, nodes, hitSegIndex) {
+    if (!attacker || segCount <= 0 || typeof attacker.startTuskSlice !== 'function') return false;
+    const s = Math.max(0, Math.min(1, Number(strength) || 0));
+    const cMin = (typeof attacker.tuskSliceClipMin === 'number') ? attacker.tuskSliceClipMin : (1 / 6);
+    const cMax = (typeof attacker.tuskSliceClipMax === 'number') ? attacker.tuskSliceClipMax : (1 / 2);
+    const clipFrac = cMin + (cMax - cMin) * s;
+    const sliceDur = 0.08 + 0.10 * s;
+    const primaryNd = (nodes && hitSegIndex >= 0 && hitSegIndex < nodes.length) ? nodes[hitSegIndex] : null;
+    const ndx = (primaryNd ? primaryNd.x : victim.x) - hitX;
+    const ndy = (primaryNd ? primaryNd.y : victim.y) - hitY;
+    const ndl = Math.sqrt(ndx * ndx + ndy * ndy) || 1;
+    return attacker.startTuskSlice(victim, segIndices, segCount, clipFrac, sliceDur, hitX, hitY, ndx / ndl, ndy / ndl);
+}
+
+/**
+ * Suppresses hard solid tusk-body deflection while a tusk is actively slicing through the struck segment,
+ * allowing penetration up to `tuskSliceClipFraction` of segment width before softly damping deeper travel.
+ */
+function _tryTuskSliceDeflectionBypass(attacker, victim, hitX, hitY, nodes, hitSegIndex, atkDirX, atkDirY, strikeSpeed, atkKbMult) {
+    if (!attacker || !(attacker.tuskSliceTimer > 0) || attacker.activeTuskSliceTarget !== victim) {
+        return false;
+    }
+    if (typeof attacker.isTuskSlicingSegment !== 'function' || !attacker.isTuskSlicingSegment(victim, hitSegIndex)) {
+        return false;
+    }
+    const nd = (nodes && hitSegIndex >= 0 && hitSegIndex < nodes.length) ? nodes[hitSegIndex] : null;
+    if (!nd) return false;
+    const segR = nd.radius || 14;
+    const cMin = (typeof attacker.tuskSliceClipMin === 'number') ? attacker.tuskSliceClipMin : (1 / 6);
+    const cMax = (typeof attacker.tuskSliceClipMax === 'number') ? attacker.tuskSliceClipMax : (1 / 2);
+    const clipFrac = Math.max(cMin, Math.min(cMax, attacker.tuskSliceClipFraction || cMin));
+    const maxClipDepth = (segR * 2.0) * clipFrac;
+    const minAllowedDist = Math.max(0, segR - maxClipDepth);
+    const dist = Math.sqrt((nd.x - hitX) * (nd.x - hitX) + (nd.y - hitY) * (nd.y - hitY));
+    if (dist > minAllowedDist) {
+        return true;
+    }
+    const dampMult = (typeof atkKbMult === 'number' && Number.isFinite(atkKbMult)) ? atkKbMult * 0.35 : 0.35;
+    _resolveSolidTuskBodyCollision(attacker, victim, nd, hitX, hitY, atkDirX, atkDirY, strikeSpeed, dampMult);
+    return true;
+}
+
+/**
  * Suppresses hard solid-wall deflection for sword/axe segments actively inside a Slice clip-through window,
  * allowing penetration up to `sliceClipFraction` of segment width before softly resisting deeper travel.
  */
@@ -2899,6 +3152,79 @@ function _applyFlailHeadRecoil(weapon, dvx, dvy) {
 }
 
 /**
+ * Scales the Mace/Flail spiked ball's momentum (velocity + Verlet positionPrev)
+ * when it clips/plows through a whale, armor, or shield.
+ */
+function _dampFlailHeadMomentum(weapon, retainFrac) {
+    if (!weapon || !weapon.isFlail || !weapon.chain || !weapon.chain.headBody) return;
+    const hb = weapon.chain.headBody;
+    const f = Math.max(0.0, Math.min(1.0, retainFrac));
+    const stepDt = (typeof dt !== 'undefined' && dt > 0.001 && dt <= 0.05) ? dt : 0.016;
+    const curVx = (hb.velocity && Number.isFinite(hb.velocity.x)) ? hb.velocity.x : 0;
+    const curVy = (hb.velocity && Number.isFinite(hb.velocity.y)) ? hb.velocity.y : 0;
+    const nextVx = curVx * f;
+    const nextVy = curVy * f;
+    if (hb.velocity) {
+        hb.velocity.x = nextVx;
+        hb.velocity.y = nextVy;
+    }
+    if (hb.position && hb.positionPrev) {
+        hb.positionPrev.x = hb.position.x - nextVx * stepDt;
+        hb.positionPrev.y = hb.position.y - nextVy * stepDt;
+    }
+}
+
+/**
+ * Scales a held Sword or Axe's swing angular momentum (blade swingAngVel, wristSlackVel, and
+ * holding flipper angular velocity).
+ */
+function _dampBladeSwingMomentum(weapon, owner, retainFrac) {
+    if (!weapon || (!weapon.isAxe && !weapon.isSword)) return;
+    const f = Math.max(0.0, Math.min(1.0, retainFrac));
+    if (Number.isFinite(weapon.swingAngVel)) weapon.swingAngVel *= f;
+    if (Number.isFinite(weapon._prevSwingAngVel)) weapon._prevSwingAngVel *= f;
+    if (Number.isFinite(weapon.wristSlackVel)) weapon.wristSlackVel *= f;
+    if (owner && weapon.attachedFlipper) {
+        if (weapon.attachedFlipper === 'left' && Number.isFinite(owner.finVelLeft)) {
+            owner.finVelLeft *= f;
+        } else if (weapon.attachedFlipper === 'right' && Number.isFinite(owner.finVelRight)) {
+            owner.finVelRight *= f;
+        }
+    }
+}
+
+function _dampAxeSwingMomentum(weapon, owner, retainFrac) {
+    if (!weapon || !weapon.isAxe) return;
+    _dampBladeSwingMomentum(weapon, owner, retainFrac);
+}
+
+/**
+ * Applies shield clip-through penalties:
+ * - Overrides axe/mace default momentum loss with a single non-stacking 70% loss (retain 0.30)
+ *   on raised shields, or half strength (35% loss, retain 0.65) on unraised shields.
+ * - Locks out weapon damage against the blocker for 100 ms (activated or unactivated shields).
+ */
+function _applyShieldClipPenalty(weapon, owner, shield, blocker) {
+    if (!weapon) return false;
+    if (blocker && typeof weapon.recordShieldBlockLock === 'function') {
+        weapon.recordShieldBlockLock(blocker, 0.10);
+    }
+    if (shield && typeof weapon.recordShieldClipDamp === 'function' && !weapon.recordShieldClipDamp(shield, 0.18)) {
+        return false;
+    }
+    const isRaised = (shield && typeof shield.isRaised === 'boolean')
+        ? shield.isRaised
+        : Boolean(blocker && blocker.isShieldRaised && !blocker.isWeaponActive);
+    const retainFrac = isRaised ? 0.30 : 0.65;
+    if (weapon.isFlail) {
+        _dampFlailHeadMomentum(weapon, retainFrac);
+    } else if (weapon.isAxe || weapon.isSword) {
+        _dampBladeSwingMomentum(weapon, owner, retainFrac);
+    }
+    return true;
+}
+
+/**
  * Applies collision recoil dynamically to a held Sword or Axe around its grip point
  * via damped angular velocity (wristSlackVel), mirroring _applyFlailHeadRecoil so
  * hit/clash knockback drives the blade instead of directly shoving the wielder.
@@ -2929,6 +3255,34 @@ function _applyBladeDynamicRecoil(weapon, hitX, hitY, jx, jy, forceScale) {
     weapon._wristSlackHoldTimer = 0;
     weapon._lastKnockbackWasDynamic = true;
     return weapon.applyAngularImpulse(dOmega, { isStatic: false });
+}
+
+function _spawnWeaponCombatFX(x, y, fxType, angle, speed, blowStrength, segCol, isSegCut) {
+    const fnFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnTuskClashStrikeFX === 'function')
+        ? globalThis.spawnTuskClashStrikeFX
+        : (typeof window !== 'undefined' && typeof window.spawnTuskClashStrikeFX === 'function'
+            ? window.spawnTuskClashStrikeFX
+            : (typeof spawnTuskClashStrikeFX === 'function' ? spawnTuskClashStrikeFX : null));
+    if (!fnFX) return;
+    const pwrScale = Math.max(0.42, Math.min(1.0, 0.42 + 0.58 * Math.max(0, Math.min(1, blowStrength || 0))));
+    const variantRoll = (fxType === 'bash') ? 0 : Math.floor(Math.random() * 3);
+    fnFX(x, y, angle, speed, {
+        fxType,
+        variant: variantRoll,
+        powerScale: pwrScale,
+        alphaScale: 0.85,
+        tintColor: segCol || null,
+        tintStrength: segCol ? 0.25 : 0.0,
+        isSegmentCutFX: Boolean(isSegCut)
+    });
+}
+
+function _applyWeaponHitstop(victim) {
+    if (!victim || victim.isSquid) return;
+    const activeCap = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
+    const effectiveFps = activeCap > 0 ? activeCap : 120;
+    const hitstop = 2 + Math.max(0, Math.floor((effectiveFps - 60) / 20));
+    if ((victim.hitstopFrames || 0) < hitstop) victim.hitstopFrames = hitstop;
 }
 
 function _applyWeaponSolidDeflection(attacker, victim, hitX, hitY, refNode, wLine, weapon, strengthScale) {
@@ -3059,7 +3413,7 @@ function _resolveHeldShieldSolidCollisions(alive, count) {
         const segDx = lineA.tipX - lineA.rootX;
         const segDy = lineA.tipY - lineA.rootY;
         const segLenSq = segDx * segDx + segDy * segDy;
-        const isBlocking = Boolean(a.isShieldRaised && !a.isShieldBashing && !shd.isBashing);
+        const isBlocking = Boolean(!a.isShieldBashing && !shd.isBashing);
 
         for (let j = 0; j < count; j++) {
             if (i === j) continue;
@@ -3156,7 +3510,7 @@ function _resolveHeldShieldSolidCollisions(alive, count) {
             // B) Held Shield vs Enemy Tusk Segment (stops tusks from clipping through the shield face!)
             if (typeof b.getTuskLine === 'function') {
                 const tusk = b.getTuskLine();
-                if (tusk) {
+                if (tusk && !tusk.isDummy) {
                     const tHit = (typeof lineIntersectScratch === 'function')
                         ? lineIntersectScratch(lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY)
                         : lineIntersect(lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY);
@@ -3172,37 +3526,47 @@ function _resolveHeldShieldSolidCollisions(alive, count) {
                             snx = -snx;
                             sny = -sny;
                         }
-                        // Immediate solid separation so tusk cannot poke through the shield
-                        b.x += snx * 4.5;
-                        b.y += sny * 4.5;
-                        if (b.nodes && b.nodes[0]) {
-                            b.nodes[0].x += snx * 4.5;
-                            b.nodes[0].y += sny * 4.5;
-                        }
-                        const relVn = ((b.vx || 0) - (a.vx || 0)) * snx + ((b.vy || 0) - (a.vy || 0)) * sny;
-                        if (relVn < 0) {
-                            const jImp = -1.25 * relVn;
-                            b.vx = (b.vx || 0) + snx * jImp * 0.72;
-                            b.vy = (b.vy || 0) + sny * jImp * 0.72;
-                            a.vx = (a.vx || 0) - snx * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
-                            a.vy = (a.vy || 0) - sny * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                        // Bypass hard shield push-out while attacker's tusk is actively clipping through this shield
+                        const tuskBypassingShield = (typeof b.isTuskSlicingSegment === 'function') && b.isTuskSlicingSegment(a, -1);
+                        if (!tuskBypassingShield) {
+                            b.x += snx * 4.5;
+                            b.y += sny * 4.5;
+                            if (b.nodes && b.nodes[0]) {
+                                b.nodes[0].x += snx * 4.5;
+                                b.nodes[0].y += sny * 4.5;
+                            }
+                            const relVn = ((b.vx || 0) - (a.vx || 0)) * snx + ((b.vy || 0) - (a.vy || 0)) * sny;
+                            if (relVn < 0) {
+                                const jImp = -1.25 * relVn;
+                                b.vx = (b.vx || 0) + snx * jImp * 0.72;
+                                b.vy = (b.vy || 0) + sny * jImp * 0.72;
+                                a.vx = (a.vx || 0) - snx * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                                a.vy = (a.vy || 0) - sny * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                            }
                         }
                         const _canChk = (typeof b.canHitTuskSegment === 'function');
                         const _canRec = (typeof b.recordTuskSegmentHit === 'function');
                         if (isBlocking && (!_canChk || b.canHitTuskSegment(a, -24))) {
-                            if (_canRec) b.recordTuskSegmentHit(a, -24, 0.25);
+                            if (_canRec) b.recordTuskSegmentHit(a, -24, 0.20);
                             const atkSpd = Math.sqrt((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0));
                             const blowS = Math.max(0, Math.min(1, (atkSpd - 90) / 560));
                             const baseF = 180 + atkSpd * 0.65;
-                            const isParry = (typeof shd.isParryActive === 'function') ? shd.isParryActive() : ((shd.parryTimer || 0) > 0);
+                            const isParry = Boolean(a.isShieldRaised) && (
+                                (typeof shd.isParryActive === 'function') ? shd.isParryActive() : ((shd.parryTimer || 0) > 0)
+                            );
                             if (isParry) {
                                 _resolveShieldParry(a, b, shd, baseF, snx, sny, hx, hy, null);
                             } else {
-                                // Taking hits on raised shields no longer depletes stamina
+                                // Blocked tusk blows wear shield durability
+                                const _tDurBaseS = _getShieldStaminaDamage('tusk', blowS);
+                                if (typeof shd.applyDurabilityDamage === 'function') {
+                                    shd.applyDurabilityDamage(Math.max(4, _tDurBaseS * 0.45));
+                                }
                                 if (typeof GameEvents !== 'undefined') {
                                     GameEvents.emit('shield:blocked', { defender: a, attacker: b, shield: shd, kind: 'tusk', staminaDamage: 0, x: hx, y: hy });
                                 }
                             }
+                            _enterTuskSlice(b, a, _shieldSliceSegsScratch, 1, blowS, hx, hy, null, -1);
                             if (b.isDashing) {
                                 b.isDashing = false;
                                 b.postDashBubbleTimer = (typeof postDashBubbleDuration !== 'undefined' ? postDashBubbleDuration : 0.35);
@@ -3223,63 +3587,142 @@ function _resolveHeldShieldSolidCollisions(alive, count) {
                 const wHit = (typeof lineIntersectScratch === 'function')
                     ? lineIntersectScratch(lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY, lineB.rootX, lineB.rootY, lineB.tipX, lineB.tipY)
                     : lineIntersect(lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY, lineB.rootX, lineB.rootY, lineB.tipX, lineB.tipY);
-                const flailHit = (!wHit && wB.isFlail && distSeg)
+                let axeHit = false;
+                let axeHx = 0;
+                let axeHy = 0;
+                if (!wHit && wB.isAxe) {
+                    const aux = lineB.dirX;
+                    const auy = lineB.dirY;
+                    const apx = -auy;
+                    const apy = aux;
+                    const aSc = Math.min(1.54, (wB.levelScale || 1.0) * 1.10);
+                    const headCX = lineB.rootX + aux * (lineB.length * 0.855);
+                    const headCY = lineB.rootY + auy * (lineB.length * 0.855);
+                    const bladeW = 23.0 * aSc;
+                    const bladeH = 12.2 * aSc;
+                    const headHitR = shdRad + Math.max(5.5, bladeH * 0.72);
+                    _closestPointsSegSeg(
+                        headCX - apx * bladeW, headCY - apy * bladeW,
+                        headCX + apx * bladeW, headCY + apy * bladeW,
+                        lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY,
+                        _segSegScratch
+                    );
+                    if (_segSegScratch.dSq <= headHitR * headHitR) {
+                        axeHit = true;
+                        axeHx = (_segSegScratch.x1 + _segSegScratch.x2) * 0.5;
+                        axeHy = (_segSegScratch.y1 + _segSegScratch.y2) * 0.5;
+                    }
+                }
+                const flailHit = (!wHit && !axeHit && wB.isFlail && distSeg)
                     ? (distSeg(lineB.tipX, lineB.tipY, lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY) <= shdRad + (lineB.radius || 12))
                     : false;
-                if (!wHit && !flailHit) continue;
-                if (wB.canBypassShieldOnFlank && isBlocking && !_isWeaponBlockedByShield(b, a, wB, wHit ? wHit.x : lineB.tipX, wHit ? wHit.y : lineB.tipY, lineB.tipX, lineB.tipY)) {
+                if (!wHit && !axeHit && !flailHit) continue;
+                const hx = wHit ? wHit.x : (axeHit ? axeHx : lineB.tipX);
+                const hy = wHit ? wHit.y : (axeHit ? axeHy : lineB.tipY);
+                if (wB.canBypassShieldOnFlank && isBlocking && !_isWeaponBlockedByShield(b, a, wB, hx, hy, lineB.tipX, lineB.tipY)) {
                     continue;
                 }
 
-                const hx = wHit ? wHit.x : lineB.tipX;
-                const hy = wHit ? wHit.y : lineB.tipY;
                 let snx = lineA.normalX || Math.cos(a.angle || 0);
                 let sny = lineA.normalY || Math.sin(a.angle || 0);
                 if ((b.x - a.x) * snx + (b.y - a.y) * sny < 0) {
                     snx = -snx;
                     sny = -sny;
                 }
+                const bladeBypassingShield = Boolean((wB.isSword || wB.isAxe) && typeof wB.isSlicingSegment === 'function' && wB.isSlicingSegment(a, -1));
                 const relVn = ((b.vx || 0) - (a.vx || 0)) * snx + ((b.vy || 0) - (a.vy || 0)) * sny;
-                if (wB.isFlail) {
-                    _applyFlailHeadRecoil(wB, snx * 180, sny * 180);
-                } else if (wB.isSword || wB.isAxe) {
-                    if (relVn < 0) {
-                        const jImp = -1.2 * relVn;
-                        a.vx = (a.vx || 0) - snx * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
-                        a.vy = (a.vy || 0) - sny * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                if (!bladeBypassingShield) {
+                    if (wB.isFlail) {
+                        _applyFlailHeadRecoil(wB, snx * 180, sny * 180);
+                    } else if (wB.isSword || wB.isAxe) {
+                        if (relVn < 0) {
+                            const jImp = -1.2 * relVn;
+                            a.vx = (a.vx || 0) - snx * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                            a.vy = (a.vy || 0) - sny * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                        }
+                        const wMassB = Math.max(0.35, wB.effectiveMass || wB.baseMass || 1.0);
+                        const bladeJ = (relVn < 0) ? Math.max(120, -1.2 * relVn * 0.72) : 140;
+                        _applyBladeDynamicRecoil(wB, hx, hy, snx * bladeJ * wMassB, sny * bladeJ * wMassB, 1.0);
+                        if (typeof b.applyFlipperCollisionTorque === 'function' && wB.attachedFlipper) {
+                            b.applyFlipperCollisionTorque(wB.attachedFlipper, hx, hy, snx * bladeJ, sny * bladeJ, 1.0);
+                        }
+                    } else {
+                        if (relVn < 0) {
+                            const jImp = -1.2 * relVn;
+                            b.vx = (b.vx || 0) + snx * jImp * 0.72;
+                            b.vy = (b.vy || 0) + sny * jImp * 0.72;
+                            a.vx = (a.vx || 0) - snx * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                            a.vy = (a.vy || 0) - sny * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
+                        }
+                        b.x += snx * 3.0;
+                        b.y += sny * 3.0;
+                        if (b.nodes && b.nodes[0]) { b.nodes[0].x += snx * 3.0; b.nodes[0].y += sny * 3.0; }
                     }
-                    const wMassB = Math.max(0.35, wB.effectiveMass || wB.baseMass || 1.0);
-                    const bladeJ = (relVn < 0) ? Math.max(120, -1.2 * relVn * 0.72) : 140;
-                    _applyBladeDynamicRecoil(wB, hx, hy, snx * bladeJ * wMassB, sny * bladeJ * wMassB, 1.0);
-                    if (typeof b.applyFlipperCollisionTorque === 'function' && wB.attachedFlipper) {
-                        b.applyFlipperCollisionTorque(wB.attachedFlipper, hx, hy, snx * bladeJ, sny * bladeJ, 1.0);
-                    }
-                } else {
-                    if (relVn < 0) {
-                        const jImp = -1.2 * relVn;
-                        b.vx = (b.vx || 0) + snx * jImp * 0.72;
-                        b.vy = (b.vy || 0) + sny * jImp * 0.72;
-                        a.vx = (a.vx || 0) - snx * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
-                        a.vy = (a.vy || 0) - sny * jImp * (isBlocking ? 0.28 * blockKbMult : 0.28);
-                    }
-                    b.x += snx * 3.0;
-                    b.y += sny * 3.0;
-                    if (b.nodes && b.nodes[0]) { b.nodes[0].x += snx * 3.0; b.nodes[0].y += sny * 3.0; }
                 }
 
                 if (isBlocking && (typeof wB.canHitTarget !== 'function' || (wB.canHitTarget(shd, 0.20) && wB.canHitTarget(a, 0.20)))) {
+                    const gSpdShd = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+                    const bodySpdB = Math.sqrt((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0));
+                    const tipSpdB = (wB.isFlail && wB.chain && typeof wB.chain.getHeadSpeed === 'function')
+                        ? wB.chain.getHeadSpeed()
+                        : (wB.tipSpeed || 0);
+                    const effSpd = Math.max(bodySpdB, tipSpdB);
+                    const isArmActiveB = (typeof wB._isArmActiveForCarrier === 'function')
+                        ? wB._isArmActiveForCarrier(b)
+                        : Boolean(wB.isWeaponActive || b.isWeaponActive);
+                    const minStrikeB = (wB.minStrikeSpeed !== undefined ? wB.minStrikeSpeed : 70) * gSpdShd;
+                    if (!isArmActiveB || effSpd < minStrikeB) continue;
+
                     if (typeof wB.recordHitTarget === 'function') {
                         wB.recordHitTarget(shd);
                         wB.recordHitTarget(a);
                     }
-                    const effSpd = Math.max(Math.sqrt((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0)), wB.tipSpeed || 0);
-                    const blowS = Math.max(0, Math.min(1, (effSpd - 85) / 580));
+                    const blowS = _clamp01((effSpd - minStrikeB) / Math.max(1, 580 * gSpdShd));
                     const massF = wB.combatMassFavor || 1.0;
                     const kbEst = (145 + Math.min(340, effSpd * 0.45)) * (wB.knockbackMult || 1.0) * massF;
-                    const isParry = (typeof shd.isParryActive === 'function') ? shd.isParryActive() : ((shd.parryTimer || 0) > 0);
+                    const isParry = Boolean(a.isShieldRaised) && (
+                        (typeof shd.isParryActive === 'function') ? shd.isParryActive() : ((shd.parryTimer || 0) > 0)
+                    );
                     if (isParry) {
                         _resolveShieldParry(a, b, shd, kbEst, snx, sny, hx, hy, wB);
                     } else {
+                        // Compute direct shield durability damage using the weapon's normal damage × shieldDamageMult
+                        let rawHitDmg = 0;
+                        let shdMult = (typeof wB.shieldDamageMult === 'number') ? wB.shieldDamageMult : 0.70;
+                        if (wB.isAxe) {
+                            const axMinSpd = (wB.slashSpeedMin !== undefined ? wB.slashSpeedMin : 85) * gSpdShd;
+                            const axMaxSpd = Math.max(axMinSpd + 1, (wB.slashSpeedMax !== undefined ? wB.slashSpeedMax : 650) * gSpdShd);
+                            const axS = _computeBlowStrength(effSpd, axMinSpd, axMaxSpd);
+                            const axMin = (wB.slashDmgMin !== undefined) ? wB.slashDmgMin : 40;
+                            const axMax = (wB.slashDmgMax !== undefined) ? wB.slashDmgMax : 150;
+                            rawHitDmg = (axMin + (axMax - axMin) * axS) * (b && !b.isPlayer ? 0.70 : 1.0);
+                            shdMult = (typeof wB.shieldDamageMult === 'number') ? wB.shieldDamageMult : 0.80;
+                        } else if (wB.isFlail) {
+                            const mcMinSpd = (wB.hitSpeedMin !== undefined ? wB.hitSpeedMin : 123.5) * gSpdShd;
+                            const mcMaxSpd = Math.max(mcMinSpd + 1, (wB.hitSpeedMax !== undefined ? wB.hitSpeedMax : 884) * gSpdShd);
+                            const mcS = _computeBlowStrength(effSpd, mcMinSpd, mcMaxSpd);
+                            const mcMin = (wB.hitDmgMin !== undefined) ? wB.hitDmgMin : 30;
+                            const mcMax = (wB.hitDmgMax !== undefined) ? wB.hitDmgMax : 200;
+                            rawHitDmg = (mcMin + (mcMax - mcMin) * mcS) * (b && !b.isPlayer ? 0.50 : 1.0);
+                            shdMult = (typeof wB.shieldDamageMult === 'number') ? wB.shieldDamageMult : 0.80;
+                        } else if (wB.isSword) {
+                            const swMinSpd = (wB.slashSpeedMin !== undefined ? wB.slashSpeedMin : 110) * gSpdShd;
+                            const swMaxSpd = Math.max(swMinSpd + 1, (wB.slashSpeedMax !== undefined ? wB.slashSpeedMax : 680) * gSpdShd);
+                            const swS = _computeBlowStrength(effSpd, swMinSpd, swMaxSpd);
+                            const swMin = (wB.slashDmgMin !== undefined) ? wB.slashDmgMin : 30;
+                            const swMax = (wB.slashDmgMax !== undefined) ? wB.slashDmgMax : 70;
+                            rawHitDmg = swMin + (swMax - swMin) * swS;
+                            shdMult = (typeof wB.shieldDamageMult === 'number') ? wB.shieldDamageMult : 0.70;
+                        } else {
+                            rawHitDmg = (wB.baseDamage || 30) * Math.max(0.3, blowS);
+                        }
+                        const sResDirect = _applyShieldDurabilityHit(shd, rawHitDmg * shdMult);
+                        if (sResDirect.absorbed > 0 && typeof wB.applyDurabilityDamage === 'function') {
+                            wB.applyDurabilityDamage(sResDirect.absorbed * 0.125);
+                        }
+                        if (sResDirect.overflow > 0 && typeof a.applySegmentDamage === 'function') {
+                            a.applySegmentDamage(0, sResDirect.overflow);
+                        }
                         // Taking hits on raised shields no longer depletes stamina
                         a.vx = (a.vx || 0) - snx * kbEst * blockKbMult;
                         a.vy = (a.vy || 0) - sny * kbEst * blockKbMult;
@@ -3294,6 +3737,21 @@ function _resolveHeldShieldSolidCollisions(alive, count) {
                                 y: hy
                             });
                         }
+                    }
+                    if (wB.isSword || wB.isAxe) {
+                        _enterBladeSlice(wB, a, _shieldSliceSegsScratch, 1, blowS, hx, hy, null, -1);
+                    }
+                    if (!isParry) {
+                        _applyShieldClipPenalty(wB, b, shd, a);
+                        _applyWeaponHitstop(a);
+                        const shdFxType = wB.isFlail ? 'bash' : (wB.isAxe ? 'slice' : 'clash');
+                        const shdFxAng = (shdFxType === 'bash') ? Math.atan2(sny, snx) : (Math.atan2(sny, snx) + Math.PI * 0.5);
+                        _spawnWeaponCombatFX(hx, hy, shdFxType, shdFxAng, Math.max(effSpd, 180), blowS, null, false);
+                        const shdCV = _getWeaponContactVelocity(b, wB, hx, hy, _wepContactVelScratch);
+                        const shdRelVx = shdCV.vx - (a.vx || 0);
+                        const shdRelVy = shdCV.vy - (a.vy || 0);
+                        const shdGraze = wB.isFlail ? _isWeaponGrazingContact(shdRelVx, shdRelVy, snx, sny, effSpd) : false;
+                        _spawnWeaponSurfaceFX(wB, hx, hy, snx, sny, effSpd, '#6b7280', shdGraze);
                     }
                     if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') sfx.playClashAt(hx, hy);
                 }
@@ -3350,26 +3808,44 @@ function resolveWeaponCombatCollisions(alive, count) {
                                 && (wB.attachedFlipper === 'left' && b.isLeftWeaponActive !== undefined ? b.isLeftWeaponActive
                                     : (wB.attachedFlipper === 'right' && b.isRightWeaponActive !== undefined ? b.isRightWeaponActive : true)));
 
-                        const hit = (typeof lineIntersectScratch === 'function')
-                            ? lineIntersectScratch(lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY, lineB.rootX, lineB.rootY, lineB.tipX, lineB.tipY)
-                            : lineIntersect(lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY, lineB.rootX, lineB.rootY, lineB.tipX, lineB.tipY);
-                        if (!hit) continue;
+                        if (!_testWeaponVsWeapon(wA, lineA, wB, lineB, _wepTuskHitScratch)) continue;
+                        const hit = _wepTuskHitScratch;
 
                         const sepDx = b.x - a.x;
                         const sepDy = b.y - a.y;
                         const sepLen = Math.max(0.001, Math.sqrt(sepDx * sepDx + sepDy * sepDy));
-                        const nx = sepDx / sepLen;
-                        const ny = sepDy / sepLen;
+                        let nx = hit.nx;
+                        let ny = hit.ny;
+                        if (nx === 0 && ny === 0) {
+                            nx = sepDx / sepLen;
+                            ny = sepDy / sepLen;
+                        } else if (nx * sepDx + ny * sepDy < 0) {
+                            // Keep normal oriented strictly from whale A toward whale B so _computeTwoBodyClashImpulse never flips negative
+                            nx = -nx;
+                            ny = -ny;
+                        }
 
                         const massA = (wA.effectiveMass || wA.baseMass || 1.0);
                         const massB = (wB.effectiveMass || wB.baseMass || 1.0);
                         const bodySpdA = Math.sqrt((a.vx || 0) * (a.vx || 0) + (a.vy || 0) * (a.vy || 0));
                         const bodySpdB = Math.sqrt((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0));
-                        const forceA = (Math.max(60, wA.tipSpeed || 0) + bodySpdA) * massA * (wA.clashForceMult || 1.0);
-                        const forceB = (Math.max(60, wB.tipSpeed || 0) + bodySpdB) * massB * (wB.clashForceMult || 1.0);
+                        const tipSpdA = (wA.isFlail && wA.chain && typeof wA.chain.getHeadSpeed === 'function')
+                            ? wA.chain.getHeadSpeed()
+                            : (wA.tipSpeed || 0);
+                        const tipSpdB = (wB.isFlail && wB.chain && typeof wB.chain.getHeadSpeed === 'function')
+                            ? wB.chain.getHeadSpeed()
+                            : (wB.tipSpeed || 0);
+                        const forceA = (Math.max(60, tipSpdA) + bodySpdA) * massA * (wA.clashForceMult || 1.0);
+                        const forceB = (Math.max(60, tipSpdB) + bodySpdB) * massB * (wB.clashForceMult || 1.0);
                         const totalForce = Math.max(1, forceA + forceB);
 
-                        const isHeavyClash = activeA || activeB || bodySpdA > 140 || bodySpdB > 140;
+                        const isDynA = Boolean(wA.isSword || wA.isAxe);
+                        const isDynB = Boolean(wB.isSword || wB.isAxe);
+                        const canClipPair = Boolean(isDynA && isDynB && !wA.isFlail && !wB.isFlail);
+                        const clipA = Boolean(canClipPair && typeof wA.isSlicingSegment === 'function' && wA.isSlicingSegment(b, -2));
+                        const clipB = Boolean(canClipPair && typeof wB.isSlicingSegment === 'function' && wB.isSlicingSegment(a, -2));
+                        const bladeVsBladeClip = clipA || clipB;
+                        const isHeavyClash = bladeVsBladeClip || activeA || activeB || bodySpdA > 140 || bodySpdB > 140 || tipSpdA > 110 || tipSpdB > 110;
                         const flipStrA = (typeof a.getFlipperStrength === 'function' && wA.attachedFlipper)
                             ? a.getFlipperStrength(wA.attachedFlipper) : ((typeof a.getDensity === 'function') ? a.getDensity() : 1.0);
                         const flipStrB = (typeof b.getFlipperStrength === 'function' && wB.attachedFlipper)
@@ -3381,9 +3857,6 @@ function resolveWeaponCombatCollisions(alive, count) {
                         const totFlipStr = Math.max(0.05, flipStrA + flipStrB);
                         const resistA = Math.max(0.25, Math.min(1.0, flipStrB / totFlipStr * 1.15));
                         const resistB = Math.max(0.25, Math.min(1.0, flipStrA / totFlipStr * 1.15));
-
-                        const isDynA = Boolean(wA.isSword || wA.isAxe);
-                        const isDynB = Boolean(wB.isSword || wB.isAxe);
                         if (!isHeavyClash) {
                             const cVelA = _getWeaponContactVelocity(a, wA, hit.x, hit.y, _wepContactVelScratch);
                             const cVelB = _getWeaponContactVelocity(b, wB, hit.x, hit.y, _wepContactVelScratchB);
@@ -3455,10 +3928,8 @@ function resolveWeaponCombatCollisions(alive, count) {
                             clashRestWW, _clashImpScratch
                         );
 
-                        // Phantom multi-frame re-clash guard (parity with tusk-to-tusk combat)
-                        const alreadyDazedPairWW = ((a.dazeValue || 0) > 0 || (b.dazeValue || 0) > 0)
-                            && (a.tuskClashFxCooldown > 0 && b.tuskClashFxCooldown > 0);
-                        if (!a.isDashing && !b.isDashing && (wwImp.closingVn < -5 || alreadyDazedPairWW)) {
+                        // Skip separating passive brushes; active weapon swings always register when overlapping
+                        if (!activeA && !activeB && wwImp.closingVn < -10) {
                             continue;
                         }
 
@@ -3471,14 +3942,36 @@ function resolveWeaponCombatCollisions(alive, count) {
                             wB._wristSlackHoldTimer = 0;
                             wB._lastKnockbackWasDynamic = true;
                         }
-                        _registerWeaponFlipperContactBlock(a, wA, hit.x, hit.y, nx, ny, resistA, Math.min(1.0, resistA));
-                        _registerWeaponFlipperContactBlock(b, wB, hit.x, hit.y, -nx, -ny, resistB, Math.min(1.0, resistB));
+                        if (!bladeVsBladeClip) {
+                            _registerWeaponFlipperContactBlock(a, wA, hit.x, hit.y, nx, ny, resistA, Math.min(1.0, resistA));
+                            _registerWeaponFlipperContactBlock(b, wB, hit.x, hit.y, -nx, -ny, resistB, Math.min(1.0, resistB));
+                        }
 
-                        if (typeof wA.canHitTarget === 'function' && !wA.canHitTarget(wB, 0.22)) continue;
+                        if (typeof wA.canHitTarget === 'function' && !wA.canHitTarget(wB, 0.22)) {
+                            // Keep sword/axe physically blocked by maces during clash cooldown (never clip through)
+                            if ((wA.isFlail || wB.isFlail) && hit.overlap > 0.25) {
+                                const cdSep = Math.min(8.0, hit.overlap * 0.45);
+                                const cdShareA = forceB / totalForce;
+                                const cdShareB = forceA / totalForce;
+                                if (!a.isMothership) {
+                                    a.x -= nx * cdSep * cdShareA;
+                                    a.y -= ny * cdSep * cdShareA;
+                                    if (a.nodes && a.nodes[0]) { a.nodes[0].x -= nx * cdSep * cdShareA; a.nodes[0].y -= ny * cdSep * cdShareA; }
+                                }
+                                if (!b.isMothership) {
+                                    b.x += nx * cdSep * cdShareB;
+                                    b.y += ny * cdSep * cdShareB;
+                                    if (b.nodes && b.nodes[0]) { b.nodes[0].x += nx * cdSep * cdShareB; b.nodes[0].y += ny * cdSep * cdShareB; }
+                                }
+                                if (wA.isFlail) _applyFlailHeadRecoil(wA, -nx * 140, -ny * 140);
+                                else if (isDynA) _applyBladeDynamicRecoil(wA, hit.x, hit.y, -nx * 180, -ny * 180, 1.0);
+                                if (wB.isFlail) _applyFlailHeadRecoil(wB, nx * 140, ny * 140);
+                                else if (isDynB) _applyBladeDynamicRecoil(wB, hit.x, hit.y, nx * 180, ny * 180, 1.0);
+                            }
+                            continue;
+                        }
                         if (typeof wA.recordHitTarget === 'function') wA.recordHitTarget(wB);
                         if (typeof wB.recordHitTarget === 'function') wB.recordHitTarget(wA);
-                        a.tuskClashFxCooldown = 0.35;
-                        b.tuskClashFxCooldown = 0.35;
 
                         const hasDensW = (typeof densitySystemEnabled !== 'undefined' && densitySystemEnabled);
                         const bodyMassA = (hasDensW && typeof a.getDensity === 'function') ? a.getDensity() : 1.0;
@@ -3486,51 +3979,137 @@ function resolveWeaponCombatCollisions(alive, count) {
                         const ekA = forceA * bodyMassA;
                         const ekB = forceB * bodyMassB;
 
-                        if (wwImp.jn > 0.01) {
-                            const jxWW = nx * wwImp.jn;
-                            const jyWW = ny * wwImp.jn;
-                            if (!isDynA) {
-                                a.vx = (a.vx || 0) + wwImp.dvAx;
-                                a.vy = (a.vy || 0) + wwImp.dvAy;
+                        // Dynamic clash impulse: always push overlapping weapons & wielders cleanly apart
+                        const effJn = (activeA || activeB)
+                            ? Math.max(wwImp.jn, Math.max(120, Math.min(480, (forceA + forceB) * 0.22)))
+                            : wwImp.jn;
+                        if (!bladeVsBladeClip && effJn > 0.01) {
+                            const jxWW = nx * effJn;
+                            const jyWW = ny * effJn;
+                            const kbShareA = forceB / totalForce;
+                            const kbShareB = forceA / totalForce;
+                            const bodyKbA = isDynA ? 0.52 : 1.0;
+                            const bodyKbB = isDynB ? 0.52 : 1.0;
+                            const dvMagA = Math.min(280, effJn * (0.48 + 0.52 * kbShareA) * bodyKbA / Math.max(0.45, bodyMassA));
+                            const dvMagB = Math.min(280, effJn * (0.48 + 0.52 * kbShareB) * bodyKbB / Math.max(0.45, bodyMassB));
+                            if (!a.isMothership) {
+                                a.vx = (a.vx || 0) - nx * dvMagA;
+                                a.vy = (a.vy || 0) - ny * dvMagA;
                             }
-                            if (!isDynB) {
-                                b.vx = (b.vx || 0) + wwImp.dvBx;
-                                b.vy = (b.vy || 0) + wwImp.dvBy;
+                            if (!b.isMothership) {
+                                b.vx = (b.vx || 0) + nx * dvMagB;
+                                b.vy = (b.vy || 0) + ny * dvMagB;
+                            }
+                            // Gentle positional separation so clashing axe blades don't phase through each other
+                            const pushSep = Math.min(10.0, Math.max(0, hit.overlap * 0.45));
+                            if (pushSep > 0.25) {
+                                if (!a.isMothership) {
+                                    a.x -= nx * pushSep * kbShareA;
+                                    a.y -= ny * pushSep * kbShareA;
+                                    if (a.nodes && a.nodes[0]) { a.nodes[0].x -= nx * pushSep * kbShareA; a.nodes[0].y -= ny * pushSep * kbShareA; }
+                                }
+                                if (!b.isMothership) {
+                                    b.x += nx * pushSep * kbShareB;
+                                    b.y += ny * pushSep * kbShareB;
+                                    if (b.nodes && b.nodes[0]) { b.nodes[0].x += nx * pushSep * kbShareB; b.nodes[0].y += ny * pushSep * kbShareB; }
+                                }
                             }
 
-                            if (typeof wA.applyAngularImpulse === 'function' && Math.abs(wwImp.dOmegaA) > 1e-4 && (!isDynA || Math.abs(wwImp.dOmegaA) >= 0.25)) {
+                            if (wA.isFlail) {
+                                _applyFlailHeadRecoil(wA, -nx * Math.max(220, effJn * 0.78), -ny * Math.max(220, effJn * 0.78));
+                            } else if (typeof wA.applyAngularImpulse === 'function' && Math.abs(wwImp.dOmegaA) >= 0.25) {
                                 wA.applyAngularImpulse(wwImp.dOmegaA, { isStatic: false });
                             } else if (isDynA) {
-                                _applyBladeDynamicRecoil(wA, hit.x, hit.y, -jxWW, -jyWW, 1.0);
+                                _applyBladeDynamicRecoil(wA, hit.x, hit.y, -jxWW, -jyWW, 1.35);
                             }
-                            if (typeof wB.applyAngularImpulse === 'function' && Math.abs(wwImp.dOmegaB) > 1e-4 && (!isDynB || Math.abs(wwImp.dOmegaB) >= 0.25)) {
+                            if (wB.isFlail) {
+                                _applyFlailHeadRecoil(wB, nx * Math.max(220, effJn * 0.78), ny * Math.max(220, effJn * 0.78));
+                            } else if (typeof wB.applyAngularImpulse === 'function' && Math.abs(wwImp.dOmegaB) >= 0.25) {
                                 wB.applyAngularImpulse(wwImp.dOmegaB, { isStatic: false });
                             } else if (isDynB) {
-                                _applyBladeDynamicRecoil(wB, hit.x, hit.y, jxWW, jyWW, 1.0);
+                                _applyBladeDynamicRecoil(wB, hit.x, hit.y, jxWW, jyWW, 1.35);
                             }
 
-                            if (!isDynA && typeof a.applyCollisionTorque === 'function') {
-                                a.applyCollisionTorque(hit.x, hit.y, -jxWW, -jyWW, 1.0, 'knockback');
+                            if (typeof a.applyCollisionTorque === 'function') {
+                                a.applyCollisionTorque(hit.x, hit.y, -jxWW * bodyKbA, -jyWW * bodyKbA, 1.0, 'knockback');
                             }
-                            if (!isDynB && typeof b.applyCollisionTorque === 'function') {
-                                b.applyCollisionTorque(hit.x, hit.y, jxWW, jyWW, 1.0, 'knockback');
+                            if (typeof b.applyCollisionTorque === 'function') {
+                                b.applyCollisionTorque(hit.x, hit.y, jxWW * bodyKbB, jyWW * bodyKbB, 1.0, 'knockback');
                             }
                             if (typeof a.applyFlipperCollisionTorque === 'function' && wA.attachedFlipper) {
-                                a.applyFlipperCollisionTorque(wA.attachedFlipper, hit.x, hit.y, -jxWW, -jyWW, 1.0);
+                                a.applyFlipperCollisionTorque(wA.attachedFlipper, hit.x, hit.y, -jxWW, -jyWW, 1.15);
                             }
                             if (typeof b.applyFlipperCollisionTorque === 'function' && wB.attachedFlipper) {
-                                b.applyFlipperCollisionTorque(wB.attachedFlipper, hit.x, hit.y, jxWW, jyWW, 1.0);
+                                b.applyFlipperCollisionTorque(wB.attachedFlipper, hit.x, hit.y, jxWW, jyWW, 1.15);
+                            }
+                        }
+
+                        // Clear metallic clash audio & steel sparks
+                        try {
+                            if (typeof sfx !== 'undefined' && sfx) {
+                                if (typeof sfx.playClashAt === 'function') sfx.playClashAt(hit.x, hit.y);
+                                else if (typeof sfx.playTuskClash === 'function') sfx.playTuskClash();
+                                else if (typeof sfx.playClash === 'function') sfx.playClash();
+                            }
+                        } catch (e) {}
+                        if (typeof particles !== 'undefined' && particles && typeof _spawnSpark === 'function') {
+                            const sparkCount = effJn >= 260 ? 8 : 5;
+                            for (let sk = 0; sk < sparkCount; sk++) {
+                                particles.push(_spawnSpark(hit.x, hit.y, (Math.random() - 0.5) * 180, (Math.random() - 0.5) * 180, sk % 2 === 0 ? '#fef08a' : '#e0f2fe'));
+                            }
+                        }
+                        {
+                            const wwFxType = (wA.isFlail && wB.isFlail) ? 'bash' : 'clash';
+                            const wwFxAng = (wwFxType === 'bash') ? Math.atan2(ny, nx) : (Math.atan2(ny, nx) + Math.PI * 0.5);
+                            const wwFxSpd = Math.max(effJn, tipSpdA, tipSpdB, 180);
+                            const wwFxBlow = Math.max(0.25, Math.min(1.0, effJn / 420));
+                            _spawnWeaponCombatFX(hit.x, hit.y, wwFxType, wwFxAng, wwFxSpd, wwFxBlow, null, false);
+                            const wwRelVx = cVelAh.vx - cVelBh.vx;
+                            const wwRelVy = cVelAh.vy - cVelBh.vy;
+                            const wwRelSpd = Math.sqrt(wwRelVx * wwRelVx + wwRelVy * wwRelVy);
+                            const wwGraze = _isWeaponGrazingContact(wwRelVx, wwRelVy, nx, ny, wwRelSpd);
+                            const wwSpdA = Math.max(tipSpdA, bodySpdA * 0.6, wwRelSpd);
+                            const wwSpdB = Math.max(tipSpdB, bodySpdB * 0.6, wwRelSpd);
+                            const kindA = _getWeaponSurfaceFXKind(wA, wwSpdA, wwGraze);
+                            const kindB = _getWeaponSurfaceFXKind(wB, wwSpdB, wwGraze);
+                            if (kindA === 2 || kindB === 2) {
+                                const useA = (kindA === 2 && (kindB !== 2 || wwSpdA >= wwSpdB));
+                                _emitSurfaceFXByKind(2, hit.x, hit.y, useA ? -nx : nx, useA ? -ny : ny, useA ? wwSpdA : wwSpdB, '#6b7280');
+                            }
+                            if (kindA === 1 || kindB === 1) {
+                                const useA = (kindA === 1 && (kindB !== 1 || wwSpdA >= wwSpdB));
+                                _emitSurfaceFXByKind(1, hit.x, hit.y, useA ? -nx : nx, useA ? -ny : ny, useA ? wwSpdA : wwSpdB, '#6b7280');
                             }
                         }
 
                         // Weapon-to-weapon clashes no longer deplete stamina or deal concussive daze to bearers
 
-                        // Mace / Flail excels at breaking opposing weapons
+                        // Weapon durability wear (Case B, reduced to 1/4): 1/4 * (1/8 dealt + 1/4 received * multOther)
+                        const gSpdWW = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+                        const minSpdWWA = (wA.clashSpeedMin !== undefined ? wA.clashSpeedMin : (wA.minStrikeSpeed || 70)) * gSpdWW;
+                        const maxSpdWWA = Math.max(minSpdWWA + 1, (wA.clashSpeedMax !== undefined ? wA.clashSpeedMax : (wA.hitSpeedMax || 520)) * gSpdWW);
+                        const minSpdWWB = (wB.clashSpeedMin !== undefined ? wB.clashSpeedMin : (wB.minStrikeSpeed || 70)) * gSpdWW;
+                        const maxSpdWWB = Math.max(minSpdWWB + 1, (wB.clashSpeedMax !== undefined ? wB.clashSpeedMax : (wB.hitSpeedMax || 520)) * gSpdWW);
+                        const sWWA = _computeBlowStrength(Math.max(Math.max(0, wwImp.closingVn), tipSpdA + bodySpdA * 0.5), minSpdWWA, maxSpdWWA);
+                        const sWWB = _computeBlowStrength(Math.max(Math.max(0, wwImp.closingVn), tipSpdB + bodySpdB * 0.5), minSpdWWB, maxSpdWWB);
+                        const multWWA = (typeof wA.weaponDamageMult === 'number' && Number.isFinite(wA.weaponDamageMult)) ? wA.weaponDamageMult : 1.0;
+                        const multWWB = (typeof wB.weaponDamageMult === 'number' && Number.isFinite(wB.weaponDamageMult)) ? wB.weaponDamageMult : 1.0;
+                        const aiMultWWA = (a && !a.isPlayer) ? (wA.isFlail ? 0.50 : (wA.isAxe ? 0.70 : 1.0)) : 1.0;
+                        const aiMultWWB = (b && !b.isPlayer) ? (wB.isFlail ? 0.50 : (wB.isAxe ? 0.70 : 1.0)) : 1.0;
+                        const dealtWWA = _getWeaponMaxArmorDamage(wA, 'clash') * sWWA * aiMultWWA;
+                        const dealtWWB = _getWeaponMaxArmorDamage(wB, 'clash') * sWWB * aiMultWWB;
+                        if (canClipPair && !bladeVsBladeClip) {
+                            // Sword/axe blade-on-blade clip-through scaled by velocity (50%) and damage (50%); never against maces
+                            const clipStrA = _clamp01(sWWA * 0.50 + _clamp01(dealtWWA / 40.0) * 0.50);
+                            const clipStrB = _clamp01(sWWB * 0.50 + _clamp01(dealtWWB / 40.0) * 0.50);
+                            if (clipStrA >= 0.25) _enterBladeSlice(wA, b, _clashSliceSegsScratch, 1, clipStrA, hit.x, hit.y, null, -1);
+                            if (clipStrB >= 0.25) _enterBladeSlice(wB, a, _clashSliceSegsScratch, 1, clipStrB, hit.x, hit.y, null, -1);
+                        }
                         if (typeof wA.applyDurabilityDamage === 'function') {
-                            wA.applyDurabilityDamage(10 * (wB.weaponBreakMult || 0.8) * (forceB / totalForce) * 1.6);
+                            wA.applyDurabilityDamage((dealtWWA * 0.125 + dealtWWB * 0.25 * multWWB) * 0.25);
                         }
                         if (typeof wB.applyDurabilityDamage === 'function') {
-                            wB.applyDurabilityDamage(10 * (wA.weaponBreakMult || 0.8) * (forceA / totalForce) * 1.6);
+                            wB.applyDurabilityDamage((dealtWWB * 0.125 + dealtWWA * 0.25 * multWWA) * 0.25);
                         }
 
                         if (typeof GameEvents !== 'undefined') {
@@ -3750,6 +4329,10 @@ function resolveWeaponCombatCollisions(alive, count) {
                     continue;
                 }
 
+                if (!victim.isSquid && typeof weapon.isShieldBlockLocked === 'function' && weapon.isShieldBlockLocked(victim)) {
+                    continue;
+                }
+
                 if (typeof weapon.canHitTarget === 'function' && !weapon.canHitTarget(victim, 0.28)) {
                     if (!_trySwordSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, nodes, hitSegIndex, wLine, weapon)) {
                         _applyWeaponSolidDeflection(attacker, victim, primaryHitX, primaryHitY, nodes[hitSegIndex], wLine, weapon, 0.45);
@@ -3786,7 +4369,9 @@ function resolveWeaponCombatCollisions(alive, count) {
 
                 // Passive fast lunge / held trident or javelin jab collision (deals solid knockback + moderate jab damage)
                 if (canDealJabDamage) {
-                    _applyWeaponSolidDeflection(attacker, victim, primaryHitX, primaryHitY, nodes[hitSegIndex], wLine, weapon, 1.0);
+                    if (!_trySwordSliceDeflectionBypass(attacker, victim, primaryHitX, primaryHitY, nodes, hitSegIndex, wLine, weapon)) {
+                        _applyWeaponSolidDeflection(attacker, victim, primaryHitX, primaryHitY, nodes[hitSegIndex], wLine, weapon, 1.0);
+                    }
                     // Battle axe cannot deal damage on a straight-on poke/lunge — must be a sideways edge swing
                     if (weapon.isAxe && !_isAxeSidewaysHit(attacker, victim, weapon, wLine, 85)) {
                         continue;
@@ -3795,26 +4380,41 @@ function resolveWeaponCombatCollisions(alive, count) {
                         victim.recordCounterHitLock(attacker, counterBufSecW);
                     }
                     const massFavor = weapon.combatMassFavor || 1.0;
-                    const jabDmg = (weapon.stabBaseDamage || weapon.baseDamage || 30) * 0.42 * Math.min(1.3, effectiveSpd / 320) * massFavor;
+                    const jabDmg = (weapon.stabBaseDamage || weapon.baseDamage || 30) * 0.42 * Math.min(1.3, effectiveSpd / 320) * massFavor * (weapon.isAxe && attacker && !attacker.isPlayer ? 0.70 : 1.0);
                     let jabArmorHit = false;
+                    let jabDealt = 0;
                     if (victim.isSquid && typeof killSquidWithTusk === 'function') {
                         killSquidWithTusk(victim, attacker);
                     } else if (typeof victim.applySegmentDamage === 'function') {
                         let effJabDmg = jabDmg;
                         if (_getSegmentArmorHp(victim, hitSegIndex) > 0) {
-                            const jabARes = _applyArmorHitDamage(victim, hitSegIndex, jabDmg, weapon.armorBreakMult || 0.80, weapon.armorDamageMult || 0.55);
+                            const jabARes = _applyArmorHitDamage(victim, hitSegIndex, jabDmg, (typeof weapon.armorBreakMult === 'number' ? weapon.armorBreakMult : 1.0), weapon.armorDamageMult || 0.70);
                             jabArmorHit = jabARes.hit;
+                            jabDealt += jabARes.absorbed;
                             effJabDmg = jabARes.overflow;
-                        }
-                        if (typeof weapon.applyDurabilityDamage === 'function') {
-                            weapon.applyDurabilityDamage(Math.max(1.5, jabDmg * 0.08));
                         }
                         if (effJabDmg > 0) {
                             const res = victim.applySegmentDamage(hitSegIndex, effJabDmg);
+                            jabDealt += effJabDmg;
                             if (res && res.depleted && !victim.isDead) {
                                 _severDepletedSegmentNoFx(attacker, victim, hitSegIndex, wLine.dirX, wLine.dirY);
                             }
                         }
+                        if (jabDealt > 0 && typeof weapon.applyDurabilityDamage === 'function') {
+                            weapon.applyDurabilityDamage(jabDealt * 0.125);
+                        }
+                    }
+                    if (jabDealt > 0) {
+                        _applyWeaponHitstop(victim);
+                    }
+                    if (weapon.isFlail) {
+                        _dampFlailHeadMomentum(weapon, jabArmorHit ? 0.32 : 0.45);
+                    } else if (weapon.isAxe) {
+                        _dampAxeSwingMomentum(weapon, attacker, jabArmorHit ? 0.66 : 0.725);
+                    }
+                    if (jabArmorHit) {
+                        const jabGraze = weapon.isFlail ? (effectiveSpd < 120 * gSpeedWBuf) : false;
+                        _spawnWeaponSurfaceFX(weapon, primaryHitX, primaryHitY, -wLine.dirX, -wLine.dirY, effectiveSpd, '#94a3b8', jabGraze);
                     }
                     if (typeof victim.triggerReflexBlink === 'function') victim.triggerReflexBlink(0.18);
                     if (typeof GameEvents !== 'undefined') {
@@ -3873,7 +4473,7 @@ function resolveWeaponCombatCollisions(alive, count) {
                 const shieldBypassed = Boolean(victimActiveShield && !shieldBlocked);
 
                 // Milestone 6: 120 ms Shield Parry — zero stamina/HP damage to defender, 80% force reflected back to attacker
-                if (shieldBlocked && victimActiveShield && (typeof victimActiveShield.isParryActive === 'function' ? victimActiveShield.isParryActive() : ((victimActiveShield.parryTimer || 0) > 0))) {
+                if (shieldBlocked && victimActiveShield && Boolean(victim.isShieldRaised) && (typeof victimActiveShield.isParryActive === 'function' ? victimActiveShield.isParryActive() : ((victimActiveShield.parryTimer || 0) > 0))) {
                     const pKbEst = (145 + Math.min(340, effectiveSpd * 0.45)) * (weapon.knockbackMult || 1.0) * massFavor;
                     const pDx = attacker.x - victim.x;
                     const pDy = attacker.y - victim.y;
@@ -3951,36 +4551,78 @@ function resolveWeaponCombatCollisions(alive, count) {
 
                 if (weapon.isSword) {
                     if (shieldBlocked || hasArmor) {
-                        // Shield blocks and armor clumps route through existing mitigation/deflection pipelines
-                        const slashMinDmgS = (weapon.slashDmgMin !== undefined) ? weapon.slashDmgMin : (weapon.slashBaseDamage || 30);
-                        const slashMaxDmgS = (weapon.slashDmgMax !== undefined) ? weapon.slashDmgMax : (weapon.slashMaxDamage || 70);
-                        const slashMinSpdS = (weapon.slashSpeedMin !== undefined ? weapon.slashSpeedMin : 110) * gSpeedW;
-                        const slashMaxSpdS = Math.max(slashMinSpdS + 1, (weapon.slashSpeedMax !== undefined ? weapon.slashSpeedMax : 680) * gSpeedW);
-                        blowStrength = _computeBlowStrength(Math.max(vEffSlash, effectiveSpd), slashMinSpdS, slashMaxSpdS);
-                        let dmg = (slashMinDmgS + (slashMaxDmgS - slashMinDmgS) * blowStrength) * massFavor;
+                        // Swords can stab (0-100), slice (0-40), or clash (0-20) armored segments and shields
+                        const _profSWP = (typeof Narwhal !== 'undefined' && Narwhal.TUSK_WEAPON_PROFILE) ? Narwhal.TUSK_WEAPON_PROFILE : null;
+                        const sliceThreshBaseP = (typeof sliceSpeedThresholdSetting !== 'undefined' ? sliceSpeedThresholdSetting : 220) * gSpeedW;
+                        const stabImpaleThreshP = Math.max(sliceThreshBaseP * 0.85, (weapon.impaleSpeedThreshold || (_profSWP ? _profSWP.impaleSpeedThreshold : 190)) * gSpeedW);
+                        const isSwordRotWhipP = Math.abs(weapon.swingAngVel || 0) >= 2.7 || Math.abs(attacker.angularVelocity || 0) >= 2.7;
+                        const vSliceMinP = (weapon.sliceMinSpeed !== undefined ? weapon.sliceMinSpeed : 110) * gSpeedW;
+                        const isDirectStabP = Boolean(
+                            weapon.canImpale
+                            && strikeAngleW >= minAngleRadW
+                            && absDot <= 0.55
+                            && !isSwordRotWhipP
+                            && ((vEffStab >= stabImpaleThreshP && vEffStab >= vEffSlash) || (attacker.isDashing && vEffStab >= vEffSlash))
+                        );
+                        let swordSubKind = 'clash';
+                        let rawDmg = 0;
+                        if (isDirectStabP) {
+                            const stabMinSpdP = (weapon.stabSpeedMin !== undefined ? weapon.stabSpeedMin : stabImpaleThreshP) * gSpeedW;
+                            const stabMaxSpdP = Math.max(stabMinSpdP + 1, (weapon.stabSpeedMax !== undefined ? weapon.stabSpeedMax : 680) * gSpeedW);
+                            const stabMinDmgP = (weapon.stabDmgMin !== undefined) ? weapon.stabDmgMin : 50;
+                            const stabMaxDmgP = (weapon.stabDmgMax !== undefined) ? weapon.stabDmgMax : 150;
+                            blowStrength = _computeBlowStrength(vEffStab, stabMinSpdP, stabMaxSpdP);
+                            rawDmg = stabMinDmgP + (stabMaxDmgP - stabMinDmgP) * blowStrength;
+                            swordSubKind = 'stab';
+                        } else if (strikeAngleW >= minAngleRadW && vEffSlash >= vSliceMinP) {
+                            const slashMinSpdS = (weapon.slashSpeedMin !== undefined ? weapon.slashSpeedMin : vSliceMinP) * gSpeedW;
+                            const slashMaxSpdS = Math.max(slashMinSpdS + 1, (weapon.slashSpeedMax !== undefined ? weapon.slashSpeedMax : 680) * gSpeedW);
+                            const sSliceP = _computeBlowStrength(vEffSlash, slashMinSpdS, slashMaxSpdS);
+                            const minSliceStrP = (weapon.sliceMinStrength !== undefined) ? weapon.sliceMinStrength : 0.0;
+                            if (sSliceP >= minSliceStrP) {
+                                const slashMinDmgP = (weapon.slashDmgMin !== undefined) ? weapon.slashDmgMin : 30;
+                                const slashMaxDmgP = (weapon.slashDmgMax !== undefined) ? weapon.slashDmgMax : 70;
+                                blowStrength = sSliceP;
+                                rawDmg = slashMinDmgP + (slashMaxDmgP - slashMinDmgP) * blowStrength;
+                                swordSubKind = 'slash';
+                            } else {
+                                const clashMinSpdP = (weapon.clashSpeedMin !== undefined ? weapon.clashSpeedMin : 70) * gSpeedW;
+                                const clashMaxSpdP = Math.max(clashMinSpdP + 1, (weapon.clashSpeedMax !== undefined ? weapon.clashSpeedMax : 520) * gSpeedW);
+                                const clashMinDmgP = (weapon.clashDmgMin !== undefined) ? weapon.clashDmgMin : 20;
+                                const clashMaxDmgP = (weapon.clashDmgMax !== undefined) ? weapon.clashDmgMax : 50;
+                                blowStrength = _computeBlowStrength(vEffClash, clashMinSpdP, clashMaxSpdP);
+                                rawDmg = clashMinDmgP + (clashMaxDmgP - clashMinDmgP) * blowStrength;
+                                swordSubKind = 'clash';
+                            }
+                        } else {
+                            const clashMinSpdP = (weapon.clashSpeedMin !== undefined ? weapon.clashSpeedMin : 70) * gSpeedW;
+                            const clashMaxSpdP = Math.max(clashMinSpdP + 1, (weapon.clashSpeedMax !== undefined ? weapon.clashSpeedMax : 520) * gSpeedW);
+                            const clashMinDmgP = (weapon.clashDmgMin !== undefined) ? weapon.clashDmgMin : 20;
+                            const clashMaxDmgP = (weapon.clashDmgMax !== undefined) ? weapon.clashDmgMax : 50;
+                            blowStrength = _computeBlowStrength(vEffClash, clashMinSpdP, clashMaxSpdP);
+                            rawDmg = clashMinDmgP + (clashMaxDmgP - clashMinDmgP) * blowStrength;
+                            swordSubKind = 'clash';
+                        }
                         if (shieldBlocked) {
-                            dmg *= (weapon.shieldDamageMult || 0.50);
-                            if (victim.heldShield && typeof victim.heldShield.applyDurabilityDamage === 'function') {
-                                victim.heldShield.applyDurabilityDamage(Math.max(4, dmg * (weapon.shieldBreakMult || 0.45)));
-                            }
-                            if (typeof weapon.applyDurabilityDamage === 'function') {
-                                weapon.applyDurabilityDamage(Math.max(1.5, dmg * 0.08));
-                            }
+                            const shieldDmg = rawDmg * (weapon.shieldDamageMult || 0.70);
+                            const sRes = _applyShieldDurabilityHit(victim.heldShield, shieldDmg);
+                            damageDealt += sRes.absorbed;
                             strikeKind = 'shield_blocked';
-                            if (typeof victim.applySegmentDamage === 'function' && dmg > 0 && (!victim.heldShield || victim.heldShield.isBroken)) {
-                                const res = victim.applySegmentDamage(hitSegIndex, dmg);
-                                damageDealt += dmg;
+                            enteredSlice = _enterBladeSlice(weapon, victim, _shieldSliceSegsScratch, 1, blowStrength, primaryHitX, primaryHitY, null, -1);
+                            if (sRes.overflow > 0 && typeof victim.applySegmentDamage === 'function') {
+                                const res = victim.applySegmentDamage(hitSegIndex, sRes.overflow);
+                                damageDealt += sRes.overflow;
                                 if (res && res.depleted) earliestDepletedIdx = hitSegIndex;
                             }
                         } else {
-                            // Milestone 7: Armor blocks sword impale instant-kills and absorbs damage (sword = low/resistant mult)
-                            const aResS = _applyArmorHitDamage(victim, hitSegIndex, dmg, weapon.armorBreakMult || 0.45, weapon.armorDamageMult || 0.55);
+                            // Armor blocks sword impale instant-kills; applies 70% of normal damage
+                            const aResS = _applyArmorHitDamage(victim, hitSegIndex, rawDmg, 1.0, weapon.armorDamageMult || 0.70);
                             hitArmorAbsorbed = aResS.hit;
                             damageDealt += aResS.absorbed;
-                            if (typeof weapon.applyDurabilityDamage === 'function') {
-                                weapon.applyDurabilityDamage(Math.max(2.0, dmg * 0.12));
-                            }
-                            strikeKind = 'armor_hit';
+                            strikeKind = swordSubKind === 'stab' ? 'sword_stab_armor' : (swordSubKind === 'clash' ? 'sword_clash_armor' : 'armor_hit');
+                            // Allow sword clip-through on struck armored segment (damage stays gated by canHitTarget)
+                            _sliceSegsScratch[0] = hitSegIndex;
+                            enteredSlice = _enterBladeSlice(weapon, victim, _sliceSegsScratch, 1, blowStrength, primaryHitX, primaryHitY, nodes, hitSegIndex);
                             if (aResS.overflow > 0 && typeof victim.applySegmentDamage === 'function') {
                                 const res = victim.applySegmentDamage(hitSegIndex, aResS.overflow);
                                 damageDealt += aResS.overflow;
@@ -4132,31 +4774,28 @@ function resolveWeaponCombatCollisions(alive, count) {
                         const axeMinDmg = (weapon.slashDmgMin !== undefined) ? weapon.slashDmgMin : 40;
                         const axeMaxDmg = (weapon.slashDmgMax !== undefined) ? weapon.slashDmgMax : 150;
                         blowStrength = _computeBlowStrength(vEffSlash, axeMinSpd, axeMaxSpd);
-                        let dmg = axeMinDmg + (axeMaxDmg - axeMinDmg) * blowStrength;
+                        let dmg = (axeMinDmg + (axeMaxDmg - axeMinDmg) * blowStrength) * (attacker && !attacker.isPlayer ? 0.70 : 1.0);
                         if (shieldBlocked) {
-                            dmg = dmg * massFavor * (weapon.shieldDamageMult || 0.85);
-                            if (victim.heldShield && typeof victim.heldShield.applyDurabilityDamage === 'function') {
-                                victim.heldShield.applyDurabilityDamage(Math.max(6, dmg * (weapon.shieldBreakMult || 1.10)));
-                            }
-                            if (typeof weapon.applyDurabilityDamage === 'function') {
-                                weapon.applyDurabilityDamage(Math.max(1.5, dmg * 0.06));
-                            }
+                            // Axe strike against shield: 80% of normal damage
+                            const shieldDmg = dmg * (weapon.shieldDamageMult || 0.80);
+                            const sRes = _applyShieldDurabilityHit(victim.heldShield, shieldDmg);
+                            damageDealt += sRes.absorbed;
                             strikeKind = 'axe_shield_bash';
-                            if (typeof victim.applySegmentDamage === 'function' && (!victim.heldShield || victim.heldShield.isBroken)) {
-                                const res = victim.applySegmentDamage(hitSegIndex, dmg);
-                                damageDealt += dmg;
+                            enteredSlice = _enterBladeSlice(weapon, victim, _shieldSliceSegsScratch, 1, blowStrength, primaryHitX, primaryHitY, null, -1);
+                            if (sRes.overflow > 0 && typeof victim.applySegmentDamage === 'function') {
+                                const res = victim.applySegmentDamage(hitSegIndex, sRes.overflow);
+                                damageDealt += sRes.overflow;
                                 if (res && res.depleted) earliestDepletedIdx = hitSegIndex;
                             }
                         } else if (hasArmor) {
-                            // Milestone 7: Axe deals moderate armor damage
-                            const axeRawDmg = dmg * massFavor;
-                            const aResA = _applyArmorHitDamage(victim, hitSegIndex, axeRawDmg, weapon.armorBreakMult || 1.15, weapon.armorDamageMult || 0.90);
+                            // Axe strike against armor: 80% of normal damage
+                            const aResA = _applyArmorHitDamage(victim, hitSegIndex, dmg, 1.0, weapon.armorDamageMult || 0.80);
                             hitArmorAbsorbed = aResA.hit;
                             damageDealt += aResA.absorbed;
-                            if (typeof weapon.applyDurabilityDamage === 'function') {
-                                weapon.applyDurabilityDamage(Math.max(2.0, axeRawDmg * 0.08));
-                            }
                             strikeKind = 'axe_armor_bash';
+                            // Allow axe clip-through on struck armored segment (damage stays gated by canHitTarget)
+                            _sliceSegsScratch[0] = hitSegIndex;
+                            enteredSlice = _enterBladeSlice(weapon, victim, _sliceSegsScratch, 1, blowStrength, primaryHitX, primaryHitY, nodes, hitSegIndex);
                             if (aResA.overflow > 0 && typeof victim.applySegmentDamage === 'function') {
                                 const res = victim.applySegmentDamage(hitSegIndex, aResA.overflow);
                                 damageDealt += aResA.overflow;
@@ -4242,35 +4881,29 @@ function resolveWeaponCombatCollisions(alive, count) {
                     const headSpd = (weapon.chain && typeof weapon.chain.getHeadSpeed === 'function')
                         ? weapon.chain.getHeadSpeed()
                         : (weapon.tipSpeed || effectiveSpd);
-                    const maceMinSpd = (weapon.hitSpeedMin !== undefined ? weapon.hitSpeedMin : 95) * gSpeedW;
-                    const maceMaxSpd = Math.max(maceMinSpd + 1, (weapon.hitSpeedMax !== undefined ? weapon.hitSpeedMax : 680) * gSpeedW);
+                    const maceMinSpd = (weapon.hitSpeedMin !== undefined ? weapon.hitSpeedMin : 123.5) * gSpeedW;
+                    const maceMaxSpd = Math.max(maceMinSpd + 1, (weapon.hitSpeedMax !== undefined ? weapon.hitSpeedMax : 884) * gSpeedW);
                     const maceMinDmg = (weapon.hitDmgMin !== undefined) ? weapon.hitDmgMin : 30;
                     const maceMaxDmg = (weapon.hitDmgMax !== undefined) ? weapon.hitDmgMax : 200;
                     const secMult = (weapon.secondaryMult !== undefined) ? weapon.secondaryMult : (1 / 3);
                     blowStrength = _computeBlowStrength(headSpd, maceMinSpd, maceMaxSpd);
-                    let unitDmg = maceMinDmg + (maceMaxDmg - maceMinDmg) * blowStrength;
+                    let unitDmg = (maceMinDmg + (maceMaxDmg - maceMinDmg) * blowStrength) * (attacker && !attacker.isPlayer ? 0.50 : 1.0);
                     if (shieldBlocked && victim.heldShield) {
-                        if (typeof victim.heldShield.applyDurabilityDamage === 'function') {
-                            victim.heldShield.applyDurabilityDamage(Math.max(10, unitDmg * massFavor * (weapon.shieldBreakMult || 2.35)));
-                        }
-                        unitDmg *= 0.65;
+                        // Mace strike against shield: 80% of normal damage
+                        const shieldDmg = unitDmg * (weapon.shieldDamageMult || 0.80);
+                        const sRes = _applyShieldDurabilityHit(victim.heldShield, shieldDmg);
+                        damageDealt += sRes.absorbed;
+                        unitDmg = sRes.overflow;
                     } else if (hasArmor) {
-                        // Milestone 7: Mace / Flail deals highest armor vulnerability damage
-                        const maceRawDmg = unitDmg * massFavor;
-                        const aResM = _applyArmorHitDamage(victim, hitSegIndex, maceRawDmg, weapon.armorBreakMult || 2.15, weapon.armorDamageMult || 1.65);
+                        // Mace strike against armor: 80% of normal damage
+                        const aResM = _applyArmorHitDamage(victim, hitSegIndex, unitDmg, 1.0, weapon.armorDamageMult || 0.80);
                         hitArmorAbsorbed = aResM.hit;
                         damageDealt += aResM.absorbed;
                         unitDmg = aResM.overflow;
                     }
-                    if (typeof weapon.applyDurabilityDamage === 'function') {
-                        weapon.applyDurabilityDamage(Math.max(1.0, (maceMinDmg + (maceMaxDmg - maceMinDmg) * blowStrength) * 0.04));
-                    }
-                    if (victim.heldWeapon && typeof victim.heldWeapon.applyDurabilityDamage === 'function') {
-                        victim.heldWeapon.applyDurabilityDamage((maceMinDmg + (maceMaxDmg - maceMinDmg) * blowStrength) * massFavor * (weapon.weaponBreakMult || 2.25) * 0.45);
-                    }
 
                     // Multi-segment distribution (up to 3 segments): primary = full, up to 2 adjacent = 1/3 each
-                    if (typeof victim.applySegmentDamage === 'function' && unitDmg > 0 && !(shieldBlocked && victim.heldShield && !victim.heldShield.isBroken)) {
+                    if (typeof victim.applySegmentDamage === 'function' && unitDmg > 0) {
                         const pRes = victim.applySegmentDamage(hitSegIndex, unitDmg);
                         damageDealt += unitDmg;
                         if (pRes && pRes.depleted && (earliestDepletedIdx === -1 || hitSegIndex < earliestDepletedIdx)) {
@@ -4288,6 +4921,11 @@ function resolveWeaponCombatCollisions(alive, count) {
                             }
                         }
                     }
+                }
+
+                // Weapon durability wear (Case A): 1/8 of damage dealt on body, armor, or shield hits
+                if (damageDealt > 0 && typeof weapon.applyDurabilityDamage === 'function') {
+                    weapon.applyDurabilityDamage(damageDealt * 0.125);
                 }
 
                 // Milestone 6: Taking hits on raised shields no longer depletes stamina
@@ -4322,7 +4960,13 @@ function resolveWeaponCombatCollisions(alive, count) {
                 }
                 const isDynBladeHit = Boolean(weapon.isSword || weapon.isAxe);
                 if (weapon.isFlail) {
-                    // Only the spiked ball receives recoil knockback on mace-vs-whale strikes — never the wielder
+                    // Shield clip-through overrides default mace penalty (70% raised / 35% unraised, non-stacking)
+                    if (shieldBlocked) {
+                        _applyShieldClipPenalty(weapon, attacker, victimActiveShield, victim);
+                    } else {
+                        const retainFrac = hasArmor ? 0.26 : 0.38;
+                        _dampFlailHeadMomentum(weapon, retainFrac);
+                    }
                     const headMass = (weapon.chain && weapon.chain.headBody && weapon.chain.headBody.mass > 0.1)
                         ? weapon.chain.headBody.mass : Math.max(0.5, weapon.effectiveMass || weapon.baseMass || 2.85);
                     const baseRecoil = shieldBlocked ? 0.52 : (hasArmor ? 0.42 : 0.30);
@@ -4330,6 +4974,13 @@ function resolveWeaponCombatCollisions(alive, count) {
                     const headRecoilMag = kbMag * recoilRatio;
                     _applyFlailHeadRecoil(weapon, -kbNx * headRecoilMag, -kbNy * headRecoilMag);
                 } else if (isDynBladeHit) {
+                    // Shield clip-through overrides default axe penalty (70% raised / 35% unraised, non-stacking)
+                    if (shieldBlocked) {
+                        _applyShieldClipPenalty(weapon, attacker, victimActiveShield, victim);
+                    } else if (weapon.isAxe && (enteredSlice || hasArmor)) {
+                        const retainAxe = hasArmor ? 0.63 : 0.69;
+                        _dampAxeSwingMomentum(weapon, attacker, retainAxe);
+                    }
                     // Only the Sword/Axe blade & holding flipper receive dynamic proportional recoil — never the wielder torso
                     const wMass = Math.max(0.35, weapon.effectiveMass || weapon.baseMass || 1.0);
                     const baseRecoil = shieldBlocked ? 0.52 : (hasArmor ? 0.42 : (enteredSlice ? 0.12 : 0.30));
@@ -4379,40 +5030,49 @@ function resolveWeaponCombatCollisions(alive, count) {
                         }
                     }
                 }
-                // Milestone 7: Strict Concussive Daze Gating
-                // - Hits landing on shields or held weapons deal NO daze to the bearer
-                // - ONLY hits landing on armor or the upper body / head deal daze
-                const allowDazeTarget = Boolean(!shieldBlocked && (hitArmorAbsorbed || _isUpperBodyOrHeadSegment(victim, hitSegIndex)));
+                // Concussive daze applies ONLY when hitting the head (segment 0) and not blocked by a shield
+                const allowDazeTarget = Boolean(!shieldBlocked && hitSegIndex === 0);
                 if (strikeKind !== 'axe_straight_on_no_dmg' && allowDazeTarget) {
                     const rawDaze = Math.min(90, 18 * (weapon.concussiveMult || 1.0));
                     if (typeof victim.addDazeHit === 'function') victim.addDazeHit(rawDaze);
                     else if (typeof victim.addDaze === 'function') victim.addDaze(rawDaze * 0.80);
                 }
+                if (strikeKind !== 'axe_straight_on_no_dmg' && damageDealt > 0) {
+                    _applyWeaponHitstop(victim);
+                }
                 if (typeof victim.triggerReflexBlink === 'function') {
                     victim.triggerReflexBlink(0.22);
                 }
 
-                if ((weapon.isSword || weapon.isAxe) && (enteredSlice || strikeKind === 'sword_slash' || strikeKind === 'axe_slice')) {
-                    const fnSliceFX = (typeof globalThis !== 'undefined' && typeof globalThis.spawnTuskClashStrikeFX === 'function')
-                        ? globalThis.spawnTuskClashStrikeFX
-                        : (typeof window !== 'undefined' && typeof window.spawnTuskClashStrikeFX === 'function'
-                            ? window.spawnTuskClashStrikeFX
-                            : (typeof spawnTuskClashStrikeFX === 'function' ? spawnTuskClashStrikeFX : null));
-                    if (fnSliceFX) {
+                {
+                    let wFxType = null;
+                    if (strikeKind === 'sword_slash' || strikeKind === 'armor_hit' || strikeKind === 'axe_slice' || strikeKind === 'axe_armor_bash' || strikeKind === 'axe_shield_bash') {
+                        wFxType = 'slice';
+                    } else if (strikeKind === 'sword_stab' || strikeKind === 'sword_stab_armor' || strikeKind === 'flail_aoe_crush' || strikeKind === 'flail_shield_bypass' || strikeKind === 'flail_shield_crush') {
+                        wFxType = 'bash';
+                    } else if (strikeKind === 'sword_clash' || strikeKind === 'sword_clash_armor' || strikeKind === 'shield_blocked' || strikeKind === 'axe_straight_on_no_dmg') {
+                        wFxType = 'clash';
+                    }
+                    if (wFxType) {
                         const hitNodeW = nodes[hitSegIndex];
-                        const fxAng = Math.atan2((hitNodeW ? hitNodeW.y : primaryHitY) - attacker.y, (hitNodeW ? hitNodeW.x : primaryHitX) - attacker.x) + Math.PI * 0.5;
-                        const pwrScale = Math.max(0.42, Math.min(1.0, 0.42 + 0.58 * Math.max(0, Math.min(1, blowStrength || 0))));
-                        const variantRoll = Math.floor(Math.random() * 3);
-                        const segCol = (hitNodeW && hitNodeW.color) ? hitNodeW.color : (victim.color || null);
-                        fnSliceFX(primaryHitX, primaryHitY, fxAng, Math.max(vEffSlash, effectiveSpd), {
-                            fxType: 'slice',
-                            variant: variantRoll,
-                            powerScale: pwrScale,
-                            alphaScale: 0.85,
-                            tintColor: segCol,
-                            tintStrength: segCol ? 0.25 : 0.0,
-                            isSegmentCutFX: true
-                        });
+                        const baseFxAng = Math.atan2((hitNodeW ? hitNodeW.y : primaryHitY) - attacker.y, (hitNodeW ? hitNodeW.x : primaryHitX) - attacker.x);
+                        const fxAng = (wFxType === 'bash') ? baseFxAng : (baseFxAng + Math.PI * 0.5);
+                        const fxSpd = (wFxType === 'bash') ? Math.max(vEffStab, effectiveSpd) : Math.max(vEffSlash, effectiveSpd);
+                        const isSegCut = !shieldBlocked;
+                        const segCol = shieldBlocked ? null : (hitArmorAbsorbed ? 0x94a3b8 : ((hitNodeW && hitNodeW.color) ? hitNodeW.color : (victim.color || null)));
+                        _spawnWeaponCombatFX(primaryHitX, primaryHitY, wFxType, fxAng, fxSpd, blowStrength, segCol, isSegCut);
+                    }
+                    if (shieldBlocked || hasArmor || hitArmorAbsorbed) {
+                        let surfGraze = false;
+                        if (weapon.isFlail) {
+                            const hb = (weapon.chain && weapon.chain.headBody && weapon.chain.headBody.velocity) ? weapon.chain.headBody.velocity : null;
+                            const hVx = (hb ? hb.x : wepCV.vx) - (victim.vx || 0);
+                            const hVy = (hb ? hb.y : wepCV.vy) - (victim.vy || 0);
+                            surfGraze = _isWeaponGrazingContact(hVx, hVy, kbNx, kbNy, effectiveSpd);
+                        }
+                        const surfSpd = weapon.isFlail ? Math.max(effectiveSpd, (weapon.chain && typeof weapon.chain.getHeadSpeed === 'function') ? weapon.chain.getHeadSpeed() : 0) : Math.max(vEffSlash, effectiveSpd);
+                        const surfCol = shieldBlocked ? '#6b7280' : '#94a3b8';
+                        _spawnWeaponSurfaceFX(weapon, primaryHitX, primaryHitY, -kbNx, -kbNy, surfSpd, surfCol, surfGraze);
                     }
                 }
 

@@ -389,6 +389,18 @@ class Narwhal {
             offsetY: 0,
             maxSlack: 48
         };
+        // Tusk slice clip-through state (mirrors WeaponItem's sword slice tracking, zero per-frame allocations)
+        this.tuskSliceClipMin = 1 / 6;
+        this.tuskSliceClipMax = 1 / 2;
+        this.activeTuskSliceTarget = null;
+        this.activeTuskSliceSegments = [];
+        this.tuskSliceClipFraction = 0;
+        this.tuskSliceTimer = 0;
+        this.tuskSliceDuration = 0;
+        this.tuskSliceEntryX = 0;
+        this.tuskSliceEntryY = 0;
+        this.tuskSliceNormalX = 0;
+        this.tuskSliceNormalY = 0;
         // Pre-allocated zero-allocation debounce ring buffers for tusk-to-segment (32 slots) and parry pairs (4 slots)
         this._tuskSegHitVictim = [
             null, null, null, null, null, null, null, null,
@@ -904,7 +916,7 @@ class Narwhal {
             : 6.0;
     }
 
-    dropFlipperItem(side, impX = 0, impY = 0) {
+    dropFlipperItem(side, impX, impY) {
         if (side !== 'left' && side !== 'right') return null;
         const item = this.getFlipperItem(side);
         if (!item) return null;
@@ -1213,10 +1225,10 @@ class Narwhal {
 
         // Auto-drop only the severed flipper's equipment/item
         if (leftSevered && this.leftFlipperItem) {
-            this.dropFlipperItem('left', (this.vx || 0) * 0.4, (this.vy || 0) * 0.4);
+            this.dropFlipperItem('left');
         }
         if (rightSevered && this.rightFlipperItem) {
-            this.dropFlipperItem('right', (this.vx || 0) * 0.4, (this.vy || 0) * 0.4);
+            this.dropFlipperItem('right');
         }
 
         const weaponSlot = this.getEquippedWeaponSlot();
@@ -1226,6 +1238,10 @@ class Narwhal {
         const _isMeleeCapable = _isMeleeCapableItem;
         const leftWepItem = (!leftSevered && _isMeleeCapable(this.leftFlipperItem)) ? this.leftFlipperItem : null;
         const rightWepItem = (!rightSevered && _isMeleeCapable(this.rightFlipperItem)) ? this.rightFlipperItem : null;
+        const _lShdCand = (shieldSlot === 'left') ? (this.leftFlipperItem || this.heldShield) : null;
+        const _rShdCand = (shieldSlot === 'right') ? (this.rightFlipperItem || this.heldShield) : null;
+        const leftShieldItem = (!leftSevered && _lShdCand && !_lShdCand.isBroken && !_lShdCand.isDead) ? _lShdCand : null;
+        const rightShieldItem = (!rightSevered && _rShdCand && !_rShdCand.isBroken && !_rShdCand.isDead) ? _rShdCand : null;
         const leftHasExplicitFlag = (this.isLeftWeaponActive !== undefined);
         const rightHasExplicitFlag = (this.isRightWeaponActive !== undefined);
         const leftWeaponActiveNow = Boolean(this.isWeaponActive && !this.isShieldRaised && leftWepItem
@@ -1309,7 +1325,7 @@ class Narwhal {
         } else if (activeThrowHeld) {
             const heldIsSevered = (this.heldItemFlipper === 'left') ? leftSevered : rightSevered;
             if (heldIsSevered) {
-                this.dropFlipperItem(this.heldItemFlipper, (this.vx || 0) * 0.4, (this.vy || 0) * 0.4);
+                this.dropFlipperItem(this.heldItemFlipper);
             } else {
                 const holdCharge = Math.max(0.0, Math.min(0.80, this.heldItem.spinCharge !== undefined ? this.heldItem.spinCharge : (this.heldItemCharge || 0.0)));
                 const normCharge = holdCharge / 0.80;
@@ -1729,13 +1745,18 @@ class Narwhal {
                 if (tauDriveL > tauMax) tauDriveL = tauMax;
                 else if (tauDriveL < -tauMax) tauDriveL = -tauMax;
                 tauDriveL *= blockScaleL;
+                const startBoostL = Math.max(0, Number(w.startAccelBoost) || 0);
                 let momScaleL = 1.0;
                 if (errL * vL > 0) {
                     const sN = Math.min(1.0, Math.abs(vL) / omegaRef);
-                    momScaleL = 0.62 + 0.63 * (sN * sN * (3.0 - 2.0 * sN));
-                } else if (Math.abs(vL) < 0.8 && Math.abs(errL) > 0.12) {
+                    const smL = sN * sN * (3.0 - 2.0 * sN);
+                    const errFactorL = Math.min(1.0, Math.abs(errL) / 0.35);
+                    momScaleL = (0.62 + 0.63 * smL) + startBoostL * (1.0 - smL) * errFactorL;
+                } else if (Math.abs(vL) < omegaRef * 0.65 && Math.abs(errL) > 0.12) {
                     const sN = Math.min(1.0, Math.abs(vL) / omegaRef);
-                    momScaleL = 0.62 + 0.38 * (sN * sN * (3.0 - 2.0 * sN));
+                    const smL = sN * sN * (3.0 - 2.0 * sN);
+                    const errFactorL = Math.min(1.0, Math.abs(errL) / 0.35);
+                    momScaleL = (0.62 + 0.38 * smL) + startBoostL * (1.0 - smL) * errFactorL;
                 }
                 vL += ((tauDriveL * momScaleL) / iEff) * subDt;
                 const absErrL = Math.abs(errL);
@@ -1761,9 +1782,9 @@ class Narwhal {
                 const extL = (this.finExtensionLeft !== undefined ? this.finExtensionLeft : 1.0);
                 this.finExtensionVelLeft = (this.finExtensionVelLeft || 0) + (targetExtL - extL) * extSpringKL * subDt - (this.finExtensionVelLeft || 0) * extDampingKL * subDt;
                 this.finExtensionLeft = Math.max(0.85, Math.min(1.75, extL + this.finExtensionVelLeft * subDt));
-            } else if (leftWepItem) {
+            } else if (leftWepItem || leftShieldItem) {
                 // Momentum-preserving passive/follow-through arm: coasts proportional to followThroughCarry before gliding to carry pose
-                const w = leftWepItem;
+                const w = leftWepItem || leftShieldItem;
                 const rawI = Math.max(0.35, Number(w.inertia) || Number(w.swingInertia) || 1.1);
                 const iEff = rawI / wepInertiaFavorDiv;
                 const followCarry = Math.max(0.0, Math.min(0.85, Number(w.followThroughCarry) || 0.35));
@@ -1895,13 +1916,18 @@ class Narwhal {
                 if (tauDriveR > tauMax) tauDriveR = tauMax;
                 else if (tauDriveR < -tauMax) tauDriveR = -tauMax;
                 tauDriveR *= blockScaleR;
+                const startBoostR = Math.max(0, Number(w.startAccelBoost) || 0);
                 let momScaleR = 1.0;
                 if (errR * vR > 0) {
                     const sN = Math.min(1.0, Math.abs(vR) / omegaRef);
-                    momScaleR = 0.62 + 0.63 * (sN * sN * (3.0 - 2.0 * sN));
-                } else if (Math.abs(vR) < 0.8 && Math.abs(errR) > 0.12) {
+                    const smR = sN * sN * (3.0 - 2.0 * sN);
+                    const errFactorR = Math.min(1.0, Math.abs(errR) / 0.35);
+                    momScaleR = (0.62 + 0.63 * smR) + startBoostR * (1.0 - smR) * errFactorR;
+                } else if (Math.abs(vR) < omegaRef * 0.65 && Math.abs(errR) > 0.12) {
                     const sN = Math.min(1.0, Math.abs(vR) / omegaRef);
-                    momScaleR = 0.62 + 0.38 * (sN * sN * (3.0 - 2.0 * sN));
+                    const smR = sN * sN * (3.0 - 2.0 * sN);
+                    const errFactorR = Math.min(1.0, Math.abs(errR) / 0.35);
+                    momScaleR = (0.62 + 0.38 * smR) + startBoostR * (1.0 - smR) * errFactorR;
                 }
                 vR += ((tauDriveR * momScaleR) / iEff) * subDt;
                 const absErrR = Math.abs(errR);
@@ -1927,9 +1953,9 @@ class Narwhal {
                 const extR = (this.finExtensionRight !== undefined ? this.finExtensionRight : 1.0);
                 this.finExtensionVelRight = (this.finExtensionVelRight || 0) + (targetExtR - extR) * extSpringKR * subDt - (this.finExtensionVelRight || 0) * extDampingKR * subDt;
                 this.finExtensionRight = Math.max(0.85, Math.min(1.75, extR + this.finExtensionVelRight * subDt));
-            } else if (rightWepItem) {
+            } else if (rightWepItem || rightShieldItem) {
                 // Momentum-preserving passive/follow-through arm: coasts proportional to followThroughCarry before gliding to carry pose
-                const w = rightWepItem;
+                const w = rightWepItem || rightShieldItem;
                 const rawI = Math.max(0.35, Number(w.inertia) || Number(w.swingInertia) || 1.1);
                 const iEff = rawI / wepInertiaFavorDiv;
                 const followCarry = Math.max(0.0, Math.min(0.85, Number(w.followThroughCarry) || 0.35));
@@ -3127,9 +3153,155 @@ class Narwhal {
     }
 
     /**
+     * Enters the tusk slice clip-through state for struck body segments (>= 0),
+     * shield contacts (-1), or weapon/tusk clash follow-through (-2).
+     * Mirrors WeaponItem.startSlice with zero per-frame allocations.
+     */
+    startTuskSlice(victim, segIndices, segCount, clipFraction, duration, hitX, hitY, nx, ny) {
+        if (!victim || victim.isDead || !segIndices || segCount <= 0) {
+            return false;
+        }
+        const totalNodes = (victim.nodes && victim.nodes.length) ? victim.nodes.length : 0;
+        const cMin = (typeof this.tuskSliceClipMin === 'number') ? this.tuskSliceClipMin : (1 / 6);
+        const cMax = (typeof this.tuskSliceClipMax === 'number') ? this.tuskSliceClipMax : (1 / 2);
+        const clampedClip = Math.max(cMin, Math.min(cMax, (typeof clipFraction === 'number' && Number.isFinite(clipFraction)) ? clipFraction : cMin));
+        const dur = (typeof duration === 'number' && duration > 0) ? duration : 0.12;
+
+        if (this.activeTuskSliceTarget !== victim) {
+            this.activeTuskSliceSegments.length = 0;
+        }
+        this.activeTuskSliceTarget = victim;
+        for (let i = 0; i < segCount; i++) {
+            const idx = segIndices[i] | 0;
+            const validBody = (idx >= 0 && idx < totalNodes);
+            const validSentinel = (idx === -1 || idx === -2);
+            if (!validBody && !validSentinel) continue;
+            let dup = false;
+            for (let j = 0; j < this.activeTuskSliceSegments.length; j++) {
+                if (this.activeTuskSliceSegments[j] === idx) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) this.activeTuskSliceSegments.push(idx);
+        }
+        if (this.activeTuskSliceSegments.length === 0) {
+            this.clearTuskSlice();
+            return false;
+        }
+        this.tuskSliceClipFraction = Math.max(this.tuskSliceClipFraction || 0, clampedClip);
+        this.tuskSliceTimer = Math.max(this.tuskSliceTimer || 0, dur);
+        this.tuskSliceDuration = Math.max(this.tuskSliceDuration || 0, dur);
+        const tuskLine = (typeof this.getTuskLine === 'function') ? this.getTuskLine() : null;
+        this.tuskSliceEntryX = (typeof hitX === 'number' && Number.isFinite(hitX)) ? hitX : (tuskLine ? tuskLine.tipX : this.x);
+        this.tuskSliceEntryY = (typeof hitY === 'number' && Number.isFinite(hitY)) ? hitY : (tuskLine ? tuskLine.tipY : this.y);
+        this.tuskSliceNormalX = (typeof nx === 'number' && Number.isFinite(nx)) ? nx : 0;
+        this.tuskSliceNormalY = (typeof ny === 'number' && Number.isFinite(ny)) ? ny : 0;
+        return true;
+    }
+
+    /**
+     * Releases any active tusk slice clip-through state without allocating.
+     */
+    clearTuskSlice() {
+        this.activeTuskSliceTarget = null;
+        if (this.activeTuskSliceSegments) {
+            this.activeTuskSliceSegments.length = 0;
+        }
+        this.tuskSliceClipFraction = 0;
+        this.tuskSliceTimer = 0;
+        this.tuskSliceDuration = 0;
+        this.tuskSliceEntryX = 0;
+        this.tuskSliceEntryY = 0;
+        this.tuskSliceNormalX = 0;
+        this.tuskSliceNormalY = 0;
+    }
+
+    /**
+     * Checks whether this whale's tusk is actively slicing/clipping a victim segment
+     * (or sentinel: -1 shield, -2 clash).
+     */
+    isTuskSlicingSegment(victim, segIndex) {
+        if (this.tuskSliceTimer <= 0 || this.activeTuskSliceTarget !== victim || !this.activeTuskSliceSegments) return false;
+        const segs = this.activeTuskSliceSegments;
+        for (let i = 0; i < segs.length; i++) {
+            if (segs[i] === segIndex) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Advances active tusk slice timer and clears cleanly on expiration, invalid target,
+     * or once the tusk completely exits all sliced body segments.
+     */
+    _updateTuskSliceState(dt) {
+        if (this.tuskSliceTimer <= 0 || !this.activeTuskSliceTarget) return;
+        const target = this.activeTuskSliceTarget;
+        if (this.isDead || target.isDead) {
+            this.clearTuskSlice();
+            return;
+        }
+        this.tuskSliceTimer -= dt;
+        if (this.tuskSliceTimer <= 0) {
+            this.clearTuskSlice();
+            return;
+        }
+        const segs = this.activeTuskSliceSegments;
+        let hasSentinel = false;
+        let hasBodySeg = false;
+        for (let i = 0; i < segs.length; i++) {
+            if (segs[i] < 0) {
+                hasSentinel = true;
+                break;
+            }
+            hasBodySeg = true;
+        }
+        if (hasSentinel || !hasBodySeg) return;
+        const nodes = target.nodes;
+        if (!nodes || nodes.length === 0) {
+            this.clearTuskSlice();
+            return;
+        }
+        const tusk = (typeof this.getTuskLine === 'function') ? this.getTuskLine() : null;
+        if (!tusk || tusk.isDummy) {
+            this.clearTuskSlice();
+            return;
+        }
+        const r1x = tusk.rootX;
+        const r1y = tusk.rootY;
+        const dx = tusk.tipX - r1x;
+        const dy = tusk.tipY - r1y;
+        const segLenSq = dx * dx + dy * dy;
+        let anyNear = false;
+        for (let i = 0; i < segs.length; i++) {
+            const idx = segs[i];
+            if (idx < 0 || idx >= nodes.length) continue;
+            const nd = nodes[idx];
+            const padR = (nd.radius || 14) + 16;
+            let t = 0;
+            if (segLenSq > 1e-6) {
+                t = ((nd.x - r1x) * dx + (nd.y - r1y) * dy) / segLenSq;
+                if (t < 0) t = 0;
+                else if (t > 1) t = 1;
+            }
+            const cx = r1x + dx * t;
+            const cy = r1y + dy * t;
+            const ex = nd.x - cx;
+            const ey = nd.y - cy;
+            if (ex * ex + ey * ey <= padR * padR) {
+                anyNear = true;
+                break;
+            }
+        }
+        if (!anyNear) {
+            this.clearTuskSlice();
+        }
+    }
+
+    /**
      * Records a hit debounce entry for (victim, segKey) inside the fixed 32-slot ring buffer.
      */
-    recordTuskSegmentHit(victim, segKey, cooldown = 0.25) {
+    recordTuskSegmentHit(victim, segKey, cooldown = 0.20) {
         const refs = this._tuskSegHitVictim;
         const keys = this._tuskSegHitKey;
         const timers = this._tuskSegHitTimer;
@@ -3237,6 +3409,7 @@ class Narwhal {
         } else if (this.tuskImpaleTimer > 0) {
             this.tuskImpaleTimer = Math.max(0, this.tuskImpaleTimer - stepDt);
         }
+        this._updateTuskSliceState(stepDt);
 
         const segRefs = this._tuskSegHitVictim;
         const segTimers = this._tuskSegHitTimer;

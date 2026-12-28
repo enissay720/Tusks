@@ -17,6 +17,57 @@ const _obsDeflectOptsActive = { isStatic: true, holdSec: 0, pullingAway: false }
 const _obsDeflectOptsIdle = { isStatic: true, holdSec: 0.055, pullingAway: false };
 const _obsDeflectOptsAway = { isStatic: true, holdSec: 0, pullingAway: true };
 
+function _isWeaponGrazingContact(relVx, relVy, nx, ny, effSpd) {
+    const gSpd = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+    const relVn = Math.abs(relVx * nx + relVy * ny);
+    const relSpd = Math.sqrt(relVx * relVx + relVy * relVy);
+    const refSpd = Math.max(relSpd, effSpd || 0);
+    return (relVn < 120 * gSpd) || (refSpd > 1e-3 && (relVn / refSpd) < 0.38);
+}
+
+function _getWeaponSurfaceFXKind(weapon, speed, isGraze) {
+    if (!weapon) return 0; // 0=none, 1=scrape, 2=impact
+    if (weapon.isFlail) return isGraze ? 1 : 2;
+    if (weapon.isAxe) {
+        const gSpd = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+        const axeFastThresh = Math.max(260, ((weapon.slashSpeedMax !== undefined ? weapon.slashSpeedMax : 650) * 0.45)) * gSpd;
+        return (speed >= axeFastThresh) ? 2 : 1;
+    }
+    if (weapon.isSword) return 1;
+    return 0;
+}
+
+function _emitSurfaceFXByKind(kind, x, y, normalX, normalY, speed, color) {
+    if (kind === 0) return;
+    const outAng = Math.atan2(normalY, normalX);
+    const effSpd = Math.max(90, speed || 0);
+    if (kind === 2) {
+        const fnImpact = (typeof globalThis !== 'undefined' && typeof globalThis.spawnHarpoonImpactFX === 'function')
+            ? globalThis.spawnHarpoonImpactFX
+            : (typeof window !== 'undefined' && typeof window.spawnHarpoonImpactFX === 'function'
+                ? window.spawnHarpoonImpactFX
+                : (typeof spawnHarpoonImpactFX === 'function' ? spawnHarpoonImpactFX : null));
+        if (fnImpact) {
+            // isTusk=false emits full chunks
+            fnImpact(x, y, outAng, color || '#6b7280', false);
+        }
+    } else if (kind === 1) {
+        const fnScrape = (typeof globalThis !== 'undefined' && typeof globalThis.spawnDodgeballScrapeFX === 'function')
+            ? globalThis.spawnDodgeballScrapeFX
+            : (typeof window !== 'undefined' && typeof window.spawnDodgeballScrapeFX === 'function'
+                ? window.spawnDodgeballScrapeFX
+                : (typeof spawnDodgeballScrapeFX === 'function' ? spawnDodgeballScrapeFX : null));
+        if (fnScrape) {
+            fnScrape(x, y, outAng, effSpd, 0.95);
+        }
+    }
+}
+
+function _spawnWeaponSurfaceFX(weapon, x, y, normalX, normalY, speed, color, isGraze) {
+    const kind = _getWeaponSurfaceFXKind(weapon, speed, isGraze);
+    if (kind !== 0) _emitSurfaceFXByKind(kind, x, y, normalX, normalY, speed, color);
+}
+
 /**
  * Computes the dot product between the player's/AI's desired flipper angular motion at the contact point
  * and the outward obstacle normal. < 0 = pushing INTO the wall; >= 0 = pulling AWAY or moving ALONG.
@@ -181,6 +232,7 @@ function _resolveWeaponVsStaticSolid(ent, w, solid, solidExt) {
 
     // Find the single deepest overlapping sample (tip, upper shaft, mid shaft, hilt)
     let bestOverlap = 0;
+    let bestFrac = 1.0;
     let bestPx = 0, bestPy = 0, bestNx = 0, bestNy = 0;
     for (let s = 3; s >= 0; s--) {
         const frac = (s === 3) ? 1.0 : ((s === 2) ? 0.68 : ((s === 1) ? 0.40 : 0.14));
@@ -191,6 +243,7 @@ function _resolveWeaponVsStaticSolid(ent, w, solid, solidExt) {
         if (!wHit) continue;
         if (wHit.overlap > bestOverlap) {
             bestOverlap = wHit.overlap;
+            bestFrac = frac;
             bestPx = px;
             bestPy = py;
             bestNx = wHit.nx;
@@ -202,6 +255,31 @@ function _resolveWeaponVsStaticSolid(ent, w, solid, solidExt) {
     let lastNx = bestNx;
     let lastNy = bestNy;
     if (hitAny) {
+        const gSpd = (typeof globalBaseSpeed !== 'undefined' && globalBaseSpeed > 0) ? globalBaseSpeed : 1.0;
+        const baseVx = Number.isFinite(w.vx) ? w.vx : (ent.vx || 0);
+        const baseVy = Number.isFinite(w.vy) ? w.vy : (ent.vy || 0);
+        const tipVx = Number.isFinite(w.tipVx) ? w.tipVx : baseVx;
+        const tipVy = Number.isFinite(w.tipVy) ? w.tipVy : baseVy;
+        const cvx = baseVx + (tipVx - baseVx) * bestFrac;
+        const cvy = baseVy + (tipVy - baseVy) * bestFrac;
+        const cSpd = Math.sqrt(cvx * cvx + cvy * cvy);
+        const effSpd = Math.max(cSpd, (w.tipSpeed || 0) * (0.45 + 0.55 * bestFrac));
+        if (effSpd > 85 * gSpd) {
+            const rawKind = _getWeaponSurfaceFXKind(w, effSpd, false);
+            // Keep heavy impact chunks to axe blade strikes rather than handle rubs
+            const kind = (w.isAxe && bestFrac < 0.60 && rawKind === 2) ? 1 : rawKind;
+            if (kind !== 0) {
+                const fxCd = (kind === 2) ? 0.18 : 0.12;
+                if (typeof w.canHitTarget !== 'function' || w.canHitTarget(solid, fxCd)) {
+                    if (typeof w.recordHitTarget === 'function') w.recordHitTarget(solid);
+                    const surfaceOff = Math.max(0, wRad - bestOverlap);
+                    const fxX = bestPx - bestNx * surfaceOff;
+                    const fxY = bestPy - bestNy * surfaceOff;
+                    const obsCol = solid.baseColor || solid.woodColor || solid.ironColor || solid.gemColor || solid.color || '#6b7280';
+                    _emitSurfaceFXByKind(kind, fxX, fxY, bestNx, bestNy, effSpd, obsCol);
+                }
+            }
+        }
         _registerObstacleFlipperBlock(ent, w, bestPx, bestPy, bestNx, bestNy, bestOverlap);
         getWeaponSegmentLine(w, wLine);
     }

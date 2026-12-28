@@ -33,7 +33,7 @@
         const segDist = typeof advSegmentSpacing !== 'undefined' ? advSegmentSpacing : 12;
 
         const spineReach = (nodeCount + 2.5) * segDist + (baseWidth * 3.0);
-        const tuskReach = (piece.tuskLength || 0) * 1.5 + (baseWidth * 2.0);
+        const tuskReach = (piece.hasTusk === false ? 0 : (piece.tuskLength || 0)) * 1.5 + (baseWidth * 2.0);
         const maxReach = Math.max(spineReach, tuskReach, baseWidth * 3.5, piece.isMothership ? 540 : 200);
 
         const needed = Math.max(piece.isMothership ? 1280 : 480, Math.ceil(((maxReach * 2) + 96) / 32) * 32);
@@ -642,7 +642,7 @@
                             : null;
                         if (depthBucket && depthBucket.filterArray && typeof PIXI !== 'undefined' && PIXI.Rectangle) {
                             let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
-                            const padFbo = (piece.baseWidth || 28) * 1.8 + (piece.tuskLength || 0) * 0.5 + 24;
+                            const padFbo = (piece.baseWidth || 28) * 1.8 + (piece.hasTusk === false ? 0 : (piece.tuskLength || 0)) * 0.5 + 24;
                             for (let ni = 0; ni < piece.nodes.length; ni++) {
                                 const nd = piece.nodes[ni];
                                 if (nd.x < minX) minX = nd.x;
@@ -772,7 +772,7 @@
                 });
             }
 
-            if (piece.hasHead && !piece.isMothership && piece.tuskLength > 0 && piece.nodes.length >= 1) {
+            if (piece.hasHead && !piece.isMothership && piece.hasTusk !== false && piece.tuskLength > 0 && piece.nodes.length >= 1) {
                 const head = this._tempShadowNodes[0];
                 const facing = piece.nodes[0].angle !== undefined ? piece.nodes[0].angle : piece.angle;
                 const snoutDist = head.radius * 0.85;

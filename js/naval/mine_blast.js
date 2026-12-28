@@ -415,7 +415,7 @@
      * the blast origin (blastX, blastY) and the bearer.
      */
     function checkRaisedShieldBlastBlock(blastX, blastY, target) {
-        if (!target || target.isDead || !target.isShieldRaised || target.isShieldBashing) return null;
+        if (!target || target.isDead || target.isShieldBashing) return null;
         const shd = target.heldShield || null;
         if (!shd || shd.isBroken || shd.isDead || shd.isBashing) return null;
         const dx = blastX - target.x;
@@ -426,6 +426,34 @@
         const ny = (typeof shd.normalY === 'number' && Number.isFinite(shd.normalY)) ? shd.normalY : Math.sin(target.angle || 0);
         const dot = (dx / dLen) * nx + (dy / dLen) * ny;
         return (dot > 0.25) ? shd : null;
+    }
+
+    function _applyBlastArmorSplit(target, segIdx, dmgSeg, proximity) {
+        if (!target || !(dmgSeg > 0)) return 0;
+        const hasSegArmor = (typeof target.hasSegmentArmor === 'function')
+            ? target.hasSegmentArmor(segIdx)
+            : Boolean(target.segmentArmor && target.segmentArmor[segIdx] && target.segmentArmor[segIdx].hp > 0);
+        if (!hasSegArmor) return dmgSeg;
+        const p = Math.max(0, Math.min(1, Number(proximity) || 0));
+        // Absorption ratio r in [0.30, 0.60]: closer blast penetrates more (0.30), outer edge absorbs more (0.60)
+        const absorbRatio = Math.max(0.30, Math.min(0.60, 0.60 - 0.30 * p));
+        const protDmg = absorbRatio * dmgSeg;
+        let fleshDmg = (1.0 - absorbRatio) * dmgSeg;
+        if (typeof _applyArmorHitDamage === 'function') {
+            const aRes = _applyArmorHitDamage(target, segIdx, protDmg, 1.0, 1.0);
+            if (aRes && aRes.overflow > 0) fleshDmg += aRes.overflow;
+        } else if (typeof target.applySegmentArmorDamage === 'function') {
+            const aRes = target.applySegmentArmorDamage(segIdx, protDmg, 1.0);
+            if (aRes && aRes.overflow > 0) fleshDmg += aRes.overflow;
+        } else if (target.segmentArmor && target.segmentArmor[segIdx]) {
+            const slot = target.segmentArmor[segIdx];
+            const prevHp = Math.max(0, slot.hp || 0);
+            slot.hp = Math.max(0, prevHp - protDmg);
+            slot.wearRatio = slot.maxHp > 0 ? Math.max(0, Math.min(1, 1 - slot.hp / slot.maxHp)) : 1;
+            slot.damageFlash = 1.0;
+            if (protDmg > prevHp) fleshDmg += (protDmg - prevHp);
+        }
+        return fleshDmg;
     }
 
     function executeNavalMineBlast(x, y, opts = {}) {
@@ -552,7 +580,7 @@
                 const blastShieldForceMult = (shieldCfg && shieldCfg.blastForceMult > 0) ? shieldCfg.blastForceMult : 0.30;
                 const blastShieldDazeMult = (shieldCfg && shieldCfg.blastDazeMult > 0) ? shieldCfg.blastDazeMult : 0.25;
                 const isShieldBlastParry = Boolean(
-                    raisedBlockShield && (typeof raisedBlockShield.isParryActive === 'function'
+                    raisedBlockShield && Boolean(target.isShieldRaised) && (typeof raisedBlockShield.isParryActive === 'function'
                         ? raisedBlockShield.isParryActive()
                         : ((raisedBlockShield.parryTimer || 0) > 0))
                 );
@@ -590,17 +618,20 @@
                         if (checkObstacleShielding(x, y, node.x, node.y)) continue;
                         const pSeg = Math.max(0, Math.min(1, 1.0 - (dSeg / blastRadius)));
                         const dmgSeg = segDmgMin + (segDmgMax - segDmgMin) * Math.pow(pSeg, segDmgGamma);
+                        const fleshDmg = _applyBlastArmorSplit(target, n, dmgSeg, pSeg);
                         let depleted = false;
-                        if (typeof target.applySegmentDamage === 'function') {
-                            const res = target.applySegmentDamage(n, dmgSeg);
-                            depleted = Boolean(res && res.depleted);
-                        } else {
-                            const maxHp = (typeof node.maxHp === 'number' && node.maxHp > 0) ? node.maxHp : 100;
-                            node.maxHp = maxHp;
-                            const prevHp = (typeof node.hp === 'number' && Number.isFinite(node.hp)) ? node.hp : maxHp;
-                            node.hp = Math.max(0, prevHp - dmgSeg);
-                            node.damageFlash = 1.0;
-                            depleted = (node.hp <= 0);
+                        if (fleshDmg > 0) {
+                            if (typeof target.applySegmentDamage === 'function') {
+                                const res = target.applySegmentDamage(n, fleshDmg);
+                                depleted = Boolean(res && res.depleted);
+                            } else {
+                                const maxHp = (typeof node.maxHp === 'number' && node.maxHp > 0) ? node.maxHp : 100;
+                                node.maxHp = maxHp;
+                                const prevHp = (typeof node.hp === 'number' && Number.isFinite(node.hp)) ? node.hp : maxHp;
+                                node.hp = Math.max(0, prevHp - fleshDmg);
+                                node.damageFlash = 1.0;
+                                depleted = (node.hp <= 0);
+                            }
                         }
                         tailHitAny = true;
                         if (depleted && tailDepletedIdx === -1) {
@@ -653,17 +684,31 @@
 
                 if (isImmune || isShieldBlastParry) continue;
 
-                // Directional raised shield mitigates explosion harm & prevents severing unless exhausted at epicenter
-                if (raisedBlockShield && !(distRatio < 0.28 && target.isStaminaExhausted)) {
-                    const mitDaze = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius) * blastShieldDazeMult));
-                    if (typeof target.addDazeHit === 'function') target.addDazeHit(mitDaze);
-                    else if (typeof target.addDaze === 'function') target.addDaze(mitDaze * 0.80);
-                    continue;
+                // Directional raised shield splits blast damage: r in [0.30, 0.60] to shield, (1 - r) to flesh
+                let shieldFleshMult = 1.0;
+                let shieldOverflowPending = 0;
+                if (raisedBlockShield) {
+                    const pCenter = Math.max(0, Math.min(1, 1.0 - distRatio));
+                    const shdAbsorbRatio = Math.max(0.30, Math.min(0.60, 0.60 - 0.30 * pCenter));
+                    const dBlastCenter = segDmgMin + (segDmgMax - segDmgMin) * Math.pow(pCenter, segDmgGamma);
+                    const shieldProtDmg = shdAbsorbRatio * dBlastCenter;
+                    const prevShieldDur = (typeof raisedBlockShield.durability === 'number' && Number.isFinite(raisedBlockShield.durability))
+                        ? Math.max(0, raisedBlockShield.durability) : 0;
+                    if (typeof raisedBlockShield.applyDurabilityDamage === 'function') {
+                        raisedBlockShield.applyDurabilityDamage(shieldProtDmg);
+                    }
+                    shieldOverflowPending = Math.max(0, shieldProtDmg - prevShieldDur);
+                    shieldFleshMult = 1.0 - shdAbsorbRatio;
+                    if (!(distRatio < 0.28 && target.isStaminaExhausted)) {
+                        const mitDaze = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius) * blastShieldDazeMult));
+                        if (typeof target.addDazeHit === 'function') target.addDazeHit(mitDaze);
+                        else if (typeof target.addDaze === 'function') target.addDaze(mitDaze * 0.80);
+                    }
                 }
 
                 // Squids keep existing mantle/lethal blast handling
                 if (target.isSquid) {
-                    if (isShielded) continue;
+                    if (isShielded || raisedBlockShield) continue;
                     if (distRatio < 0.28) {
                         severWhaleFromBlast(target, 2, blastAngle, forceMag);
                     } else if (distRatio < 0.65) {
@@ -695,31 +740,39 @@
                         anyUnshieldedSegHit = true;
                         const pSeg = Math.max(0, Math.min(1, 1.0 - (dSeg / blastRadius)));
                         const dmgSeg = segDmgMin + (segDmgMax - segDmgMin) * Math.pow(pSeg, segDmgGamma);
+                        let effSegDmg = dmgSeg * shieldFleshMult;
+                        if (shieldOverflowPending > 0) {
+                            effSegDmg += shieldOverflowPending;
+                            shieldOverflowPending = 0;
+                        }
+                        const fleshDmg = _applyBlastArmorSplit(target, n, effSegDmg, pSeg);
                         let depleted = false;
-                        if (typeof target.applySegmentDamage === 'function') {
-                            const res = target.applySegmentDamage(n, dmgSeg);
-                            depleted = Boolean(res && res.depleted);
-                        } else {
-                            const maxHp = (typeof node.maxHp === 'number' && node.maxHp > 0) ? node.maxHp : 100;
-                            node.maxHp = maxHp;
-                            const prevHp = (typeof node.hp === 'number' && Number.isFinite(node.hp)) ? node.hp : maxHp;
-                            node.hp = Math.max(0, prevHp - dmgSeg);
-                            node.damageFlash = 1.0;
-                            depleted = (node.hp <= 0);
+                        if (fleshDmg > 0) {
+                            if (typeof target.applySegmentDamage === 'function') {
+                                const res = target.applySegmentDamage(n, fleshDmg);
+                                depleted = Boolean(res && res.depleted);
+                            } else {
+                                const maxHp = (typeof node.maxHp === 'number' && node.maxHp > 0) ? node.maxHp : 100;
+                                node.maxHp = maxHp;
+                                const prevHp = (typeof node.hp === 'number' && Number.isFinite(node.hp)) ? node.hp : maxHp;
+                                node.hp = Math.max(0, prevHp - fleshDmg);
+                                node.damageFlash = 1.0;
+                                depleted = (node.hp <= 0);
+                            }
                         }
                         if (depleted && earliestDepletedIdx === -1) {
                             earliestDepletedIdx = n;
                         }
                     }
 
-                    if (earliestDepletedIdx !== -1) {
+                    if (earliestDepletedIdx !== -1 && (!raisedBlockShield || (distRatio < 0.28 && target.isStaminaExhausted) || raisedBlockShield.isBroken)) {
                         severWhaleFromBlast(target, earliestDepletedIdx, blastAngle, forceMag);
-                    } else if (anyUnshieldedSegHit && maxDaze > 0) {
+                    } else if (!raisedBlockShield && anyUnshieldedSegHit && maxDaze > 0) {
                         const dazeAmt = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius)));
                         if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
                         else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
                     }
-                } else if (!isShielded && maxDaze > 0) {
+                } else if (!isShielded && !raisedBlockShield && maxDaze > 0) {
                     const dazeAmt = Math.max(1, Math.round(maxDaze * Math.max(0.25, 1.0 - d / dazeRadius)));
                     if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
                     else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);

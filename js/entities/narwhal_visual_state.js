@@ -265,8 +265,11 @@
         return profile;
     }
 
-    function createArmorSlot(hp = 0, maxHp = 100, seedOpt) {
-        const maxVal = (typeof maxHp === 'number' && Number.isFinite(maxHp) && maxHp > 0) ? maxHp : 100;
+    const BODY_ARMOR_MAX_HP = 100;
+    const HEAD_ARMOR_MAX_HP = 150;
+
+    function createArmorSlot(hp = 0, maxHp = BODY_ARMOR_MAX_HP, seedOpt) {
+        const maxVal = (typeof maxHp === 'number' && Number.isFinite(maxHp) && maxHp > 0) ? maxHp : BODY_ARMOR_MAX_HP;
         const curVal = (typeof hp === 'number' && Number.isFinite(hp)) ? Math.max(0, Math.min(maxVal, hp)) : 0;
         const wear = maxVal > 0 ? Math.max(0, Math.min(1, 1 - curVal / maxVal)) : 1;
         return {
@@ -286,19 +289,20 @@
             ent.segmentArmor = [];
         }
         while (ent.segmentArmor.length < nodeLen) {
-            ent.segmentArmor.push(createArmorSlot(0, 100));
+            const idx = ent.segmentArmor.length;
+            ent.segmentArmor.push(createArmorSlot(0, idx === 0 ? HEAD_ARMOR_MAX_HP : BODY_ARMOR_MAX_HP));
         }
         if (ent.segmentArmor.length > nodeLen && nodeLen > 0) {
             ent.segmentArmor.length = nodeLen;
         }
         if (!ent.flipperArmor) {
             ent.flipperArmor = {
-                left: createArmorSlot(0, 100),
-                right: createArmorSlot(0, 100)
+                left: createArmorSlot(0, BODY_ARMOR_MAX_HP),
+                right: createArmorSlot(0, BODY_ARMOR_MAX_HP)
             };
         } else {
-            if (!ent.flipperArmor.left) ent.flipperArmor.left = createArmorSlot(0, 100);
-            if (!ent.flipperArmor.right) ent.flipperArmor.right = createArmorSlot(0, 100);
+            if (!ent.flipperArmor.left) ent.flipperArmor.left = createArmorSlot(0, BODY_ARMOR_MAX_HP);
+            if (!ent.flipperArmor.right) ent.flipperArmor.right = createArmorSlot(0, BODY_ARMOR_MAX_HP);
         }
         return ent.segmentArmor;
     }
@@ -496,6 +500,7 @@
             isZombie: Boolean(victim.isZombie),
             zombieProfile: victim.zombieProfile || null,
             zombieTuskStyle: victim.zombieTuskStyle !== undefined ? victim.zombieTuskStyle : (src.zombieTuskStyle !== undefined ? src.zombieTuskStyle : 0),
+            hasTusk: (victim.hasTusk !== false),
             tuskDecalDisplayLevel: victim.tuskDecalDisplayLevel || 0,
             tuskStainColors: victim.tuskStainColors ? [...victim.tuskStainColors] : [],
             latestPlasteredColor: victim.latestPlasteredColor || null,

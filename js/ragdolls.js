@@ -20,11 +20,47 @@ class SeveredPart {
         this.damagedCutIndex = (visualVariant && typeof visualVariant.damagedCutIndex === 'number' && visualVariant.damagedCutIndex >= 0 && visualVariant.damagedCutIndex < nodes.length)
             ? visualVariant.damagedCutIndex
             : null;
+        const _cloneRagdollArmorSlot = (a) => {
+            if (!a || !(a.hp > 0)) return null;
+            const maxHp = (typeof a.maxHp === 'number' && Number.isFinite(a.maxHp) && a.maxHp > 0) ? a.maxHp : 100;
+            const hp = Math.max(0, Math.min(maxHp, a.hp));
+            const srcSlotInk = (a.inkSlot && a.inkSlot.active) ? a.inkSlot : null;
+            return {
+                hp,
+                maxHp,
+                wearRatio: Math.max(0, Math.min(1, 1 - hp / maxHp)),
+                damageFlash: 0,
+                seed: (typeof a.seed === 'number' && Number.isFinite(a.seed)) ? a.seed : 0,
+                inkSlot: srcSlotInk ? {
+                    active: true,
+                    holdTimer: srcSlotInk.holdTimer,
+                    dissolveTimer: srcSlotInk.dissolveTimer,
+                    variant: srcSlotInk.variant || 0,
+                    seed: srcSlotInk.seed || 0,
+                    angleOffset: srcSlotInk.angleOffset || 0,
+                    slideDir: srcSlotInk.slideDir || 1,
+                    bleedSpawned: true,
+                    bleedEmittedCount: 6
+                } : null
+            };
+        };
+        const _srcFlipArmor = (this.hasFins && visualVariant && visualVariant.flipperArmor) ? visualVariant.flipperArmor : null;
+        const _clonedFlipL = _srcFlipArmor ? _cloneRagdollArmorSlot(_srcFlipArmor.left) : null;
+        const _clonedFlipR = _srcFlipArmor ? _cloneRagdollArmorSlot(_srcFlipArmor.right) : null;
+        this.flipperArmor = (_clonedFlipL || _clonedFlipR) ? { left: _clonedFlipL, right: _clonedFlipR } : null;
+        this.segmentArmor = null;
+        this.hasArmor = false;
+        this.isArmored = false;
+        this.armor = 0;
+        this._hasActiveArmorInk = false;
         this.finAngleLeft = (visualVariant && typeof visualVariant.finAngleLeft === 'number') ? visualVariant.finAngleLeft : 1.57;
         this.finAngleRight = (visualVariant && typeof visualVariant.finAngleRight === 'number') ? visualVariant.finAngleRight : 1.57;
         this.finVelLeft = (visualVariant && typeof visualVariant.finVelLeft === 'number') ? visualVariant.finVelLeft : 0;
         this.finVelRight = (visualVariant && typeof visualVariant.finVelRight === 'number') ? visualVariant.finVelRight : 0;
-        this.tuskLength = tuskLength;
+        const _explicitNoTusk = Boolean(visualVariant && visualVariant.hasTusk === false);
+        const _rawTuskLength = (typeof tuskLength === 'number' && Number.isFinite(tuskLength)) ? tuskLength : 0;
+        this.hasTusk = Boolean(!_explicitNoTusk && _rawTuskLength > 0);
+        this.tuskLength = this.hasTusk ? _rawTuskLength : 0;
         this.baseWidth = baseWidth;
         this.isRobo = isRobo;
         this.isMothership = isMothership;
@@ -191,6 +227,42 @@ class SeveredPart {
             }
             this.isInked = Boolean(this.hasHead && this.inkedSegments[0] && this.inkedSegments[0].active);
         }
+
+        let _armHpSum = 0;
+        let _armActiveCount = 0;
+        let _armHasInk = false;
+        if (_clonedFlipL) {
+            _armHpSum += _clonedFlipL.hp;
+            _armActiveCount++;
+            if (_clonedFlipL.inkSlot && _clonedFlipL.inkSlot.active) _armHasInk = true;
+        }
+        if (_clonedFlipR) {
+            _armHpSum += _clonedFlipR.hp;
+            _armActiveCount++;
+            if (_clonedFlipR.inkSlot && _clonedFlipR.inkSlot.active) _armHasInk = true;
+        }
+        const srcSegArmor = (visualVariant && Array.isArray(visualVariant.segmentArmor)) ? visualVariant.segmentArmor : null;
+        if (srcSegArmor && srcSegArmor.length > 0 && this.nodes.length > 0) {
+            const slotOffset = hadSingleNodeTailShift ? 1 : 0;
+            const segArr = [];
+            let anySegArmor = false;
+            for (let i = 0; i < this.nodes.length; i++) {
+                const srcIdx = i - slotOffset;
+                const clonedSlot = (srcIdx >= 0 && srcIdx < srcSegArmor.length) ? _cloneRagdollArmorSlot(srcSegArmor[srcIdx]) : null;
+                segArr.push(clonedSlot);
+                if (clonedSlot) {
+                    _armHpSum += clonedSlot.hp;
+                    _armActiveCount++;
+                    if (clonedSlot.inkSlot && clonedSlot.inkSlot.active) _armHasInk = true;
+                    anySegArmor = true;
+                }
+            }
+            if (anySegArmor) this.segmentArmor = segArr;
+        }
+        this.hasArmor = _armActiveCount > 0;
+        this.isArmored = this.hasArmor;
+        this.armor = this.hasArmor ? (_armHpSum / _armActiveCount) : 0;
+        this._hasActiveArmorInk = _armHasInk;
     }
 
     get x() {
@@ -388,13 +460,16 @@ class SeveredPart {
 
         if (this.pinnedTimer > 0 && this.pinnedToWhale && !this.pinnedToWhale.isDead && this.nodes.length > 0) {
             const tusk = (typeof this.pinnedToWhale.getTuskLine === 'function') ? this.pinnedToWhale.getTuskLine() : null;
-            if (tusk) {
+            if (tusk && !tusk.isDummy) {
                 const impaleX = tusk.rootX + (tusk.tipX - tusk.rootX) * 0.85;
                 const impaleY = tusk.rootY + (tusk.tipY - tusk.rootY) * 0.85;
                 this.nodes[0].x = impaleX;
                 this.nodes[0].y = impaleY;
                 this.nodes[0].vx = this.pinnedToWhale.vx;
                 this.nodes[0].vy = this.pinnedToWhale.vy;
+            } else {
+                this.pinnedTimer = 0;
+                this.pinnedToWhale = null;
             }
         }
 
@@ -475,7 +550,7 @@ class SeveredPart {
                 this.sinkElevation = 1.0;
                 this.floorDepth = 0;
                 const tusk = (typeof this.pinnedToWhale.getTuskLine === 'function') ? this.pinnedToWhale.getTuskLine() : null;
-                if (tusk && this.nodes.length > 0) {
+                if (tusk && !tusk.isDummy && this.nodes.length > 0) {
                     const impaleX = tusk.rootX + (tusk.tipX - tusk.rootX) * 0.85;
                     const impaleY = tusk.rootY + (tusk.tipY - tusk.rootY) * 0.85;
                     this.nodes[0].x = impaleX;
@@ -483,6 +558,9 @@ class SeveredPart {
                     this.nodes[0].vx = this.pinnedToWhale.vx;
                     this.nodes[0].vy = this.pinnedToWhale.vy;
                     this.angularVel *= 0.5;
+                } else {
+                    this.pinnedTimer = 0;
+                    this.pinnedToWhale = null;
                 }
                 if (this.pinnedTimer <= 0) {
                     this.pinnedTimer = 0;

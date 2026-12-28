@@ -1115,7 +1115,10 @@
 
                 if (ng.tuskDecalGfx) ng.tuskDecalGfx.visible = false;
                 if (ng.tuskFlashSprite) ng.tuskFlashSprite.visible = false;
-                if (ent.isMothership || ent.hasTusk === false || !(tuskLen > 0)) {
+                const hasHeadArmor = (typeof ent.hasHeadArmor === 'function')
+                    ? ent.hasHeadArmor()
+                    : Boolean(Array.isArray(ent.segmentArmor) && ent.segmentArmor[0] && ent.segmentArmor[0].hp > 0);
+                if (ent.isMothership || ent.hasTusk === false || !(tuskLen > 0) || hasHeadArmor) {
                     ng.tusk.visible = false;
                     return;
                 }
@@ -1448,8 +1451,12 @@
                     (_flArm && _flArm.hp > 0) ||
                     (_frArm && _frArm.hp > 0)
                 );
+                const _headArm = (hasHead && Array.isArray(ent.segmentArmor) && ent.segmentArmor[0] && ent.segmentArmor[0].hp > 0)
+                    ? ent.segmentArmor[0]
+                    : null;
                 const hasFxVector = Boolean(
                     ent.isMothership ||
+                    _headArm ||
                     headInkSlot ||
                     telEase > 0.01 ||
                     (dazeEyeClose > 0.01 && dazeEyeClose < 0.98) ||
@@ -1932,11 +1939,15 @@
                         }
                     }
                 }
+                if (_headArm) {
+                    this._drawHeadHelmetArmorGfx(fx, _headArm, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth, ent.isRobo);
+                    fx._hasFxContent = true;
+                }
                 if (headInkSlot) {
                     this._drawHeadInkOverlayGfx(fx, headInkSlot, head, cosA, sinA, hPerpX, hPerpY, elx, ely, erx, ery, baseWidth);
                     fx._hasFxContent = true;
                 }
-                if (ent.isMothership || ent.isRobo || ent.isZombie || expr === 'DEAD' || headInkSlot) {
+                if (ent.isMothership || ent.isRobo || ent.isZombie || expr === 'DEAD' || _headArm || headInkSlot) {
                     fx._hasFxContent = true;
                 } else if (showScars || showDecal || (showClothes && v && (v.capeType > 0 || v.hasTailBand)) || (isZ && ent.visceraNodes && ent.visceraNodes.length > 1) || ((expr === 'CRY') || isHurt || Boolean(ent.wasInjured))) {
                     fx._hasFxContent = true;
@@ -2224,14 +2235,13 @@
                     if (hasThisFlipArmor) {
                         const aMax = flipArmor.maxHp || 100;
                         const wear = Math.max(0, Math.min(1, 1 - flipArmor.hp / aMax));
-                        const aFlash = (typeof flipArmor.damageFlash === 'number' && flipArmor.damageFlash > 0.02);
                         const p0x = sockX + axX * (effLen * 0.14);
                         const p0y = sockY + axY * (effLen * 0.14);
                         const p1x = sockX + axX * (effLen * 0.86);
                         const p1y = sockY + axY * (effLen * 0.86);
                         const fw0 = Math.max(4.5, fNode.radius * 0.34);
                         const fw1 = Math.max(2.6, fNode.radius * 0.20);
-                        const fillHex = aFlash ? 0xe2e8f0 : _mixNum(0x64748b, 0x334155, wear * 0.65);
+                        const fillHex = _mixNum(0x64748b, 0x334155, wear * 0.65);
                         fx.lineStyle(1.4, 0x0f172a, 0.96);
                         fx.beginFill(fillHex, 0.95);
                         fx.moveTo(p0x + perpX * fw0, p0y + perpY * fw0);
@@ -2412,7 +2422,8 @@
                 const segArm = ent.segmentArmor;
                 if (!gfx || !Array.isArray(segArm) || segArm.length === 0) return;
                 const maxSeg = Math.min(count, segArm.length);
-                for (let i = 0; i < maxSeg; i++) {
+                const startIdx = (ent.hasHead !== false) ? 1 : 0;
+                for (let i = startIdx; i < maxSeg; i++) {
                     const arm = segArm[i];
                     if (!arm || !(arm.hp > 0)) continue;
                     const node = workNodes[i];
@@ -2424,10 +2435,9 @@
                     const r = node.radius || 14;
                     const maxHp = arm.maxHp || 100;
                     const wear = Math.max(0, Math.min(1, 1 - arm.hp / maxHp));
-                    const aFlash = (typeof arm.damageFlash === 'number' && arm.damageFlash > 0.02);
                     const plateW = r * 0.96;
                     const plateL = Math.max(5.5, r * 0.44);
-                    const plateCol = aFlash ? 0xe2e8f0 : _mixNum(0x64748b, 0x334155, wear * 0.62);
+                    const plateCol = _mixNum(0x64748b, 0x334155, wear * 0.62);
 
                     gfx.lineStyle(1.6, 0x0f172a, 0.96);
                     gfx.beginFill(plateCol, 0.93);
@@ -2457,6 +2467,153 @@
                     if (arm.inkSlot && arm.inkSlot.active) {
                         this._drawArmorInkSplotchGfx(gfx, arm.inkSlot, node.x, node.y, fx, fy, nx, ny, Math.max(7.0, r * 0.78));
                     }
+                }
+            }
+
+            _drawHeadHelmetArmorGfx(gfx, arm, head, cosA, sinA, nx, ny, elx, ely, erx, ery, baseWidth, isRobo) {
+                if (!gfx || !arm || !(arm.hp > 0) || !head) return;
+                const hx = head.x, hy = head.y;
+                const r = head.radius || (baseWidth * 0.5) || 14;
+                const maxHp = arm.maxHp || 150;
+                const wear = Math.max(0, Math.min(1, 1 - arm.hp / maxHp));
+                const plateCol = _mixNum(0x94a3b8, 0x475569, wear * 0.65);
+                const grooveCol = _mixNum(0x475569, 0x1e293b, wear * 0.5);
+
+                // Helmet outer dimensions (compact dome snug to head & meeting segment 1 armor plate)
+                const halfW = r * 1.05;
+                const rimBack = -r * 0.42;
+                const cheekEnd = r * 0.48;
+                const spikeBaseLat = r * 0.24;
+                const spikeBaseFwd = r * 0.86;
+                const spikeTipFwd = r * 1.22;
+                const flareBack = rimBack - r * 0.02;
+                const flareLat = halfW + r * 0.01;
+
+                // Visor cutout anchored to live eye positions so the eyes & skin show through
+                const eyeFwd = isRobo ? baseWidth * 0.16 : baseWidth * 0.22;
+                const eyeSide = isRobo ? baseWidth * 0.34 : baseWidth * 0.36;
+                const vR = Math.max(4.0, baseWidth * 0.165);
+                const vBot = eyeFwd - vR * 0.80;
+                const vArchTop = eyeFwd + vR * 0.88;
+                const vBridgeTop = eyeFwd + vR * 0.14;
+                const vOuterLat = Math.min(halfW - r * 0.06, eyeSide + vR * 0.82);
+                const vInnerLat = eyeSide * 0.36;
+
+                // 1. Main steel helmet dome with pointed armored snout cap
+                gfx.lineStyle(1.6, 0x0f172a, 0.96);
+                gfx.beginFill(plateCol, 0.98);
+                // Rear left rim corner (subtle flare matching armor seam)
+                gfx.moveTo(hx + cosA * flareBack - nx * flareLat, hy + sinA * flareBack - ny * flareLat);
+                // Left vertical cheek
+                gfx.quadraticCurveTo(
+                    hx + cosA * (rimBack + r * 0.28) - nx * (halfW * 0.99), hy + sinA * (rimBack + r * 0.28) - ny * (halfW * 0.99),
+                    hx + cosA * cheekEnd - nx * halfW, hy + sinA * cheekEnd - ny * halfW
+                );
+                // Left rounded dome shoulder up to snout cap base
+                gfx.quadraticCurveTo(
+                    hx + cosA * (r * 0.96) - nx * halfW, hy + sinA * (r * 0.96) - ny * halfW,
+                    hx + cosA * spikeBaseFwd - nx * spikeBaseLat, hy + sinA * spikeBaseFwd - ny * spikeBaseLat
+                );
+                // Pointed snout / horn-cap spike (hides & replaces the tusk)
+                gfx.lineTo(hx + cosA * spikeTipFwd, hy + sinA * spikeTipFwd);
+                gfx.lineTo(hx + cosA * spikeBaseFwd + nx * spikeBaseLat, hy + sinA * spikeBaseFwd + ny * spikeBaseLat);
+                // Right rounded dome shoulder down to right cheek
+                gfx.quadraticCurveTo(
+                    hx + cosA * (r * 0.96) + nx * halfW, hy + sinA * (r * 0.96) + ny * halfW,
+                    hx + cosA * cheekEnd + nx * halfW, hy + sinA * cheekEnd + ny * halfW
+                );
+                // Right vertical cheek to rear right corner
+                gfx.quadraticCurveTo(
+                    hx + cosA * (rimBack + r * 0.28) + nx * (halfW * 0.99), hy + sinA * (rimBack + r * 0.28) + ny * (halfW * 0.99),
+                    hx + cosA * flareBack + nx * flareLat, hy + sinA * flareBack + ny * flareLat
+                );
+                // Rear rim curve closing back to left corner
+                gfx.quadraticCurveTo(
+                    hx + cosA * (rimBack + r * 0.03), hy + sinA * (rimBack + r * 0.03),
+                    hx + cosA * flareBack - nx * flareLat, hy + sinA * flareBack - ny * flareLat
+                );
+                gfx.closePath();
+
+                // 2. True cutout visor hole (goggles/eye-mask silhouette from sketch)
+                gfx.beginHole();
+                gfx.moveTo(hx + cosA * vBot - nx * eyeSide, hy + sinA * vBot - ny * eyeSide);
+                // Left outer curve & rounded brow arch
+                gfx.quadraticCurveTo(
+                    hx + cosA * vBot - nx * vOuterLat, hy + sinA * vBot - ny * vOuterLat,
+                    hx + cosA * eyeFwd - nx * vOuterLat, hy + sinA * eyeFwd - ny * vOuterLat
+                );
+                gfx.quadraticCurveTo(
+                    hx + cosA * vArchTop - nx * vOuterLat, hy + sinA * vArchTop - ny * vOuterLat,
+                    hx + cosA * vArchTop - nx * eyeSide, hy + sinA * vArchTop - ny * eyeSide
+                );
+                gfx.quadraticCurveTo(
+                    hx + cosA * vArchTop - nx * (vInnerLat * 1.15), hy + sinA * vArchTop - ny * (vInnerLat * 1.15),
+                    hx + cosA * vBridgeTop - nx * vInnerLat, hy + sinA * vBridgeTop - ny * vInnerLat
+                );
+                // Low center nose bridge
+                gfx.lineTo(hx + cosA * vBridgeTop + nx * vInnerLat, hy + sinA * vBridgeTop + ny * vInnerLat);
+                // Right rounded brow arch & outer curve
+                gfx.quadraticCurveTo(
+                    hx + cosA * vArchTop + nx * (vInnerLat * 1.15), hy + sinA * vArchTop + ny * (vInnerLat * 1.15),
+                    hx + cosA * vArchTop + nx * eyeSide, hy + sinA * vArchTop + ny * eyeSide
+                );
+                gfx.quadraticCurveTo(
+                    hx + cosA * vArchTop + nx * vOuterLat, hy + sinA * vArchTop + ny * vOuterLat,
+                    hx + cosA * eyeFwd + nx * vOuterLat, hy + sinA * eyeFwd + ny * vOuterLat
+                );
+                gfx.quadraticCurveTo(
+                    hx + cosA * vBot + nx * vOuterLat, hy + sinA * vBot + ny * vOuterLat,
+                    hx + cosA * vBot + nx * eyeSide, hy + sinA * vBot + ny * eyeSide
+                );
+                // Flat bottom visor edge
+                gfx.lineTo(hx + cosA * vBot - nx * eyeSide, hy + sinA * vBot - ny * eyeSide);
+                gfx.closePath();
+                gfx.endHole();
+                gfx.endFill();
+
+                // 3. Crisp dark visor rim outline
+                gfx.lineStyle(1.3, 0x0f172a, 0.92);
+                gfx.moveTo(hx + cosA * vBot - nx * eyeSide, hy + sinA * vBot - ny * eyeSide);
+                gfx.quadraticCurveTo(hx + cosA * vBot - nx * vOuterLat, hy + sinA * vBot - ny * vOuterLat, hx + cosA * eyeFwd - nx * vOuterLat, hy + sinA * eyeFwd - ny * vOuterLat);
+                gfx.quadraticCurveTo(hx + cosA * vArchTop - nx * vOuterLat, hy + sinA * vArchTop - ny * vOuterLat, hx + cosA * vArchTop - nx * eyeSide, hy + sinA * vArchTop - ny * eyeSide);
+                gfx.quadraticCurveTo(hx + cosA * vArchTop - nx * (vInnerLat * 1.15), hy + sinA * vArchTop - ny * (vInnerLat * 1.15), hx + cosA * vBridgeTop - nx * vInnerLat, hy + sinA * vBridgeTop - ny * vInnerLat);
+                gfx.lineTo(hx + cosA * vBridgeTop + nx * vInnerLat, hy + sinA * vBridgeTop + ny * vInnerLat);
+                gfx.quadraticCurveTo(hx + cosA * vArchTop + nx * (vInnerLat * 1.15), hy + sinA * vArchTop + ny * (vInnerLat * 1.15), hx + cosA * vArchTop + nx * eyeSide, hy + sinA * vArchTop + ny * eyeSide);
+                gfx.quadraticCurveTo(hx + cosA * vArchTop + nx * vOuterLat, hy + sinA * vArchTop + ny * vOuterLat, hx + cosA * eyeFwd + nx * vOuterLat, hy + sinA * eyeFwd + ny * vOuterLat);
+                gfx.quadraticCurveTo(hx + cosA * vBot + nx * vOuterLat, hy + sinA * vBot + ny * vOuterLat, hx + cosA * vBot + nx * eyeSide, hy + sinA * vBot + ny * eyeSide);
+                gfx.lineTo(hx + cosA * vBot - nx * eyeSide, hy + sinA * vBot - ny * eyeSide);
+
+                // 4. Curved metallic bevel/seam ticks & snout-cap ridges (matching sketch)
+                gfx.lineStyle(1.0, grooveCol, 0.72);
+                for (let s = -1; s <= 1; s += 2) {
+                    // Snout flank curves
+                    gfx.moveTo(hx + cosA * (r * 0.64) + nx * (s * r * 0.21), hy + sinA * (r * 0.64) + ny * (s * r * 0.21));
+                    gfx.quadraticCurveTo(hx + cosA * (r * 0.75) + nx * (s * r * 0.24), hy + sinA * (r * 0.75) + ny * (s * r * 0.24), hx + cosA * (r * 0.82) + nx * (s * r * 0.14), hy + sinA * (r * 0.82) + ny * (s * r * 0.14));
+                    // Lower cheek curves
+                    gfx.moveTo(hx + cosA * (-r * 0.30) + nx * (s * r * 0.90), hy + sinA * (-r * 0.30) + ny * (s * r * 0.90));
+                    gfx.quadraticCurveTo(hx + cosA * (-r * 0.21) + nx * (s * r * 0.76), hy + sinA * (-r * 0.21) + ny * (s * r * 0.76), hx + cosA * (-r * 0.14) + nx * (s * r * 0.62), hy + sinA * (-r * 0.14) + ny * (s * r * 0.62));
+                    // Side temple tick
+                    gfx.moveTo(hx + cosA * (-r * 0.06) + nx * (s * r * 0.88), hy + sinA * (-r * 0.06) + ny * (s * r * 0.88));
+                    gfx.quadraticCurveTo(hx + cosA * (-r * 0.03) + nx * (s * r * 0.94), hy + sinA * (-r * 0.03) + ny * (s * r * 0.94), hx + cosA * (-r * 0.02) + nx * (s * r * 0.99), hy + sinA * (-r * 0.02) + ny * (s * r * 0.99));
+                }
+                // Snout cap horizontal ridge lines
+                gfx.lineStyle(0.9, grooveCol, 0.58);
+                gfx.moveTo(hx + cosA * (r * 0.95) - nx * (r * 0.11), hy + sinA * (r * 0.95) - ny * (r * 0.11));
+                gfx.lineTo(hx + cosA * (r * 0.95) + nx * (r * 0.11), hy + sinA * (r * 0.95) + ny * (r * 0.11));
+                gfx.moveTo(hx + cosA * (r * 1.07) - nx * (r * 0.06), hy + sinA * (r * 1.07) - ny * (r * 0.06));
+                gfx.lineTo(hx + cosA * (r * 1.07) + nx * (r * 0.06), hy + sinA * (r * 1.07) + ny * (r * 0.06));
+
+                // Subtle dorsal specular highlight near rear rim
+                gfx.lineStyle(1.1, 0xe2e8f0, 0.45);
+                gfx.moveTo(hx + cosA * (rimBack + r * 0.12) - nx * (halfW * 0.58), hy + sinA * (rimBack + r * 0.12) - ny * (halfW * 0.58));
+                gfx.quadraticCurveTo(hx + cosA * (rimBack + r * 0.16), hy + sinA * (rimBack + r * 0.16), hx + cosA * (rimBack + r * 0.12) + nx * (halfW * 0.58), hy + sinA * (rimBack + r * 0.12) + ny * (halfW * 0.58));
+
+                // 5. Progressive wear-and-tear & ink decal on helmet
+                if (wear > 0.12) {
+                    this._drawArmorWearGfx(gfx, hx + cosA * (rimBack * 0.45), hy + sinA * (rimBack * 0.45), cosA, sinA, nx, ny, r * 0.22, halfW * 0.72, wear, arm.seed || 0.17);
+                }
+                if (arm.inkSlot && arm.inkSlot.active) {
+                    this._drawArmorInkSplotchGfx(gfx, arm.inkSlot, hx + cosA * (r * 0.08), hy + sinA * (r * 0.08), cosA, sinA, nx, ny, Math.max(6.5, r * 0.68));
                 }
             }
 
@@ -2504,6 +2661,7 @@
         Cls.prototype._drawArmorWearGfx = _DetailsExt.prototype._drawArmorWearGfx;
         Cls.prototype._drawArmorInkSplotchGfx = _DetailsExt.prototype._drawArmorInkSplotchGfx;
         Cls.prototype._drawSegmentArmorGfx = _DetailsExt.prototype._drawSegmentArmorGfx;
+        Cls.prototype._drawHeadHelmetArmorGfx = _DetailsExt.prototype._drawHeadHelmetArmorGfx;
         Cls.prototype._drawBodyDamageAndRegrowGfx = _DetailsExt.prototype._drawBodyDamageAndRegrowGfx;
         Cls.prototype._drawFlipperDamageStumpsAndRegrowGfx = _DetailsExt.prototype._drawFlipperDamageStumpsAndRegrowGfx;
     }

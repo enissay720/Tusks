@@ -650,7 +650,7 @@
             const whale = whales[w];
             if (!whale || whale.isDead || whale.isMothership || whale.isSquid) continue;
             const tusk = (typeof whale.getTuskLine === 'function') ? whale.getTuskLine() : null;
-            if (!tusk) continue;
+            if (!tusk || tusk.isDummy) continue;
 
             const tMinX = Math.min(tusk.rootX, tusk.tipX) - 24;
             const tMaxX = Math.max(tusk.rootX, tusk.tipX) + 24;

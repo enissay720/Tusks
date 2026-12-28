@@ -181,13 +181,13 @@ class ProjectileManager {
             const hasArmor = Boolean(victim.hasArmor || victim.isArmored || (typeof victim.armor === 'number' && victim.armor > 0));
             const victimShield = victim.heldShield || null;
             const hasShield = Boolean(
-                victim.isShieldRaised && !victim.isShieldBashing
+                !victim.isShieldBashing
                 && victimShield && !victimShield.isBroken && !victimShield.isDead && !victimShield.isBashing
             );
             const hasEnoughForce = (penForce >= penThresh) || ((proj.lastThrowCharge || 0) >= chargeThresh && speed >= penThresh * 0.70);
 
             // Milestone 6: 120 ms Shield Parry reflects projectile force & deals zero stamina damage
-            if (hasShield && victimShield && (typeof victimShield.isParryActive === 'function' ? victimShield.isParryActive() : ((victimShield.parryTimer || 0) > 0))) {
+            if (hasShield && Boolean(victim.isShieldRaised) && victimShield && (typeof victimShield.isParryActive === 'function' ? victimShield.isParryActive() : ((victimShield.parryTimer || 0) > 0))) {
                 const _pAng = victim.angle || 0;
                 const _inDotP = ((proj.x - victim.x) * Math.cos(_pAng) + (proj.y - victim.y) * Math.sin(_pAng)) / Math.max(1, Math.sqrt((proj.x - victim.x) * (proj.x - victim.x) + (proj.y - victim.y) * (proj.y - victim.y)));
                 if (_inDotP > -0.15) {
@@ -243,8 +243,14 @@ class ProjectileManager {
             if (typeof victim.applyCollisionTorque === 'function') {
                 victim.applyCollisionTorque(hitX, hitY, dirX * kbMag, dirY * kbMag, 2.0);
             }
-            if (typeof victim.addDaze === 'function') {
+            if (hitSeg === 0 && typeof victim.addDaze === 'function') {
                 victim.addDaze(14 * (proj.concussiveMult || 0.8));
+            }
+            if (!projBlockedByShield && !victim.isSquid && baseDmg > 0) {
+                const activeCapP = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
+                const effectiveFpsP = activeCapP > 0 ? activeCapP : 120;
+                const hitstopP = 2 + Math.max(0, Math.floor((effectiveFpsP - 60) / 20));
+                if ((victim.hitstopFrames || 0) < hitstopP) victim.hitstopFrames = hitstopP;
             }
             if (typeof victim.triggerReflexBlink === 'function') victim.triggerReflexBlink(0.22);
             if (typeof GameEvents !== 'undefined') {
@@ -859,7 +865,7 @@ class ProjectileManager {
                             victim.segmentDist,
                             victim.isPlayer,
                             null,
-                            (typeof cloneVisualVariantForPart === 'function' ? cloneVisualVariantForPart(victim, false) : null),
+                            (typeof cloneVisualVariantForPart === 'function' ? cloneVisualVariantForPart(victim, false, frontNodes.length) : null),
                             false
                         );
                         severedTail.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')

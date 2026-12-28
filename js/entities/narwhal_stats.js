@@ -2,6 +2,7 @@
 Narwhal.SEGMENT_MAX_HP = 100;
 Narwhal.FLIPPER_MAX_HP = 100;
 Narwhal.ARMOR_MAX_HP = 100;
+Narwhal.HEAD_ARMOR_MAX_HP = 150;
 Narwhal.XP_HEAL_AMOUNT = 25;
 Narwhal.REGROW_ANIM_SPEED = 2.2; // ~0.45s regrowth animation duration
 
@@ -120,7 +121,7 @@ Narwhal.prototype.severFlipper = function(side) {
         this.heldItemCharge = 0.0;
         this._heldItemInputSource = null;
         if (typeof dropped.drop === 'function') {
-            dropped.drop((this.vx || 0) * 0.4, (this.vy || 0) * 0.4);
+            dropped.drop();
         }
     }
     if (this.heldItemThrowFlipper === key) {
@@ -231,28 +232,34 @@ Narwhal.prototype._syncArmorSummary = function() {
 
 Narwhal.prototype.equipArmorClump = function(armorHp = Narwhal.ARMOR_MAX_HP) {
     if (this.isDead || !this.nodes || this.nodes.length === 0) return false;
-    const maxHp = Narwhal.ARMOR_MAX_HP;
-    const targetHp = Math.max(0, Math.min(maxHp, (typeof armorHp === 'number' && Number.isFinite(armorHp)) ? armorHp : maxHp));
+    const bodyMaxHp = Narwhal.ARMOR_MAX_HP;
+    const headMaxHp = Narwhal.HEAD_ARMOR_MAX_HP || 150;
+    const targetBodyHp = Math.max(0, Math.min(bodyMaxHp, (typeof armorHp === 'number' && Number.isFinite(armorHp)) ? armorHp : bodyMaxHp));
+    const ratio = bodyMaxHp > 0 ? Math.max(0, Math.min(1, targetBodyHp / bodyMaxHp)) : 0;
     if (typeof ensureEntityArmorSlots === 'function') {
         ensureEntityArmorSlots(this);
     } else {
         if (!Array.isArray(this.segmentArmor)) this.segmentArmor = [];
         while (this.segmentArmor.length < this.nodes.length) {
-            this.segmentArmor.push({ hp: 0, maxHp, wearRatio: 1, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: false, bleedEmittedCount: 0 } });
+            const idx = this.segmentArmor.length;
+            const slotMax = idx === 0 ? headMaxHp : bodyMaxHp;
+            this.segmentArmor.push({ hp: 0, maxHp: slotMax, wearRatio: 1, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: false, bleedEmittedCount: 0 } });
         }
         this.segmentArmor.length = this.nodes.length;
         if (!this.flipperArmor) {
             this.flipperArmor = {
-                left: { hp: 0, maxHp, wearRatio: 1, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: -1, bleedSpawned: false, bleedEmittedCount: 0 } },
-                right: { hp: 0, maxHp, wearRatio: 1, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: false, bleedEmittedCount: 0 } }
+                left: { hp: 0, maxHp: bodyMaxHp, wearRatio: 1, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: -1, bleedSpawned: false, bleedEmittedCount: 0 } },
+                right: { hp: 0, maxHp: bodyMaxHp, wearRatio: 1, damageFlash: 0, seed: Math.random(), inkSlot: { active: false, holdTimer: 0, dissolveTimer: 0, variant: 0, seed: 0, angleOffset: 0, slideDir: 1, bleedSpawned: false, bleedEmittedCount: 0 } }
             };
         }
     }
     for (let i = 0; i < this.nodes.length; i++) {
         const slot = this.segmentArmor[i];
-        slot.maxHp = maxHp;
-        slot.hp = targetHp;
-        slot.wearRatio = maxHp > 0 ? Math.max(0, Math.min(1, 1 - targetHp / maxHp)) : 1;
+        const segMaxHp = (i === 0) ? headMaxHp : bodyMaxHp;
+        const segTargetHp = (i === 0) ? (headMaxHp * ratio) : targetBodyHp;
+        slot.maxHp = segMaxHp;
+        slot.hp = segTargetHp;
+        slot.wearRatio = segMaxHp > 0 ? Math.max(0, Math.min(1, 1 - segTargetHp / segMaxHp)) : 1;
         slot.damageFlash = 0;
         if (slot.inkSlot) {
             slot.inkSlot.active = false;
@@ -264,13 +271,18 @@ Narwhal.prototype.equipArmorClump = function(armorHp = Narwhal.ARMOR_MAX_HP) {
         const lf = this.flipperArmor.left;
         const rf = this.flipperArmor.right;
         if (lf) {
-            lf.maxHp = maxHp; lf.hp = targetHp; lf.wearRatio = 1 - targetHp / maxHp; lf.damageFlash = 0;
+            lf.maxHp = bodyMaxHp; lf.hp = targetBodyHp; lf.wearRatio = 1 - targetBodyHp / bodyMaxHp; lf.damageFlash = 0;
             if (lf.inkSlot) { lf.inkSlot.active = false; lf.inkSlot.holdTimer = 0; lf.inkSlot.dissolveTimer = 0; }
         }
         if (rf) {
-            rf.maxHp = maxHp; rf.hp = targetHp; rf.wearRatio = 1 - targetHp / maxHp; rf.damageFlash = 0;
+            rf.maxHp = bodyMaxHp; rf.hp = targetBodyHp; rf.wearRatio = 1 - targetBodyHp / bodyMaxHp; rf.damageFlash = 0;
             if (rf.inkSlot) { rf.inkSlot.active = false; rf.inkSlot.holdTimer = 0; rf.inkSlot.dissolveTimer = 0; }
         }
+    }
+    this._tuskCacheValid = false;
+    if (this.hasHeadArmor()) {
+        if (typeof this.clearTuskImpalement === 'function') this.clearTuskImpalement();
+        if (typeof this.clearTuskSlice === 'function') this.clearTuskSlice();
     }
     this._syncArmorSummary();
     return true;
@@ -288,6 +300,10 @@ Narwhal.prototype.getSegmentArmorHp = function(index) {
 
 Narwhal.prototype.hasSegmentArmor = function(index) {
     return this.getSegmentArmorHp(index) > 0;
+};
+
+Narwhal.prototype.hasHeadArmor = function() {
+    return this.hasSegmentArmor(0);
 };
 
 Narwhal.prototype.getFlipperArmorState = function(side) {
@@ -326,7 +342,7 @@ Narwhal.prototype.getArmorIntegrityRatio = function() {
             const a = this.segmentArmor[i];
             if (!a) continue;
             hpSum += Math.max(0, a.hp || 0);
-            maxSum += (a.maxHp || Narwhal.ARMOR_MAX_HP);
+            maxSum += (a.maxHp || (i === 0 ? (Narwhal.HEAD_ARMOR_MAX_HP || 150) : Narwhal.ARMOR_MAX_HP));
         }
     }
     if (this.flipperArmor) {
@@ -359,6 +375,9 @@ Narwhal.prototype.applySegmentArmorDamage = function(index, amount, breakMult = 
     if (shattered) {
         slot.hp = 0;
         slot.wearRatio = 1;
+        if (index === 0) {
+            this._tuskCacheValid = false;
+        }
         if (slot.inkSlot) {
             slot.inkSlot.active = false;
             slot.inkSlot.holdTimer = 0;
@@ -395,6 +414,9 @@ Narwhal.prototype.applyFlipperArmorDamage = function(side, amount, breakMult = 1
     if (shattered) {
         slot.hp = 0;
         slot.wearRatio = 1;
+        if (index === 0) {
+            this._tuskCacheValid = false;
+        }
         if (slot.inkSlot) {
             slot.inkSlot.active = false;
             slot.inkSlot.holdTimer = 0;
@@ -908,7 +930,10 @@ Narwhal.prototype.getTuskLine = function() {
     if (!this._tuskLine) {
         this._tuskLine = { rootX: 0, rootY: 0, tipX: 0, tipY: 0 };
     }
-    const isDummy = Boolean(this.isMothership || this.hasTusk === false || !(this.tuskLength > 0) || (this.isHarpoonWhale && this.harpoon && !this.harpoon.isDocked));
+    const hasHelmet = (typeof this.hasHeadArmor === 'function')
+        ? this.hasHeadArmor()
+        : Boolean(Array.isArray(this.segmentArmor) && this.segmentArmor[0] && this.segmentArmor[0].hp > 0);
+    const isDummy = Boolean(this.isMothership || this.hasTusk === false || !(this.tuskLength > 0) || hasHelmet || (this.isHarpoonWhale && this.harpoon && !this.harpoon.isDocked));
     if (isDummy) {
         this._tuskLine.rootX = this.x;
         this._tuskLine.rootY = this.y;

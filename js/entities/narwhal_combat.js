@@ -344,15 +344,6 @@ Narwhal.prototype.getTuskDamageMultiplier = function(victim, opts) {
  * - Bare tusks: inherit NO sword buffs (1.0x turn, 1.0x mobility, 1.0x rotational force).
  */
 Narwhal.prototype.getBodyLength = function() {
-    if (this.nodes && this.nodes.length >= 2) {
-        let sum = 0;
-        for (let i = 0; i < this.nodes.length - 1; i++) {
-            const a = this.nodes[i];
-            const b = this.nodes[i + 1];
-            if (a && b) sum += Math.hypot(b.x - a.x, b.y - a.y);
-        }
-        if (sum > 10) return sum;
-    }
     const segCount = Math.max(2, Number(this.maxTargetSegments) || (typeof advBaseSegments !== 'undefined' ? advBaseSegments : 11));
     const segDist = Math.max(4, Number(this.segmentDist) || (typeof advSegmentSpacing !== 'undefined' ? advSegmentSpacing : 12));
     return (segCount - 1) * segDist;
@@ -592,10 +583,10 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
 
     if (strikeType === 'stab') {
         if (canRecord) {
-            // Longer than stick duration (0.16s) so an overlapping tusk never infinitely re-stabs
-            this.recordTuskSegmentHit(victim, -1, 0.55);
+            // 200ms post-hit buffer (> 0.16s stick duration) so an overlapping tusk never infinitely re-stabs
+            this.recordTuskSegmentHit(victim, -1, 0.20);
         }
-        victim.tuskHurtCooldown = Math.max(victim.tuskHurtCooldown || 0, 0.45);
+        victim.tuskHurtCooldown = Math.max(victim.tuskHurtCooldown || 0, 0.20);
         const baseStab = profile.stabBaseDamage * mult;
         out.unitDamage = baseStab;
 
@@ -653,14 +644,14 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
         }
 
         if (hitLeftFlipper && typeof victim.applyFlipperDamage === 'function' && (!canCheck || this.canHitTuskSegment(victim, -10))) {
-            if (canRecord) this.recordTuskSegmentHit(victim, -10, 0.28);
+            if (canRecord) this.recordTuskSegmentHit(victim, -10, 0.20);
             const fRes = victim.applyFlipperDamage('left', baseStab);
             out.leftFlipperHit = true;
             out.leftFlipperSevered = Boolean(fRes && fRes.severed);
             out.damageDealt += baseStab;
         }
         if (hitRightFlipper && typeof victim.applyFlipperDamage === 'function' && (!canCheck || this.canHitTuskSegment(victim, -11))) {
-            if (canRecord) this.recordTuskSegmentHit(victim, -11, 0.28);
+            if (canRecord) this.recordTuskSegmentHit(victim, -11, 0.20);
             const fRes = victim.applyFlipperDamage('right', baseStab);
             out.rightFlipperHit = true;
             out.rightFlipperSevered = Boolean(fRes && fRes.severed);
@@ -672,7 +663,7 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
     // 'slash' (velocity-scaled) or 'clash' (strictly lower than slash) — damages every contacted segment
     const isSlash = (strikeType === 'slash');
     const unitDmg = (isSlash ? this.computeTuskSlashDamage(strikeSpeed) : this.computeTuskClashDamage(strikeSpeed)) * mult;
-    const segCd = isSlash ? 0.45 : 0.45;
+    const segCd = 0.20;
     out.unitDamage = unitDmg;
 
     for (let i = 0; i < hitNodeCount; i++) {
@@ -715,7 +706,7 @@ Narwhal.prototype.applyTuskStrikeDamage = function(victim, strikeType, hitNodeIn
     // so sweeping across adjacent segments cannot trigger back-to-back hits or sound spam.
     if (out.hitCount > 0 || out.leftFlipperHit || out.rightFlipperHit) {
         if (canRecord) this.recordTuskSegmentHit(victim, -1, segCd);
-        victim.tuskHurtCooldown = Math.max(victim.tuskHurtCooldown || 0, isSlash ? 0.35 : 0.30);
+        victim.tuskHurtCooldown = Math.max(victim.tuskHurtCooldown || 0, 0.20);
     }
 
     return out;
@@ -1067,6 +1058,9 @@ Narwhal.prototype.die = function() {
     if (typeof this.clearTuskImpalement === 'function') {
         this.clearTuskImpalement();
     }
+    if (typeof this.clearTuskSlice === 'function') {
+        this.clearTuskSlice();
+    }
 
     if (typeof recordDodgeballElimination === 'function') {
         recordDodgeballElimination(this);
@@ -1094,13 +1088,13 @@ Narwhal.prototype.die = function() {
     this.isDodgeballCharging = false;
     this.dodgeballBarFade = 0.0;
     if (typeof this.dropFlipperItem === 'function') {
-        if (this.leftFlipperItem) this.dropFlipperItem('left', (this.vx || 0) * 0.55, (this.vy || 0) * 0.55);
-        if (this.rightFlipperItem) this.dropFlipperItem('right', (this.vx || 0) * 0.55, (this.vy || 0) * 0.55);
+        if (this.leftFlipperItem) this.dropFlipperItem('left');
+        if (this.rightFlipperItem) this.dropFlipperItem('right');
     }
     if (this.heldItem) {
         const droppedItem = this.heldItem;
         if (typeof droppedItem.drop === 'function') {
-            droppedItem.drop((this.vx || 0) * 0.55, (this.vy || 0) * 0.55);
+            droppedItem.drop();
         }
         this.heldItem = null;
         this.heldItemFlipper = null;

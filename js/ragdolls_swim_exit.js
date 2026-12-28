@@ -11,7 +11,7 @@
         const snoutDist = (head.radius || (this.baseWidth ? this.baseWidth * 0.5 : 14)) * 0.85;
         const rootX = head.x + Math.cos(ang) * snoutDist;
         const rootY = head.y + Math.sin(ang) * snoutDist;
-        const tLen = this.tuskLength || 0;
+        const tLen = (this.hasTusk === false) ? 0 : (this.tuskLength || 0);
         return {
             rootX,
             rootY,
@@ -56,7 +56,8 @@
         const isLeftSide = (teamVal === 1 || teamVal === 2) ? (teamVal === leftTeam) : (head.x < arenaW * 0.5);
         const wallX = isLeftSide ? 0 : arenaW;
         const snoutDist = ((head && head.radius) ? head.radius : 14) * 0.85;
-        const tuskReach = snoutDist + (this.tuskLength || 42);
+        const effectiveTuskLen = (this.hasTusk === false) ? 0 : (typeof this.tuskLength === 'number' ? Math.max(0, this.tuskLength) : 42);
+        const tuskReach = snoutDist + effectiveTuskLen;
         const stopOffsetFromWall = Math.max(16, tuskReach);
         const stopX = isLeftSide ? stopOffsetFromWall : (arenaW - stopOffsetFromWall);
         const distBeforeStop = isLeftSide ? (head.x - stopX) : (stopX - head.x);

@@ -50,7 +50,7 @@ function checkWhaleFishCollisions() {
         if (!whale || whale.isDead || whale.isMothership) continue;
 
         var tusk = (typeof whale.getTuskLine === 'function') ? whale.getTuskLine() : null;
-        if (!tusk) continue;
+        if (!tusk || tusk.isDummy) continue;
 
         // 2-Clock-Cycle AABB bounding box guard around tusk line
         var tMinX = Math.min(tusk.rootX, tusk.tipX) - 24;
@@ -159,7 +159,7 @@ function checkWhaleCrabCollisions() {
         if (!whale || whale.isDead || whale.isMothership) continue;
 
         var tusk = (typeof whale.getTuskLine === 'function') ? whale.getTuskLine() : null;
-        if (!tusk) continue;
+        if (!tusk || tusk.isDummy) continue;
 
         // 2-Clock-Cycle AABB bounding box guard around tusk line
         var tMinX = Math.min(tusk.rootX, tusk.tipX) - 24;

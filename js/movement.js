@@ -54,6 +54,21 @@
         return isWep(whale.leftFlipperItem) || isWep(whale.rightFlipperItem) || isWep(whale.heldWeapon);
     }
 
+    function _isHoldingShieldOrThrowable(whale) {
+        if (!whale) return false;
+        if (whale.heldDodgeball) return true;
+        if (whale.heldShield && !whale.heldShield.isDead && !whale.heldShield.isBroken) return true;
+        if (whale.heldItem && !whale.heldItem.isDead && !whale.heldItem.isBroken) return true;
+        const isShdOrThrow = (it) => {
+            if (!it || it.isDead || it.isBroken) return false;
+            if (it.isShield || it.category === 'shield') return true;
+            if (it.isTrident || it.isJavelin || it.category === 'trident' || it.category === 'javelin') return true;
+            const isMelee = Boolean((it.isWeapon || it.category === 'weapon') && !it.isTrident && !it.isJavelin);
+            return !isMelee;
+        };
+        return isShdOrThrow(whale.leftFlipperItem) || isShdOrThrow(whale.rightFlipperItem);
+    }
+
     /**
      * Dot product between normalized travel vector (moveX, moveY) and facing angle.
      * Clamped strictly to [-1, 1].
@@ -94,9 +109,20 @@
         return Math.max(0.0, 1.0 - clamped * 0.005);
     }
 
-    function getSwimSpeedMultiplier(alignDot) {
-        const strafe = (typeof advSwimStrafeMulti === 'number') ? advSwimStrafeMulti : DEFAULT_SWIM_STRAFE_MULTI;
-        const back = (typeof advSwimBacktrackMulti === 'number') ? advSwimBacktrackMulti : DEFAULT_SWIM_BACKTRACK_MULTI;
+    function getSwimSpeedMultiplier(alignDot, whale) {
+        let strafe = (typeof advSwimStrafeMulti === 'number') ? advSwimStrafeMulti : DEFAULT_SWIM_STRAFE_MULTI;
+        let back = (typeof advSwimBacktrackMulti === 'number') ? advSwimBacktrackMulti : DEFAULT_SWIM_BACKTRACK_MULTI;
+        // Normal swimming and active melee weapon use cap the off-facing speed penalty at 20% max (0.80x floor),
+        // while shields and throwable items keep the full existing penalty curve.
+        const isMeleeActivelyEngaged = Boolean(whale && whale.isWeaponActive && !whale.isShieldRaised && !whale._isActivatingNonWeaponFlipper);
+        if (whale && (isMeleeActivelyEngaged || !_isHoldingShieldOrThrowable(whale))) {
+            const maxPenalty = 1.0 - back;
+            if (maxPenalty > 0.20) {
+                const scale = 0.20 / maxPenalty;
+                strafe = 1.0 - (1.0 - strafe) * scale;
+                back = 0.80;
+            }
+        }
         return computeAlignmentMultiplier(alignDot, 1.0, strafe, back);
     }
 
@@ -170,7 +196,7 @@
         const alignDot = (hasMove && hasTwinStickAim) ? computeAlignmentDot(res.moveX, res.moveY, facingAngle) : 1.0;
 
         res.alignDot = alignDot;
-        res.swimAlignMulti = (hasMove && hasTwinStickAim) ? getSwimSpeedMultiplier(alignDot) : 1.0;
+        res.swimAlignMulti = (hasMove && hasTwinStickAim) ? getSwimSpeedMultiplier(alignDot, whale) : 1.0;
         res.dashAlignMulti = (hasMove && hasTwinStickAim) ? getDashMultiplier(alignDot) : 1.0;
         res.shouldRotateInPlace = (!hasMove && hasAim);
         res.shouldRealignToMove = isClassicSteer;

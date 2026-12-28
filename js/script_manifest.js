@@ -76,6 +76,17 @@
         ragdolls: [
             'ragdolls.js',
             'ragdolls_swim_exit.js'
+        ],
+        grabbable: [
+            'grabbable/items_core.js',
+            'grabbable/item_base.js',
+            'grabbable/item_mini_mine.js',
+            'grabbable/weapon_archetypes.js',
+            'grabbable/item_weapons.js',
+            'grabbable/item_flail.js',
+            'grabbable/item_shield_armor.js',
+            'grabbable/items_render.js',
+            'grabbable_items.js'
         ]
     };
 
@@ -161,7 +172,7 @@
             'mineralDeposit.js',
             '@naval',
             '@dodgeball',
-            'grabbable_items.js'
+            '@grabbable'
         );
         if (includeRapier) {
             tokens.push('lib/rapier2d.js', 'rapier_rope.js');
@@ -222,7 +233,7 @@
             '@projectiles',
             '@naval',
             '@dodgeball',
-            'grabbable_items.js',
+            '@grabbable',
             '@aiDodgeball',
             'obstacles.js',
             '@environment',
@@ -257,7 +268,7 @@
             '@naval',
             '@dodgeball',
             'rapier_rope.js',
-            'grabbable_items.js',
+            '@grabbable',
             '@projectiles',
             'ai/aiDodging.js',
             'ai/aiDefault.js',

@@ -324,7 +324,7 @@
                         // Check against whale tusk
                         if (!this.isArmed && typeof whale.getTuskLine === 'function') {
                             const tusk = whale.getTuskLine();
-                            if (distToSegment(tipX, tipY, tusk.baseX, tusk.baseY, tusk.tipX, tusk.tipY) < this.prongRadius + 4) {
+                            if (tusk && !tusk.isDummy && distToSegment(tipX, tipY, tusk.rootX, tusk.rootY, tusk.tipX, tusk.tipY) < this.prongRadius + 4) {
                                 this.arm();
                             }
                         }
