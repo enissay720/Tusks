@@ -203,6 +203,179 @@ class SeaObstacle {
     }
 
     /**
+     * Exact zero-allocation segment vs. rendered visual surface intersection.
+     * Matches drawPixiGeometry() 1:1 (including concave boulder_broken cutouts,
+     * boulder_lobed indentations, and rotated ship OBBs) so projectiles like
+     * Harpoons and Tridents embed flush into the visible outline with zero offset.
+     */
+    raycastVisualSurface(x1, y1, x2, y2, out) {
+        const res = out || { x: 0, y: 0, nx: 0, ny: 0, t: 0, hit: false };
+        res.hit = false;
+        const ang = this.angle || 0;
+        const cosN = Math.cos(-ang);
+        const sinN = Math.sin(-ang);
+        const cosW = Math.cos(ang);
+        const sinW = Math.sin(ang);
+
+        const d1x = x1 - this.x, d1y = y1 - this.y;
+        const d2x = x2 - this.x, d2y = y2 - this.y;
+        const lx1 = d1x * cosN - d1y * sinN;
+        const ly1 = d1x * sinN + d1y * cosN;
+        const lx2 = d2x * cosN - d2y * sinN;
+        const ly2 = d2x * sinN + d2y * cosN;
+        const sdx = lx2 - lx1;
+        const sdy = ly2 - ly1;
+
+        let bestT = Infinity;
+        let bestLx = 0, bestLy = 0, bestLnx = 0, bestLny = 0;
+        let found = false;
+
+        if (this.type && this.type.startsWith('boulder') && this.points && this.points.length >= 3) {
+            const pts = this.points;
+            const n = pts.length;
+            let insideEnd = false;
+            for (let i = 0, j = n - 1; i < n; j = i++) {
+                const ax = pts[j].x, ay = pts[j].y;
+                const bx = pts[i].x, by = pts[i].y;
+                // Point-in-polygon parity at tip (lx2, ly2) for tunneling fallback
+                if (((ay > ly2) !== (by > ly2)) && (lx2 < (bx - ax) * (ly2 - ay) / ((by - ay) || 1e-9) + ax)) {
+                    insideEnd = !insideEnd;
+                }
+                const ex = bx - ax, ey = by - ay;
+                const denom = sdx * ey - sdy * ex;
+                if (Math.abs(denom) < 1e-8) continue;
+                const qpx = ax - lx1, qpy = ay - ly1;
+                const t = (qpx * ey - qpy * ex) / denom;
+                const u = (qpx * sdy - qpy * sdx) / denom;
+                if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && t < bestT) {
+                    bestT = t;
+                    bestLx = lx1 + sdx * t;
+                    bestLy = ly1 + sdy * t;
+                    const eLen = Math.hypot(ex, ey) || 1;
+                    let enx = ey / eLen;
+                    let eny = -ex / eLen;
+                    // Ensure normal faces incoming segment start (outward from surface)
+                    if (enx * sdx + eny * sdy > 0) {
+                        enx = -enx;
+                        eny = -eny;
+                    }
+                    bestLnx = enx;
+                    bestLny = eny;
+                    found = true;
+                }
+            }
+            // Fallback: tip started and ended wholly inside the polygon -> snap to closest edge
+            if (!found && insideEnd) {
+                let bestDSq = Infinity;
+                for (let i = 0, j = n - 1; i < n; j = i++) {
+                    const ax = pts[j].x, ay = pts[j].y;
+                    const bx = pts[i].x, by = pts[i].y;
+                    const ex = bx - ax, ey = by - ay;
+                    const eLenSq = ex * ex + ey * ey;
+                    const u = eLenSq > 1e-6 ? Math.max(0, Math.min(1, ((lx2 - ax) * ex + (ly2 - ay) * ey) / eLenSq)) : 0;
+                    const cx = ax + ex * u, cy = ay + ey * u;
+                    const dSq = (lx2 - cx) * (lx2 - cx) + (ly2 - cy) * (ly2 - cy);
+                    if (dSq < bestDSq) {
+                        bestDSq = dSq;
+                        bestT = 1.0;
+                        bestLx = cx;
+                        bestLy = cy;
+                        const eLen = Math.sqrt(eLenSq) || 1;
+                        let enx = ey / eLen;
+                        let eny = -ex / eLen;
+                        if (enx * sdx + eny * sdy > 0) {
+                            enx = -enx;
+                            eny = -eny;
+                        }
+                        bestLnx = enx;
+                        bestLny = eny;
+                        found = true;
+                    }
+                }
+            }
+        } else if (this.type === 'ship_anchor') {
+            // Match rendered anchor bounds closely (radius * 0.85 centered slightly down at +4s)
+            const r = (this.radius || 36) * 0.82;
+            const a = sdx * sdx + sdy * sdy;
+            if (a > 1e-6) {
+                const b = 2 * (lx1 * sdx + ly1 * sdy);
+                const c = lx1 * lx1 + ly1 * ly1 - r * r;
+                const disc = b * b - 4 * a * c;
+                if (disc >= 0) {
+                    const sqrtD = Math.sqrt(disc);
+                    let t = (-b - sqrtD) / (2 * a);
+                    if (t < 0 || t > 1) t = (-b + sqrtD) / (2 * a);
+                    if (t >= 0 && t <= 1) {
+                        bestT = t;
+                        bestLx = lx1 + sdx * t;
+                        bestLy = ly1 + sdy * t;
+                        const nLen = Math.hypot(bestLx, bestLy) || 1;
+                        bestLnx = bestLx / nLen;
+                        bestLny = bestLy / nLen;
+                        found = true;
+                    }
+                }
+            }
+        } else {
+            // Rotated OBB slab intersection (ship_mast, ship_planks, ship_cannon)
+            const hw = (this.width || 40) * 0.5;
+            const hh = (this.height || 40) * 0.5;
+            let tMin = 0.0;
+            let tMax = 1.0;
+            let hitNx = 0, hitNy = 0;
+            let slabOk = true;
+            if (Math.abs(sdx) < 1e-8) {
+                if (lx1 < -hw || lx1 > hw) slabOk = false;
+            } else {
+                const inv = 1.0 / sdx;
+                let t1 = (-hw - lx1) * inv;
+                let t2 = (hw - lx1) * inv;
+                let nSign = -1;
+                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; nSign = 1; }
+                if (t1 > tMin) { tMin = t1; hitNx = nSign; hitNy = 0; }
+                if (t2 < tMax) tMax = t2;
+                if (tMin > tMax) slabOk = false;
+            }
+            if (slabOk) {
+                if (Math.abs(sdy) < 1e-8) {
+                    if (ly1 < -hh || ly1 > hh) slabOk = false;
+                } else {
+                    const inv = 1.0 / sdy;
+                    let t1 = (-hh - ly1) * inv;
+                    let t2 = (hh - ly1) * inv;
+                    let nSign = -1;
+                    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; nSign = 1; }
+                    if (t1 > tMin) { tMin = t1; hitNx = 0; hitNy = nSign; }
+                    if (t2 < tMax) tMax = t2;
+                    if (tMin > tMax) slabOk = false;
+                }
+            }
+            if (slabOk && tMin >= 0 && tMin <= 1) {
+                bestT = tMin;
+                bestLx = lx1 + sdx * tMin;
+                bestLy = ly1 + sdy * tMin;
+                if (hitNx === 0 && hitNy === 0) {
+                    const sLen = Math.hypot(sdx, sdy) || 1;
+                    hitNx = -sdx / sLen;
+                    hitNy = -sdy / sLen;
+                }
+                bestLnx = hitNx;
+                bestLny = hitNy;
+                found = true;
+            }
+        }
+
+        if (!found) return null;
+        res.hit = true;
+        res.t = bestT;
+        res.x = this.x + (bestLx * cosW - bestLy * sinW);
+        res.y = this.y + (bestLx * sinW + bestLy * cosW);
+        res.nx = bestLnx * cosW - bestLny * sinW;
+        res.ny = bestLnx * sinW + bestLny * cosW;
+        return res;
+    }
+
+    /**
      * Resolves collision with circular entities (narwhal spine nodes, tusks, ragdolls, fish, crabs, blood)
      */
     resolveCircleCollision(nodeX, nodeY, nodeRadius) {

@@ -24,19 +24,19 @@
 
     const APPROACH_RANGE_TUSK_MULTIPLIER = 2.6;
 
-    // Milestone 4: All weapons, shields, tridents/javelins, armor clumps, and throwables on the ground are grabbable.
+    // Milestone 4: All weapons, shields, tridents, armor clumps, and throwables on the ground are grabbable.
 
-    const GRABBABLE_CATEGORIES = ['throwable', 'weapon', 'shield', 'trident', 'javelin', 'armor_clump'];
+    const GRABBABLE_CATEGORIES = ['throwable', 'weapon', 'shield', 'trident', 'armor_clump', 'wand'];
 
 
     function isGrabbableCategory(category) {
         return category === 'throwable' || category === 'weapon' || category === 'shield'
-            || category === 'trident' || category === 'javelin' || category === 'armor_clump';
+            || category === 'trident' || category === 'armor_clump' || category === 'wand';
     }
 
 
     function isWeaponCategory(category) {
-        return category === 'weapon' || category === 'trident' || category === 'javelin';
+        return category === 'weapon' || category === 'trident';
     }
 
 
@@ -52,7 +52,7 @@
 
     function isGrabbableGroundObject(item) {
         if (!item || item.isDead || item.state !== 'idle_world') return false;
-        if (item.isWeapon || item.isShield || item.isTrident || item.isJavelin || item.isArmorClump) return true;
+        if (item.isWeapon || item.isShield || item.isTrident || item.isArmorClump || item.isRubyWand) return true;
         return isGrabbableCategory(item.category || 'throwable');
     }
 
@@ -138,6 +138,8 @@
     const ITEM_DEPTH_RISE_RATE = 5.2; // per sec smooth rise toward 0 on pickup
 
     const ITEM_DEPTH_SINK_RATE = 2.8; // per sec weighty sink toward seafloor on drop
+
+    const ITEM_FALL_DURATION_SEC = 0.68; // per drop smooth underwater fall easing duration
 
     const ITEM_DEPTH_SNAP_EPS = 0.002;
 
@@ -261,13 +263,7 @@
     }
 
     function _darkenHex(hex, factor) {
-        if (typeof darkenHexColor === 'function') return darkenHexColor(hex, factor);
-        if (factor >= 0.999) return hex;
-        const f = Math.max(0, Math.min(1, factor));
-        const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * f)));
-        const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 255) * f)));
-        const bl = Math.min(255, Math.max(0, Math.round((hex & 255) * f)));
-        return (r << 16) | (g << 8) | bl;
+        return darkenHexColor(hex, factor);
     }
 
     // Pooled polygon arrays: PIXI.Graphics.drawPolygon retains array references until flush
@@ -713,7 +709,6 @@
             isWeapon: Boolean(def.isWeapon || isWeaponCategory(cat)),
             isShield: Boolean(def.isShield || isShieldCategory(cat)),
             isTrident: Boolean(def.isTrident || cat === 'trident'),
-            isJavelin: Boolean(def.isJavelin || cat === 'javelin'),
             isArmorClump: Boolean(def.isArmorClump || isArmorClumpCategory(cat)),
             scalesWithLevel: (def.scalesWithLevel !== undefined) ? Boolean(def.scalesWithLevel) : Boolean(isWeaponCategory(cat) || isShieldCategory(cat)),
             mass: (typeof def.mass === 'number' && Number.isFinite(def.mass)) ? def.mass : 1.0,
@@ -779,6 +774,7 @@
     _g._readGrabbableFloorDepthVisuals = _readGrabbableFloorDepthVisuals;
     _g.ITEM_DEPTH_RISE_RATE = ITEM_DEPTH_RISE_RATE;
     _g.ITEM_DEPTH_SINK_RATE = ITEM_DEPTH_SINK_RATE;
+    _g.ITEM_FALL_DURATION_SEC = ITEM_FALL_DURATION_SEC;
     _g.ITEM_DEPTH_SNAP_EPS = ITEM_DEPTH_SNAP_EPS;
     _g._clampItemFloorDepth = _clampItemFloorDepth;
     _g.MINIMINE_DEPTH_RISE_RATE = MINIMINE_DEPTH_RISE_RATE;
@@ -858,6 +854,7 @@
         _readGrabbableFloorDepthVisuals,
         ITEM_DEPTH_RISE_RATE,
         ITEM_DEPTH_SINK_RATE,
+        ITEM_FALL_DURATION_SEC,
         ITEM_DEPTH_SNAP_EPS,
         _clampItemFloorDepth,
         _darkenHex,

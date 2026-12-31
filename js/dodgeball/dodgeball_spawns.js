@@ -22,38 +22,32 @@ function spawnDodgeballCenterline(arenaW = 2090, arenaH = 1188) {
 }
 
 /**
- * Spawn a DodgeballAI bot for Team 1 or Team 2 with custom jersey
+ * Spawn a DodgeballAI bot for Team 1 or Team 2 with custom jersey.
+ * Canonical definition (consolidated from js/spawners.js which previously shadowed this one).
  */
-function spawnDodgeballBot(x, y, team = 1) {
+function spawnDodgeballBot(x, y, team = 1, loadoutOpts = null) {
     const isTeam1 = (team === 1);
-    const names = isTeam1 ? (typeof FRIENDLY_NAMES !== 'undefined' ? FRIENDLY_NAMES : ['Blue Whale'])
-                           : (typeof ENEMY_NAMES !== 'undefined' ? ENEMY_NAMES : ['Red Whale']);
+    const names = isTeam1 ? FRIENDLY_NAMES : ENEMY_NAMES;
     const name = names[Math.floor(Math.random() * names.length)];
-    const coolList = (typeof DODGEBALL_COOL_COLORS !== 'undefined') ? DODGEBALL_COOL_COLORS : (typeof COOL_COLORS !== 'undefined' ? COOL_COLORS : ['#1e88e5', '#00acc1', '#00897b', '#43a047', '#5e35b1', '#7cb342']);
-    const warmList = (typeof DODGEBALL_WARM_COLORS !== 'undefined') ? DODGEBALL_WARM_COLORS : (typeof WARM_COLORS !== 'undefined' ? WARM_COLORS : ['#e53935', '#d81b60', '#fdd835', '#fb8c00', '#6d4c41']);
-    const color = isTeam1 
-        ? coolList[Math.floor(Math.random() * coolList.length)]
-        : warmList[Math.floor(Math.random() * warmList.length)];
+    const colors = isTeam1 ? FRIENDLY_BLUES : ENEMY_REDS;
+    const color = colors[Math.floor(Math.random() * colors.length)];
 
-    if (typeof Narwhal === 'undefined') return null;
     const bot = new Narwhal(false, x, y, name, 'DEFAULT', false, team);
-    bot.level = 5;
     bot.color = color;
     bot.isDodgeballAI = true;
     bot.aiRole = 'DODGEBALL';
     bot.jerseyTeam = team;
     bot.isManual = true;
-    bot.invulnTimer = (typeof advSpawnInvuln !== 'undefined' ? advSpawnInvuln : 3.0);
-    bot.updateStats(false);
-    bot.buildInitialSpine();
+    bot.invulnTimer = advSpawnInvuln;
 
-    // Assign lowest unused jersey number 1..6 for this team among active entities
+    // Assign lowest unused jersey number 1..6 for this team
     const used = new Set();
-    const list = (typeof entities !== 'undefined') ? entities : [];
-    for (let i = 0; i < list.length; i++) {
-        const e = list[i];
-        if (e && !e.isDead && (e.jerseyTeam === team || e.team === team) && e.jerseyNumber) {
-            used.add(e.jerseyNumber);
+    if (typeof entities !== 'undefined') {
+        for (let i = 0; i < entities.length; i++) {
+            const e = entities[i];
+            if (e && !e.isDead && (e.jerseyTeam === team || e.team === team) && e.jerseyNumber) {
+                used.add(e.jerseyNumber);
+            }
         }
     }
     const startNum = isTeam1 ? 2 : 1;
@@ -63,15 +57,20 @@ function spawnDodgeballBot(x, y, team = 1) {
             break;
         }
     }
-    if (!bot.jerseyNumber) bot.jerseyNumber = isTeam1 ? (2 + Math.floor(Math.random() * 5)) : (1 + Math.floor(Math.random() * 6));
+    if (!bot.jerseyNumber) bot.jerseyNumber = 1 + Math.floor(Math.random() * 6);
 
     const leftTeam = (typeof dodgeballLeftTeam !== 'undefined') ? dodgeballLeftTeam : 1;
     bot.angle = (team === leftTeam) ? 0 : Math.PI;
 
     bot.buildInitialSpine();
-    list.push(bot);
+    if (loadoutOpts && typeof applyWhaleLoadout === 'function') {
+        applyWhaleLoadout(bot, loadoutOpts);
+    }
+
+    entities.push(bot);
     return bot;
 }
+if (typeof window !== 'undefined') window.spawnDodgeballBot = spawnDodgeballBot;
 
 let dodgeballLastCountdownCue = '';
 let dodgeballPendingCountdownCue = '';

@@ -586,11 +586,9 @@ function getPixiShapePolygon(ox, oy, cos, sin, shape, sz) {
 }
 
 function _xpOrbsHexToNum(val, defHex) {
-    if (typeof val === 'number') return val;
-    if (typeof val === 'string' && val.charCodeAt(0) === 35 && val.length === 7) {
-        return parseInt(val.substring(1), 16);
-    }
-    return defHex;
+    return (typeof PixiUtils !== 'undefined' && PixiUtils && PixiUtils.hexToNumber)
+        ? PixiUtils.hexToNumber(val, defHex)
+        : (typeof val === 'number' ? val : defHex);
 }
 
 /**

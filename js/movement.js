@@ -50,7 +50,7 @@
 
     function _isHoldingWeapon(whale) {
         if (!whale || whale.heldDodgeball) return false;
-        const isWep = (it) => Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon' || it.category === 'trident' || it.category === 'javelin'));
+        const isWep = (it) => Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon' || it.category === 'trident'));
         return isWep(whale.leftFlipperItem) || isWep(whale.rightFlipperItem) || isWep(whale.heldWeapon);
     }
 
@@ -62,8 +62,8 @@
         const isShdOrThrow = (it) => {
             if (!it || it.isDead || it.isBroken) return false;
             if (it.isShield || it.category === 'shield') return true;
-            if (it.isTrident || it.isJavelin || it.category === 'trident' || it.category === 'javelin') return true;
-            const isMelee = Boolean((it.isWeapon || it.category === 'weapon') && !it.isTrident && !it.isJavelin);
+            if (it.isTrident || it.category === 'trident') return true;
+            const isMelee = Boolean((it.isWeapon || it.category === 'weapon') && !it.isTrident);
             return !isMelee;
         };
         return isShdOrThrow(whale.leftFlipperItem) || isShdOrThrow(whale.rightFlipperItem);
@@ -140,7 +140,7 @@
         const res = out || _intentScratch;
         const inp = inputState || ((typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null);
 
-        if (!whale || !whale.isPlayer || !inp || !isAdvancedControlMode()) {
+        if (!whale || !whale.isPlayer || !inp) {
             res.active = false;
             res.moveX = 0;
             res.moveY = 0;
@@ -225,7 +225,7 @@
         const facing = whale ? (whale.angle || 0) : 0;
         const inp = inputState || ((typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null);
 
-        if (!whale || !whale.isPlayer || !isAdvancedControlMode() || !inp || (inp.moveMag || 0) <= 0.001) {
+        if (!whale || !whale.isPlayer || !inp || (inp.moveMag || 0) <= 0.001) {
             res.dirX = Math.cos(facing);
             res.dirY = Math.sin(facing);
             res.alignDot = 1.0;

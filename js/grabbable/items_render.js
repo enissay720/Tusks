@@ -57,15 +57,500 @@
     const _ST_MACE_WIDTHS = [1.45, 0.90, 0.38];
     const _ST_MACE_ALPHAS = [0.24, 0.40, 0.72];
 
-    function _stCatmull(p0, p1, p2, p3, u) {
-        const u2 = u * u;
-        const u3 = u2 * u;
-        return 0.5 * (
-            (2 * p1) +
-            (-p0 + p2) * u +
-            (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
-            (-p0 + 3 * p1 - 3 * p2 + p3) * u3
+    const _stCatmull = catmullRom;
+
+    const _TRIDENT_TRAIL_BAND_COLORS = [0xd97706, 0xfbbf24, 0xfef08a, 0xffffff];
+    const _TRIDENT_TRAIL_BAND_FRACS = [1.0, 0.72, 0.42, 0.16];
+    const _TRIDENT_TRAIL_BAND_ALPHAS = [0.22, 0.34, 0.48, 0.68];
+
+    function _drawTridentRibbonTrailPixi(targetG, item, offX, offY, dk) {
+        const count = item._ttCount || 0;
+        const slots = item._ttSlots || 20;
+        const head = item._ttHead || 0;
+        const ages = item._ttAge;
+        const ints = item._ttInt;
+        const tipBufX = item._ttTipX;
+        const tipBufY = item._ttTipY;
+        const ctrBufX = item._ttCenterX;
+        const ctrBufY = item._ttCenterY;
+        const maxLife = Math.max(0.04, item._ttMaxLife || 0.22);
+        if (!ages || !ints || !tipBufX || !ctrBufX || count < 2) return;
+
+        let n = 0;
+        if (item.state === 'projectile' && Number.isFinite(item.tipX) && Number.isFinite(item.x)) {
+            _stRawOutX[0] = item.tipX + offX;
+            _stRawOutY[0] = item.tipY + offY;
+            _stRawInX[0] = item.x + offX;
+            _stRawInY[0] = item.y + offY;
+            _stRawLife[0] = 1.0;
+            _stRawInt[0] = item._ttIntensity || ints[head] || 0;
+            n = 1;
+        }
+        for (let k = 0; k < count && n < _ST_MAX_RAW; k++) {
+            const idx = (head - k + slots) % slots;
+            const age = ages[idx];
+            if (age >= maxLife) break;
+            const lx = tipBufX[idx] + offX;
+            const ly = tipBufY[idx] + offY;
+            if (n > 0) {
+                const dx = lx - _stRawOutX[n - 1];
+                const dy = ly - _stRawOutY[n - 1];
+                if (dx * dx + dy * dy < 2.25) continue;
+            }
+            _stRawOutX[n] = lx;
+            _stRawOutY[n] = ly;
+            _stRawInX[n] = ctrBufX[idx] + offX;
+            _stRawInY[n] = ctrBufY[idx] + offY;
+            _stRawLife[n] = Math.max(0, 1.0 - age / maxLife);
+            _stRawInt[n] = ints[idx];
+            n++;
+        }
+        if (n < 2) return;
+
+        // Catmull-Rom 2x subdivision for smooth flight wake
+        let sn = 0;
+        for (let i = 0; i < n - 1 && sn < _ST_MAX_SM - 1; i++) {
+            const i0 = i > 0 ? i - 1 : 0;
+            const i1 = i;
+            const i2 = i + 1;
+            const i3 = (i + 2 < n) ? (i + 2) : (n - 1);
+            for (let step = 0; step < 2 && sn < _ST_MAX_SM - 1; step++) {
+                const u = step * 0.5;
+                _stSmOutX[sn] = _stCatmull(_stRawOutX[i0], _stRawOutX[i1], _stRawOutX[i2], _stRawOutX[i3], u);
+                _stSmOutY[sn] = _stCatmull(_stRawOutY[i0], _stRawOutY[i1], _stRawOutY[i2], _stRawOutY[i3], u);
+                _stSmInX[sn] = _stCatmull(_stRawInX[i0], _stRawInX[i1], _stRawInX[i2], _stRawInX[i3], u);
+                _stSmInY[sn] = _stCatmull(_stRawInY[i0], _stRawInY[i1], _stRawInY[i2], _stRawInY[i3], u);
+                _stSmLife[sn] = _stRawLife[i1] + (_stRawLife[i2] - _stRawLife[i1]) * u;
+                _stSmInt[sn] = _stRawInt[i1] + (_stRawInt[i2] - _stRawInt[i1]) * u;
+                sn++;
+            }
+        }
+        _stSmOutX[sn] = _stRawOutX[n - 1];
+        _stSmOutY[sn] = _stRawOutY[n - 1];
+        _stSmInX[sn] = _stRawInX[n - 1];
+        _stSmInY[sn] = _stRawInY[n - 1];
+        _stSmLife[sn] = _stRawLife[n - 1];
+        _stSmInt[sn] = _stRawInt[n - 1];
+        sn++;
+        if (sn < 2) return;
+
+        const invSn = 1.0 / (sn - 1);
+        const wBoost = 0.52 + 0.58 * Math.min(1, item._ttIntensity || 0);
+        targetG.lineStyle(0);
+        for (let b = 0; b < 4; b++) {
+            const col = _darkenHex(_TRIDENT_TRAIL_BAND_COLORS[b], dk);
+            const frac = _TRIDENT_TRAIL_BAND_FRACS[b];
+            const bAlpha = _TRIDENT_TRAIL_BAND_ALPHAS[b];
+            for (let s = 0; s < sn - 1; s++) {
+                const t0 = s * invSn;
+                const t1 = (s + 1) * invSn;
+                const l0 = Math.max(0, Math.min(1, _stSmLife[s] * (1.0 - t0 * 0.28)));
+                const l1 = Math.max(0, Math.min(1, _stSmLife[s + 1] * (1.0 - t1 * 0.28)));
+                const intMid = 0.5 * (_stSmInt[s] + _stSmInt[s + 1]);
+                const alpha = bAlpha * intMid * Math.pow(0.5 * (l0 + l1), 0.92);
+                if (alpha <= 0.012) continue;
+
+                const w0 = frac * wBoost * Math.pow(l0, 0.72);
+                const w1 = frac * wBoost * Math.pow(l1, 0.72);
+                const ox0 = _stSmOutX[s], oy0 = _stSmOutY[s];
+                const ox1 = _stSmOutX[s + 1], oy1 = _stSmOutY[s + 1];
+                const ix0 = ox0 + (_stSmInX[s] - ox0) * w0;
+                const iy0 = oy0 + (_stSmInY[s] - oy0) * w0;
+                const ix1 = ox1 + (_stSmInX[s + 1] - ox1) * w1;
+                const iy1 = oy1 + (_stSmInY[s + 1] - oy1) * w1;
+
+                const poly = _acquirePoly();
+                poly.push(ox0, oy0, ox1, oy1, ix1, iy1, ix0, iy0);
+                targetG.beginFill(col, alpha > 0.92 ? 0.92 : alpha);
+                targetG.drawPolygon(poly);
+                targetG.endFill();
+            }
+        }
+    }
+
+    /**
+     * Builds & draws the Golden Trident in the battle axe's forged vector art style while
+     * keeping the user's exact silhouette: barbed butt arrow + ferrule collar, straight gold
+     * shaft with leather X-lacing wraps & scalloped grip notches, riveted cross-guard socket
+     * collar, curved U-shaped outer prongs with recessed fuller grooves, and 3 flared barbed
+     * arrowheads with honed bright cutting edges.
+     */
+    function _drawTridentSilhouettePixi(targetG, rx, ry, ux, uy, nx, ny, len, sc, dk, alpha, isGhost, glowAlpha, outlineCol, pad) {
+        const s = Math.min(1.42, sc);
+        const outlineDk = _darkenHex(0x0f172a, dk);
+        const goldDeep = _darkenHex(0xb45309, dk);
+        const goldMid = _darkenHex(0xd97706, dk);
+        const goldMain = _darkenHex(0xf59e0b, dk);
+        const goldBright = _darkenHex(0xfbbf24, dk);
+        const goldEdge = _darkenHex(0xfef08a, dk);
+        const goldHone = _darkenHex(0xfef9c3, dk);
+        const goldEngrave = _darkenHex(0x78350f, dk);
+        const leatherCol = _darkenHex(0x1e293b, dk);
+        const leatherRingCol = _darkenHex(0x0f172a, dk);
+
+        // Sleek, slender proportions matched to user's hand-drawn silhouette (30% longer shaft, trimmer width)
+        const shaftHW = 2.65 * s;
+        const shaftStartT = 0.056;
+        const shaftEndT = 0.692;
+        const collarLoT = 0.684;
+        const collarHiT = 0.742;
+        const collarHW = 6.8 * s;
+        const spread = 10.2 * s;
+        const outerProngHW = 1.9 * s;
+        const centerProngHW = 2.25 * s;
+        const centerHeadBarbHW = 5.2 * s;
+        const outerHeadBarbHW = 4.1 * s;
+        const prongBaseT = 0.734;
+        const centerBaseEndT = 0.896;
+        const outerBaseEndT = 0.872;
+        const centerTipT = 1.00;
+        const outerTipT = 0.962;
+
+        // Helper inline points for zero-alloc polygons
+        const px = (t, nOff) => rx + ux * (len * t) + nx * nOff;
+        const py = (t, nOff) => ry + uy * (len * t) + ny * nOff;
+
+        // 1. Bottom barbed arrowhead butt cap (pointing backward at t = 0)
+        const pomTipX = rx;
+        const pomTipY = ry;
+        const pomBarbW = 5.0 * s;
+        const pomBarbT = 0.088;
+        const pomThroatT = 0.052;
+        const pommelP = _acquirePoly();
+        pommelP.push(
+            pomTipX, pomTipY,
+            px(pomBarbT, pomBarbW), py(pomBarbT, pomBarbW),
+            px(pomBarbT - 0.012, pomBarbW * 0.56), py(pomBarbT - 0.012, pomBarbW * 0.56),
+            px(pomThroatT, shaftHW * 0.92), py(pomThroatT, shaftHW * 0.92),
+            px(pomThroatT, -shaftHW * 0.92), py(pomThroatT, -shaftHW * 0.92),
+            px(pomBarbT - 0.012, -pomBarbW * 0.56), py(pomBarbT - 0.012, -pomBarbW * 0.56),
+            px(pomBarbT, -pomBarbW), py(pomBarbT, -pomBarbW)
         );
+
+        // 2. Straight main shaft polygon
+        const shaftP = _acquirePoly();
+        shaftP.push(
+            px(shaftStartT, shaftHW), py(shaftStartT, shaftHW),
+            px(shaftEndT, shaftHW * 1.06), py(shaftEndT, shaftHW * 1.06),
+            px(shaftEndT, -shaftHW * 1.06), py(shaftEndT, -shaftHW * 1.06),
+            px(shaftStartT, -shaftHW), py(shaftStartT, -shaftHW)
+        );
+
+        // 3. Rounded/beveled banded cross-guard collar
+        const ch = 1.8 * s;
+        const collarP = _acquirePoly();
+        collarP.push(
+            px(collarLoT, collarHW - ch), py(collarLoT, collarHW - ch),
+            px(collarLoT + 0.010, collarHW), py(collarLoT + 0.010, collarHW),
+            px(collarHiT - 0.010, collarHW), py(collarHiT - 0.010, collarHW),
+            px(collarHiT, collarHW - ch), py(collarHiT, collarHW - ch),
+            px(collarHiT, -(collarHW - ch)), py(collarHiT, -(collarHW - ch)),
+            px(collarHiT - 0.010, -collarHW), py(collarHiT - 0.010, -collarHW),
+            px(collarLoT + 0.010, -collarHW), py(collarLoT + 0.010, -collarHW),
+            px(collarLoT, -(collarHW - ch)), py(collarLoT, -(collarHW - ch))
+        );
+
+        // 4. Center prong shaft polygon
+        const cProngP = _acquirePoly();
+        cProngP.push(
+            px(prongBaseT, centerProngHW * 1.15), py(prongBaseT, centerProngHW * 1.15),
+            px(centerBaseEndT, centerProngHW * 0.90), py(centerBaseEndT, centerProngHW * 0.90),
+            px(centerBaseEndT, -centerProngHW * 0.90), py(centerBaseEndT, -centerProngHW * 0.90),
+            px(prongBaseT, -centerProngHW * 1.15), py(prongBaseT, -centerProngHW * 1.15)
+        );
+
+        // 5. Curved U-shaped outer fork prongs (exact normal-offset filled ribbons, zero twist)
+        const uProngs = [null, null];
+        const uSteps = 8;
+        const uEndT = 0.812;
+        const uStartN = centerProngHW * 0.52;
+        const uSpanT = (uEndT - prongBaseT) * len;
+        const uSpanN = Math.max(1, spread - uStartN);
+        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+            const side = sideIdx === 0 ? 1 : -1;
+            const up = _acquirePoly();
+            // Outer edge (bottom/outside of U bowl -> outer vertical prong edge)
+            for (let k = 0; k <= uSteps; k++) {
+                const f = k / uSteps;
+                const ang = f * (Math.PI * 0.5);
+                const tC = prongBaseT + (uEndT - prongBaseT) * (1.0 - Math.cos(ang));
+                const nMag = uStartN + uSpanN * Math.sin(ang);
+                const dT = uSpanT * Math.sin(ang);
+                const dN = uSpanN * Math.cos(ang);
+                const tLen = Math.hypot(dT, dN) || 1;
+                const dtHat = dT / tLen;
+                const dnHat = dN / tLen;
+                const halfW = outerProngHW * (1.10 - 0.14 * f);
+                up.push(
+                    rx + ux * (tC * len - halfW * dnHat) + nx * (side * (nMag + halfW * dtHat)),
+                    ry + uy * (tC * len - halfW * dnHat) + ny * (side * (nMag + halfW * dtHat))
+                );
+            }
+            // Straight upper vertical tip segment (outer -> inner edge)
+            up.push(px(outerBaseEndT, side * (spread + outerProngHW * 0.96)), py(outerBaseEndT, side * (spread + outerProngHW * 0.96)));
+            up.push(px(outerBaseEndT, side * (spread - outerProngHW * 0.96)), py(outerBaseEndT, side * (spread - outerProngHW * 0.96)));
+            // Inner edge (inner vertical prong edge -> crotch above collar)
+            for (let k = uSteps; k >= 0; k--) {
+                const f = k / uSteps;
+                const ang = f * (Math.PI * 0.5);
+                const tC = prongBaseT + (uEndT - prongBaseT) * (1.0 - Math.cos(ang));
+                const nMag = uStartN + uSpanN * Math.sin(ang);
+                const dT = uSpanT * Math.sin(ang);
+                const dN = uSpanN * Math.cos(ang);
+                const tLen = Math.hypot(dT, dN) || 1;
+                const dtHat = dT / tLen;
+                const dnHat = dN / tLen;
+                const halfW = outerProngHW * (1.10 - 0.14 * f);
+                up.push(
+                    rx + ux * (tC * len + halfW * dnHat) + nx * (side * (nMag - halfW * dtHat)),
+                    ry + uy * (tC * len + halfW * dnHat) + ny * (side * (nMag - halfW * dtHat))
+                );
+            }
+            uProngs[sideIdx] = up;
+        }
+
+        // 6. Three flared barbed triangular arrowheads
+        const makeArrowHead = (tipT, barbT, throatT, centerN, barbHW, throatHW) => {
+            const hp = _acquirePoly();
+            hp.push(
+                px(tipT, centerN), py(tipT, centerN),
+                px(barbT, centerN + barbHW), py(barbT, centerN + barbHW),
+                px(barbT + 0.015, centerN + barbHW * 0.58), py(barbT + 0.015, centerN + barbHW * 0.58),
+                px(throatT, centerN + throatHW), py(throatT, centerN + throatHW),
+                px(throatT, centerN - throatHW), py(throatT, centerN - throatHW),
+                px(barbT + 0.015, centerN - barbHW * 0.58), py(barbT + 0.015, centerN - barbHW * 0.58),
+                px(barbT, centerN - barbHW), py(barbT, centerN - barbHW)
+            );
+            return hp;
+        };
+        const headC = makeArrowHead(centerTipT, 0.866, 0.892, 0, centerHeadBarbHW, centerProngHW * 0.90);
+        const headR = makeArrowHead(outerTipT, 0.848, 0.869, spread, outerHeadBarbHW, outerProngHW * 0.92);
+        const headL = makeArrowHead(outerTipT, 0.848, 0.869, -spread, outerHeadBarbHW, outerProngHW * 0.92);
+
+        if (isGhost) {
+            targetG.lineStyle(1.0, goldEdge, alpha * 0.45);
+            targetG.beginFill(goldBright, alpha);
+            targetG.drawPolygon(pommelP);
+            targetG.drawPolygon(shaftP);
+            targetG.drawPolygon(collarP);
+            targetG.drawPolygon(uProngs[0]);
+            targetG.drawPolygon(uProngs[1]);
+            targetG.drawPolygon(cProngP);
+            targetG.drawPolygon(headC);
+            targetG.drawPolygon(headR);
+            targetG.drawPolygon(headL);
+            targetG.endFill();
+            return;
+        }
+
+        // Hover / grab whole-silhouette white outline
+        if (glowAlpha > 0.02) {
+            _setOutlineStroke(targetG, 1.4 + pad * 2.0, outlineCol, glowAlpha);
+            targetG.beginFill(outlineCol, glowAlpha);
+            targetG.drawPolygon(pommelP);
+            targetG.drawPolygon(shaftP);
+            targetG.drawPolygon(uProngs[0]);
+            targetG.drawPolygon(uProngs[1]);
+            targetG.drawPolygon(cProngP);
+            targetG.drawPolygon(collarP);
+            targetG.drawPolygon(headC);
+            targetG.drawPolygon(headR);
+            targetG.drawPolygon(headL);
+            targetG.endFill();
+        }
+
+        // Layer 1: Forged barbed butt cap + bronze ferrule collar + gold rivet (axe pommel craft)
+        targetG.lineStyle(1.35, outlineDk, alpha);
+        targetG.beginFill(goldMain, alpha);
+        targetG.drawPolygon(pommelP);
+        targetG.endFill();
+        const pomShade = _acquirePoly();
+        pomShade.push(
+            pomTipX, pomTipY,
+            px(pomThroatT, 0), py(pomThroatT, 0),
+            px(pomThroatT, -shaftHW * 0.92), py(pomThroatT, -shaftHW * 0.92),
+            px(pomBarbT - 0.012, -pomBarbW * 0.56), py(pomBarbT - 0.012, -pomBarbW * 0.56),
+            px(pomBarbT, -pomBarbW), py(pomBarbT, -pomBarbW)
+        );
+        targetG.lineStyle(0);
+        targetG.beginFill(goldDeep, alpha * 0.58);
+        targetG.drawPolygon(pomShade);
+        targetG.endFill();
+        targetG.lineStyle(Math.max(1.0, 1.15 * s), goldHone, alpha * 0.85);
+        targetG.moveTo(px(pomBarbT, pomBarbW), py(pomBarbT, pomBarbW));
+        targetG.lineTo(pomTipX + ux * (len * 0.008), pomTipY + uy * (len * 0.008));
+
+        // Layer 2: Straight forged golden shaft (matching axe's bold dark outline + layered metal sheen)
+        targetG.lineStyle(1.38, outlineDk, alpha);
+        targetG.beginFill(goldMid, alpha);
+        targetG.drawPolygon(shaftP);
+        targetG.endFill();
+        targetG.lineStyle(Math.max(1.6, shaftHW * 0.92), goldBright, alpha * 0.86);
+        targetG.moveTo(px(shaftStartT + 0.010, shaftHW * 0.14), py(shaftStartT + 0.010, shaftHW * 0.14));
+        targetG.lineTo(px(shaftEndT - 0.010, shaftHW * 0.14), py(shaftEndT - 0.010, shaftHW * 0.14));
+        targetG.lineStyle(Math.max(1.1, shaftHW * 0.50), goldDeep, alpha * 0.72);
+        targetG.moveTo(px(shaftStartT + 0.010, -shaftHW * 0.46), py(shaftStartT + 0.010, -shaftHW * 0.46));
+        targetG.lineTo(px(shaftEndT - 0.010, -shaftHW * 0.46), py(shaftEndT - 0.010, -shaftHW * 0.46));
+        targetG.lineStyle(Math.max(0.9, shaftHW * 0.30), goldEdge, alpha * 0.82);
+        targetG.moveTo(px(shaftStartT + 0.012, shaftHW * 0.46), py(shaftStartT + 0.012, shaftHW * 0.46));
+        targetG.lineTo(px(shaftEndT - 0.010, shaftHW * 0.46), py(shaftEndT - 0.010, shaftHW * 0.46));
+
+        // 2b. Scalloped center grip notches (echoes both the axe's carved grip & sketch center seams)
+        const carveStart = 0.335;
+        const carveEnd = 0.485;
+        const notchCount = 5;
+        const notchOff = shaftHW * 0.42;
+        targetG.lineStyle(0);
+        targetG.beginFill(goldEngrave, alpha * 0.88);
+        for (let i = 0; i < notchCount; i++) {
+            const nt = carveStart + ((carveEnd - carveStart) * (i + 0.5)) / notchCount;
+            targetG.drawCircle(px(nt, notchOff), py(nt, notchOff), Math.max(1.05, shaftHW * 0.25));
+            targetG.drawCircle(px(nt, -notchOff), py(nt, -notchOff), Math.max(1.05, shaftHW * 0.25));
+        }
+        targetG.endFill();
+
+        // 2c. Upper & lower black leather X-lacing grip wraps + dark collar rings (axe signature!)
+        const wrapHalf = shaftHW * 0.72;
+        const laceW = Math.max(1.05, shaftHW * 0.27);
+        for (let w = 0; w < 2; w++) {
+            const wt0 = w === 0 ? 0.118 : 0.505;
+            const wt1 = w === 0 ? 0.312 : 0.665;
+            const crosses = w === 0 ? 5 : 4;
+            const segT = (wt1 - wt0) / crosses;
+            targetG.lineStyle(laceW, leatherCol, alpha * 0.96);
+            for (let c = 0; c < crosses; c++) {
+                const ta = wt0 + segT * c;
+                const tb = ta + segT;
+                targetG.moveTo(px(ta, wrapHalf), py(ta, wrapHalf));
+                targetG.lineTo(px(tb, -wrapHalf), py(tb, -wrapHalf));
+                targetG.moveTo(px(ta, -wrapHalf), py(ta, -wrapHalf));
+                targetG.lineTo(px(tb, wrapHalf), py(tb, wrapHalf));
+            }
+            // Border collar rings
+            targetG.lineStyle(Math.max(1.8, shaftHW * 0.44), leatherRingCol, alpha);
+            targetG.moveTo(px(wt0, -shaftHW * 0.98), py(wt0, -shaftHW * 0.98));
+            targetG.lineTo(px(wt0, shaftHW * 0.98), py(wt0, shaftHW * 0.98));
+            targetG.moveTo(px(wt1, -shaftHW * 0.98), py(wt1, -shaftHW * 0.98));
+            targetG.lineTo(px(wt1, shaftHW * 0.98), py(wt1, shaftHW * 0.98));
+        }
+
+        // 2d. Forged bronze ferrule band + rivet at base of shaft (matches axe ferrule)
+        const ferLoX = px(0.068, 0), ferLoY = py(0.068, 0);
+        const ferHiX = px(0.110, 0), ferHiY = py(0.110, 0);
+        targetG.lineStyle(shaftHW * 2.25, outlineDk, alpha);
+        targetG.moveTo(ferLoX, ferLoY);
+        targetG.lineTo(ferHiX, ferHiY);
+        targetG.lineStyle(shaftHW * 1.62, goldDeep, alpha);
+        targetG.moveTo(ferLoX, ferLoY);
+        targetG.lineTo(ferHiX, ferHiY);
+        targetG.lineStyle(shaftHW * 0.65, goldEdge, alpha * 0.72);
+        targetG.moveTo(ferLoX, ferLoY);
+        targetG.lineTo(ferHiX, ferHiY);
+        targetG.lineStyle(0.65, goldEngrave, alpha * 0.95);
+        targetG.beginFill(goldEdge, alpha);
+        targetG.drawCircle(px(0.089, 0), py(0.089, 0), Math.max(1.0, shaftHW * 0.24));
+        targetG.endFill();
+
+        // Layer 3: Curved U-shaped outer fork prongs with recessed darker fuller groove & honed outer ridge
+        for (let i = 0; i < 2; i++) {
+            targetG.lineStyle(1.35, outlineDk, alpha);
+            targetG.beginFill(goldMain, alpha);
+            targetG.drawPolygon(uProngs[i]);
+            targetG.endFill();
+        }
+        // Recessed darker bronze fuller groove (matches axe crescent blade fuller)
+        targetG.lineStyle(Math.max(1.4, outerProngHW * 0.64), goldDeep, alpha * 0.76);
+        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+            const side = sideIdx === 0 ? 1 : -1;
+            for (let k = 1; k <= 7; k++) {
+                const f = k / 7;
+                const ang = f * (Math.PI * 0.5);
+                const tC = prongBaseT + (uEndT - prongBaseT) * (1.0 - Math.cos(ang));
+                const nC = side * (uStartN + uSpanN * Math.sin(ang));
+                if (k === 1) targetG.moveTo(px(tC, nC - side * outerProngHW * 0.14), py(tC, nC - side * outerProngHW * 0.14));
+                else targetG.lineTo(px(tC, nC - side * outerProngHW * 0.14), py(tC, nC - side * outerProngHW * 0.14));
+            }
+            targetG.lineTo(px(outerBaseEndT - 0.008, side * (spread - outerProngHW * 0.14)), py(outerBaseEndT - 0.008, side * (spread - outerProngHW * 0.14)));
+        }
+        // Bright honed champagne outer edge bevel
+        targetG.lineStyle(Math.max(1.0, outerProngHW * 0.44), goldHone, alpha * 0.86);
+        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+            const side = sideIdx === 0 ? 1 : -1;
+            for (let k = 1; k <= 7; k++) {
+                const f = k / 7;
+                const ang = f * (Math.PI * 0.5);
+                const tC = prongBaseT + (uEndT - prongBaseT) * (1.0 - Math.cos(ang));
+                const nC = side * (uStartN + uSpanN * Math.sin(ang));
+                if (k === 1) targetG.moveTo(px(tC, nC + side * outerProngHW * 0.30), py(tC, nC + side * outerProngHW * 0.30));
+                else targetG.lineTo(px(tC, nC + side * outerProngHW * 0.30), py(tC, nC + side * outerProngHW * 0.30));
+            }
+            targetG.lineTo(px(outerBaseEndT - 0.008, side * (spread + outerProngHW * 0.30)), py(outerBaseEndT - 0.008, side * (spread + outerProngHW * 0.30)));
+        }
+
+        // Center prong shaft with recessed bronze fuller groove + specular highlight edge
+        targetG.lineStyle(1.35, outlineDk, alpha);
+        targetG.beginFill(goldBright, alpha);
+        targetG.drawPolygon(cProngP);
+        targetG.endFill();
+        targetG.lineStyle(Math.max(1.3, centerProngHW * 0.52), goldDeep, alpha * 0.72);
+        targetG.moveTo(px(prongBaseT + 0.012, -centerProngHW * 0.18), py(prongBaseT + 0.012, -centerProngHW * 0.18));
+        targetG.lineTo(px(centerBaseEndT - 0.008, -centerProngHW * 0.18), py(centerBaseEndT - 0.008, -centerProngHW * 0.18));
+        targetG.lineStyle(Math.max(0.95, centerProngHW * 0.34), goldHone, alpha * 0.88);
+        targetG.moveTo(px(prongBaseT + 0.014, centerProngHW * 0.38), py(prongBaseT + 0.014, centerProngHW * 0.38));
+        targetG.lineTo(px(centerBaseEndT - 0.008, centerProngHW * 0.38), py(centerBaseEndT - 0.008, centerProngHW * 0.38));
+
+        // Layer 4: Forged socket cross-guard collar (axe socket style: shaded bronze block, highlight band, 3 rivets)
+        targetG.lineStyle(1.38, outlineDk, alpha);
+        targetG.beginFill(goldDeep, alpha);
+        targetG.drawPolygon(collarP);
+        targetG.endFill();
+        const collarMidT = (collarLoT + collarHiT) * 0.5;
+        targetG.lineStyle(Math.max(1.8, (collarHiT - collarLoT) * len * 0.44), goldMain, alpha * 0.90);
+        targetG.moveTo(px(collarMidT + 0.005, -(collarHW - ch * 0.65)), py(collarMidT + 0.005, -(collarHW - ch * 0.65)));
+        targetG.lineTo(px(collarMidT + 0.005, collarHW - ch * 0.65), py(collarMidT + 0.005, collarHW - ch * 0.65));
+        targetG.lineStyle(Math.max(1.0, 1.3 * s), goldEdge, alpha * 0.82);
+        targetG.moveTo(px(collarMidT + 0.012, -(collarHW - ch * 0.9)), py(collarMidT + 0.012, -(collarHW - ch * 0.9)));
+        targetG.lineTo(px(collarMidT + 0.012, collarHW - ch * 0.9), py(collarMidT + 0.012, collarHW - ch * 0.9));
+        // 3 polished gold/brass rivets pinned across collar
+        targetG.lineStyle(0.7, goldEngrave, alpha * 0.95);
+        targetG.beginFill(goldEdge, alpha);
+        targetG.drawCircle(px(collarMidT, 0), py(collarMidT, 0), Math.max(1.2, 1.45 * s));
+        targetG.drawCircle(px(collarMidT, collarHW * 0.55), py(collarMidT, collarHW * 0.55), Math.max(0.9, 1.05 * s));
+        targetG.drawCircle(px(collarMidT, -collarHW * 0.55), py(collarMidT, -collarHW * 0.55), Math.max(0.9, 1.05 * s));
+        targetG.endFill();
+
+        // Layer 5: Three flared barbed arrowheads (axe blade craft: dark outline, inner fuller, honed cutting edges)
+        const drawBevelHead = (poly, tipT, barbT, throatT, centerN, barbHW, throatHW) => {
+            targetG.lineStyle(1.38, outlineDk, alpha);
+            targetG.beginFill(goldBright, alpha);
+            targetG.drawPolygon(poly);
+            targetG.endFill();
+
+            // Inner darker recessed fuller bevel triangle (mirrors axe fuller groove)
+            const fullerP = _acquirePoly();
+            fullerP.push(
+                px(tipT - 0.026, centerN), py(tipT - 0.026, centerN),
+                px(barbT + 0.018, centerN + barbHW * 0.42), py(barbT + 0.018, centerN + barbHW * 0.42),
+                px(throatT + 0.004, centerN), py(throatT + 0.004, centerN),
+                px(barbT + 0.018, centerN - barbHW * 0.42), py(barbT + 0.018, centerN - barbHW * 0.42)
+            );
+            targetG.lineStyle(0);
+            targetG.beginFill(goldDeep, alpha * 0.54);
+            targetG.drawPolygon(fullerP);
+            targetG.endFill();
+
+            // Bright honed outer razor cutting bevels on BOTH leading edges
+            targetG.lineStyle(Math.max(1.15, 1.25 * s), goldHone, alpha * 0.94);
+            targetG.moveTo(px(barbT + 0.003, centerN + barbHW * 0.92), py(barbT + 0.003, centerN + barbHW * 0.92));
+            targetG.lineTo(px(tipT - 0.006, centerN), py(tipT - 0.006, centerN));
+            targetG.lineStyle(Math.max(0.85, 0.95 * s), goldEdge, alpha * 0.72);
+            targetG.moveTo(px(barbT + 0.003, centerN - barbHW * 0.92), py(barbT + 0.003, centerN - barbHW * 0.92));
+            targetG.lineTo(px(tipT - 0.006, centerN), py(tipT - 0.006, centerN));
+        };
+
+        drawBevelHead(headL, outerTipT, 0.848, 0.869, -spread, outerHeadBarbHW, outerProngHW * 0.92);
+        drawBevelHead(headR, outerTipT, 0.848, 0.869, spread, outerHeadBarbHW, outerProngHW * 0.92);
+        drawBevelHead(headC, centerTipT, 0.866, 0.892, 0, centerHeadBarbHW, centerProngHW * 0.90);
     }
 
     function _drawBladeRibbonTrailPixi(targetG, item, outBufX, outBufY, inBufX, inBufY, liveOutX, liveOutY, liveInX, liveInY, offX, offY, dk, widthBoost) {
@@ -500,6 +985,32 @@
     }
 
 
+    function _drawEquipmentRubyDecalGfx(targetG, slot, ax, ay, fx, fy, nx, ny, radius, dk) {
+        if (!slot || !slot.active) return;
+        const dissolveP = (slot.holdTimer <= 0 && slot.dissolveTimer > 0)
+            ? Math.max(0, Math.min(1.0, slot.dissolveTimer / _ITEM_INK_DISSOLVE_DURATION))
+            : 0.0;
+        const fadeAlpha = 1.0 - dissolveP * dissolveP * (3.0 - 2.0 * dissolveP);
+        if (fadeAlpha <= 0.01) return;
+        const r = Math.max(4.5, radius);
+        const s = 1.0 - 0.35 * dissolveP;
+        const offN = (slot.slideDir || 1) * r * 0.14 * (slot.seed - 0.5);
+        const cx = ax + nx * offN;
+        const cy = ay + ny * offN;
+        targetG.lineStyle(0);
+        targetG.beginFill(_darkenHex(0xf43f5e, dk), 0.34 * fadeAlpha);
+        targetG.drawCircle(cx, cy, r * 0.95 * s);
+        targetG.endFill();
+        targetG.beginFill(_darkenHex(0xef4444, dk), 0.85 * fadeAlpha);
+        targetG.drawCircle(cx, cy, r * 0.56 * s);
+        targetG.drawCircle(cx + fx * r * 0.28 * s, cy + fy * r * 0.28 * s, r * 0.28 * s);
+        targetG.drawCircle(cx - fx * r * 0.22 * s + nx * r * 0.24 * s, cy - fy * r * 0.22 * s + ny * r * 0.24 * s, r * 0.22 * s);
+        targetG.endFill();
+        targetG.beginFill(_darkenHex(0xfecaca, dk), 0.72 * fadeAlpha);
+        targetG.drawCircle(cx + nx * r * 0.10 * s, cy + ny * r * 0.10 * s, r * 0.22 * s);
+        targetG.endFill();
+    }
+
     function _renderArmorClumpPixi(targetG, item, ix, iy, elev, dk, renderScale, glowAlpha) {
         const pieces = item.clumpPieces;
         const wearRatio = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
@@ -592,11 +1103,6 @@
         const thick = Math.max(7, (item.thickness || SHIELD_CONFIG.baseThickness) * renderScale);
         const curveBulge = thick * 0.72;
 
-        // Check yellow 1/3s parry flash (matches reverse-dash flash cadence & tint)
-        const parryFlashing = Boolean(
-            (item.parryGlowTimer || 0) > 0
-            && (Math.floor(Date.now() / 333.33) % 2 === 0)
-        );
         const bashGlowing = Boolean(item.isBashing);
 
         // Compute curved kite/tower shield outer polygon
@@ -638,16 +1144,8 @@
         const gBarX2 = gripX + tx * gripBarHalf;
         const gBarY2 = gripY + ty * gripBarHalf;
 
-        // Ground proximity outline or active parry/bash highlight border (handle + shield)
-        if (parryFlashing) {
-            targetG.lineStyle(shaftW + 7.5, 0xfef08a, 0.92);
-            targetG.moveTo(gripX, gripY);
-            targetG.lineTo(mountX, mountY);
-            targetG.moveTo(gBarX1, gBarY1);
-            targetG.lineTo(gBarX2, gBarY2);
-            targetG.lineStyle(thick * 0.75 + 7.5, 0xfef08a, 0.92);
-            targetG.drawPolygon(poly);
-        } else if (bashGlowing) {
+        // Ground proximity outline or active bash highlight border (handle + shield)
+        if (bashGlowing) {
             targetG.lineStyle(shaftW + 5.0, 0xfbbf24, 0.72);
             targetG.moveTo(gripX, gripY);
             targetG.lineTo(mountX, mountY);
@@ -671,12 +1169,12 @@
         }
 
         // Dark outer iron rim
-        const rimCol = parryFlashing ? 0xfef08a : _darkenHex(0x0f172a, dk);
-        const steelCol = parryFlashing ? 0xfde047 : _darkenHex(0x64748b, dk);
-        const woodCol = parryFlashing ? 0xfef9c3 : _darkenHex(0x7c4a24, dk);
-        const handleWoodCol = parryFlashing ? 0xfef9c3 : _darkenHex(0x5c371c, dk);
-        const gripWrapCol = parryFlashing ? 0xfde047 : _darkenHex(0x334155, dk);
-        const bossCol = parryFlashing ? 0xffffff : (bashGlowing ? 0xfbbf24 : _darkenHex(0xcbd5e1, dk));
+        const rimCol = _darkenHex(0x0f172a, dk);
+        const steelCol = _darkenHex(0x64748b, dk);
+        const woodCol = _darkenHex(0x7c4a24, dk);
+        const handleWoodCol = _darkenHex(0x5c371c, dk);
+        const gripWrapCol = _darkenHex(0x334155, dk);
+        const bossCol = bashGlowing ? 0xfbbf24 : _darkenHex(0xcbd5e1, dk);
 
         // Draw handle behind shield body (outline -> wood shaft -> iron collar -> leather T-grip)
         targetG.lineStyle(shaftW + 3.0, rimCol, 1.0);
@@ -733,6 +1231,10 @@
         // Squid ink decal on shield face
         if (item.inkSlot && item.inkSlot.active) {
             _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, cx + nx * (thick * 0.28 + curveBulge * 0.35), cy + ny * (thick * 0.28 + curveBulge * 0.35), tx, ty, nx, ny, Math.max(9, thick * 1.15), dk);
+        }
+        // Ruby Wand impact decal on shield face (fades with same duration as ink)
+        if (item.rubyDecalSlot && item.rubyDecalSlot.active) {
+            _drawEquipmentRubyDecalGfx(targetG, item.rubyDecalSlot, cx + nx * (thick * 0.28 + curveBulge * 0.38), cy + ny * (thick * 0.28 + curveBulge * 0.38), tx, ty, nx, ny, Math.max(8, thick * 0.95), dk);
         }
 
         // Suppress unused-var lint for offX/offY
@@ -1129,65 +1631,34 @@
             return;
         }
 
-        // Trident / Javelin shaft & head
-        const sw = 3.2 * Math.min(1.3, sc);
-        const startX = rx;
-        const startY = ry;
-        const hLen = 13.0 * Math.min(1.35, sc);
-        const tp = _acquirePoly();
-        tp.push(
-            tx - ux * hLen + nx * 4.5, ty - uy * hLen + ny * 4.5,
-            tx + ux * 3.0, ty + uy * 3.0,
-            tx - ux * hLen - nx * 4.5, ty - uy * hLen - ny * 4.5
-        );
-        const forkX = tx - ux * hLen;
-        const forkY = ty - uy * hLen;
-        const spread = 8.5 * Math.min(1.35, sc);
-        if (glowAlpha > 0.02) {
-            _setOutlineStroke(targetG, sw * 1.7 + pad * 2.0, outlineCol, glowAlpha);
-            targetG.moveTo(startX, startY);
-            targetG.lineTo(tx, ty);
-            if (item.isTrident) {
-                _setOutlineStroke(targetG, 2.6 + pad * 2.0, outlineCol, glowAlpha);
-                targetG.moveTo(forkX + nx * spread, forkY + ny * spread);
-                targetG.lineTo(tx + nx * spread, ty + ny * spread);
-                targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
-                targetG.lineTo(tx - nx * spread, ty - ny * spread);
-                targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
-                targetG.lineTo(forkX + nx * spread, forkY + ny * spread);
+        // Golden Trident with airborne ribbon trail & velocity-scaled motion blur ghosts
+        if (item._ttActive && item._ttTipX) {
+            _drawTridentRibbonTrailPixi(targetG, item, offX, offY, dk);
+        }
+        if (item.state === 'projectile') {
+            const spd = Math.sqrt((item.vx || 0) * (item.vx || 0) + (item.vy || 0) * (item.vy || 0));
+            if (spd >= 420) {
+                const dirX = item.vx / spd;
+                const dirY = item.vy / spd;
+                const blurMulti = Math.min(1.45, Math.max(0.42, (spd - 420) / 1150));
+                for (let gi = 3; gi >= 0; gi--) {
+                    const dist = _ITEM_AFTERIMAGE_DISTS[gi] * blurMulti;
+                    const gx = rx - dirX * dist;
+                    const gy = ry - dirY * dist;
+                    const ga = _ITEM_AFTERIMAGE_ALPHAS[gi] * Math.min(1.0, (spd - 380) / 420);
+                    if (ga <= 0.015) continue;
+                    _drawTridentSilhouettePixi(targetG, gx, gy, ux, uy, nx, ny, len, sc * _ITEM_AFTERIMAGE_SCALES[gi], dk, ga, true, 0, outlineCol, pad);
+                }
             }
-            _setOutlineStroke(targetG, 1.2 + pad * 2.0, outlineCol, glowAlpha);
-            targetG.beginFill(outlineCol, glowAlpha);
-            targetG.drawPolygon(tp);
-            targetG.endFill();
         }
-        targetG.lineStyle(sw * 1.7, _darkenHex(0x0f172a, dk), 1.0);
-        targetG.moveTo(startX, startY);
-        targetG.lineTo(tx, ty);
-        targetG.lineStyle(sw * 0.95, _darkenHex(item.isTrident ? 0x0e7490 : 0x78350f, dk), 1.0);
-        targetG.moveTo(startX, startY);
-        targetG.lineTo(tx, ty);
+        _drawTridentSilhouettePixi(targetG, rx, ry, ux, uy, nx, ny, len, sc, dk, 1.0, false, glowAlpha, outlineCol, pad);
 
-        targetG.lineStyle(1.2, _darkenHex(0x0f172a, dk), 1.0);
-        targetG.beginFill(_darkenHex(item.isTrident ? 0x67e8f9 : 0xe2e8f0, dk), 1.0);
-        targetG.drawPolygon(tp);
-        targetG.endFill();
-
-        if (item.isTrident) {
-            targetG.lineStyle(2.6, _darkenHex(0x67e8f9, dk), 1.0);
-            targetG.moveTo(forkX + nx * spread, forkY + ny * spread);
-            targetG.lineTo(tx + nx * spread, ty + ny * spread);
-            targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
-            targetG.lineTo(tx - nx * spread, ty - ny * spread);
-            targetG.moveTo(forkX - nx * spread, forkY - ny * spread);
-            targetG.lineTo(forkX + nx * spread, forkY + ny * spread);
-        }
         const projWear = (typeof item.getWearRatio === 'function') ? item.getWearRatio() : 0;
         if (projWear > 0.12) {
-            _drawEquipmentWearGfx(targetG, rx + ux * (len * 0.62), ry + uy * (len * 0.62), ux, uy, nx, ny, len * 0.30, Math.max(4.0, sw * 1.4), projWear, item.wearSeed, dk);
+            _drawEquipmentWearGfx(targetG, rx + ux * (len * 0.68), ry + uy * (len * 0.68), ux, uy, nx, ny, len * 0.28, 12.0 * Math.min(1.35, sc), projWear, item.wearSeed, dk);
         }
         if (item.inkSlot && item.inkSlot.active) {
-            _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, tx - ux * (hLen * 0.65), ty - uy * (hLen * 0.65), ux, uy, nx, ny, Math.max(7.0, hLen * 0.62), dk);
+            _drawEquipmentInkSplotchGfx(targetG, item.inkSlot, rx + ux * (len * 0.84), ry + uy * (len * 0.84), ux, uy, nx, ny, 14.0 * Math.min(1.35, sc), dk);
         }
     }
 
@@ -1518,15 +1989,43 @@
                 continue;
             }
 
-            if (item.isWeapon || item.isTrident || item.isJavelin) {
+            if (item.isRubyWand && typeof renderPixiRubyWandShadow === 'function') {
+                renderPixiRubyWandShadow(g, item, item.x + shadOffX, item.y + shadOffY, elev, shAlpha, 1.0 + 0.14 * elev);
+                g.lineStyle(0);
+                continue;
+            }
+
+            if (item.isWeapon || item.isTrident) {
                 const line = getWeaponSegmentLine(item, _weaponLineScratch);
                 const srx = line.rootX + shadOffX;
                 const sry = line.rootY + shadOffY;
                 const stx = line.tipX + shadOffX;
                 const sty = line.tipY + shadOffY;
-                g.lineStyle(Math.max(4.5, r * 0.85), 0x0f172a, shAlpha * 0.85);
+                g.lineStyle(item.isTrident ? Math.max(3.2, 4.4 * Math.min(1.42, item.levelScale || 1.0)) : Math.max(4.5, r * 0.85), 0x0f172a, shAlpha * 0.85);
                 g.moveTo(srx, sry);
                 g.lineTo(stx, sty);
+                if (item.isTrident) {
+                    const tSc = Math.min(1.42, item.levelScale || 1.0);
+                    const tLen = line.length || 80;
+                    const tnx = -line.dirY;
+                    const tny = line.dirX;
+                    const spreadS = 10.2 * tSc;
+                    const colX = srx + line.dirX * (tLen * 0.713);
+                    const colY = sry + line.dirY * (tLen * 0.713);
+                    const forkBaseX = srx + line.dirX * (tLen * 0.79);
+                    const forkBaseY = sry + line.dirY * (tLen * 0.79);
+                    const forkTipX = srx + line.dirX * (tLen * 0.962);
+                    const forkTipY = sry + line.dirY * (tLen * 0.962);
+                    g.lineStyle(Math.max(2.8, 3.6 * tSc), 0x0f172a, shAlpha * 0.82);
+                    g.moveTo(colX - tnx * (6.6 * tSc), colY - tny * (6.6 * tSc));
+                    g.lineTo(colX + tnx * (6.6 * tSc), colY + tny * (6.6 * tSc));
+                    g.moveTo(forkBaseX + tnx * spreadS, forkBaseY + tny * spreadS);
+                    g.lineTo(forkTipX + tnx * spreadS, forkTipY + tny * spreadS);
+                    g.moveTo(forkBaseX - tnx * spreadS, forkBaseY - tny * spreadS);
+                    g.lineTo(forkTipX - tnx * spreadS, forkTipY - tny * spreadS);
+                    g.moveTo(forkBaseX - tnx * spreadS, forkBaseY - tny * spreadS);
+                    g.lineTo(forkBaseX + tnx * spreadS, forkBaseY + tny * spreadS);
+                }
                 g.lineStyle(0);
                 g.beginFill(0x0f172a, shAlpha);
                 if (item.isFlail) {
@@ -1569,11 +2068,9 @@
         if (!g) return;
         const list = _getItemsArray();
         const floorG = floorGOpt || null;
+        const hasRubyActive = (typeof rubyProjectiles !== 'undefined' && Array.isArray(rubyProjectiles) && rubyProjectiles.length > 0)
+            || (typeof rubyFxList !== 'undefined' && Array.isArray(rubyFxList) && rubyFxList.length > 0);
         if (!list || list.length === 0) {
-            if (g._hasVectorContent && typeof g.clear === 'function') {
-                g.clear();
-                g._hasVectorContent = false;
-            }
             if (floorG) {
                 if (floorG._hasVectorContent && typeof floorG.clear === 'function') {
                     floorG.clear();
@@ -1584,6 +2081,19 @@
                     floorG.filterArea = null;
                 }
                 floorG.visible = false;
+            }
+            if (!hasRubyActive) {
+                if (g._hasVectorContent && typeof g.clear === 'function') {
+                    g.clear();
+                    g._hasVectorContent = false;
+                }
+                return;
+            }
+            if (typeof g.clear === 'function') g.clear();
+            g._hasVectorContent = true;
+            if (typeof renderPixiRubyProjectilesAndFX === 'function') {
+                renderPixiRubyProjectilesAndFX(g, camera, width || 1920, height || 1080);
+                g.lineStyle(0);
             }
             return;
         }
@@ -1627,11 +2137,11 @@
             if (item.x < vL || item.x > vR || item.y < vT || item.y > vB) continue;
 
             const depthVis = _readGrabbableFloorDepthVisuals(item);
-            const elev = (typeof item.getShadowElevation === 'function' && item.isCarried())
-                ? item.getShadowElevation()
-                : ((typeof item.getElevation === 'function') ? item.getElevation() : (item.elevation || 0));
-            const floorLayerThreshold = groundDepth * 0.875;
-            const useFloorLayer = Boolean(floorG && !item.isCarried() && depthVis.floorDepth >= floorLayerThreshold);
+            const elev = (typeof item.getElevation === 'function')
+                ? item.getElevation()
+                : ((typeof item.elevation === 'number') ? item.elevation : 0);
+            const floorLayerThreshold = groundDepth * 0.96;
+            const useFloorLayer = Boolean(floorG && !item.isCarried() && item.state !== 'stuck' && !item._fallActive && depthVis.floorDepth >= floorLayerThreshold);
             const targetG = useFloorLayer ? floorG : g;
             const shaderHandlesDarken = Boolean(useFloorLayer && DepthFilterCls && typeof DepthFilterCls.getSharedBucket === 'function');
             const dk = shaderHandlesDarken ? 1.0 : depthVis.darken;
@@ -1644,7 +2154,7 @@
             const glowAlpha = Math.max(0, Math.min(1, item.outlineAlpha || 0));
             const itemGlowAlpha = (item.state === 'idle_world') ? glowAlpha : 0.0;
 
-            const isWep = Boolean(item.isWeapon || item.isTrident || item.isJavelin);
+            const isWep = Boolean(item.isWeapon || item.isTrident);
             const isShd = Boolean(item.isShield);
             if (useFloorLayer) {
                 floorG._hasVectorContent = true;
@@ -1666,6 +2176,12 @@
                     if (ly1 < wy1) wy1 = ly1;
                     if (lx2 > wx2) wx2 = lx2;
                     if (ly2 > wy2) wy2 = ly2;
+                } else if (item.isRubyWand) {
+                    const wandPad = (item.worldLength || 48) * 0.65 * renderScale + 22;
+                    wx1 = ix - wandPad;
+                    wy1 = iy - wandPad;
+                    wx2 = ix + wandPad;
+                    wy2 = iy + wandPad;
                 }
                 const sx1 = wx1 * viewScale + viewX;
                 const sy1 = wy1 * viewScale + viewY;
@@ -1679,6 +2195,15 @@
 
             if (isShd) {
                 _renderShieldItemPixi(targetG, item, ix, iy, elev, dk, renderScale, itemGlowAlpha);
+                if (typeof targetG.lineStyle === 'function') targetG.lineStyle(0);
+                if (item.state === 'idle_world' && item.promptAlpha > 0.02) {
+                    _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha, item.promptFlipperSide);
+                }
+                continue;
+            }
+
+            if (item.isRubyWand && typeof renderPixiRubyWandItem === 'function') {
+                renderPixiRubyWandItem(targetG, item, ix, iy, elev, dk, renderScale, itemGlowAlpha);
                 if (typeof targetG.lineStyle === 'function') targetG.lineStyle(0);
                 if (item.state === 'idle_world' && item.promptAlpha > 0.02) {
                     _drawDiegeticPromptGraphic(g, ix, iy, isGamepad, item.promptAlpha, item.promptFlipperSide);
@@ -1975,6 +2500,10 @@
             }
         }
         g.lineStyle(0);
+        if (typeof renderPixiRubyProjectilesAndFX === 'function') {
+            renderPixiRubyProjectilesAndFX(g, camera, viewW, viewH);
+            g.lineStyle(0);
+        }
         if (floorG) {
             floorG.lineStyle(0);
             floorG.visible = hasFloorItem;

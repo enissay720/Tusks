@@ -1,3 +1,37 @@
+// Pre-allocated zero-allocation constants & scratch objects for Trident ballistics
+const _TRIDENT_DMG_V_MIN = 200;
+const _TRIDENT_DMG_V_MAX = 2200;
+const _TRIDENT_MAX_RAW_DMG = 187.5; // +50% over original 125 HP cap
+// Armor-pen speed thresholds shifted 30% lower than original [520, 1000, 1400] px/s
+const _TRIDENT_PEN_V_25 = 364;  // 0.70 * 520 px/s
+const _TRIDENT_PEN_V_50 = 700;  // 0.70 * 1000 px/s
+const _TRIDENT_PEN_V_75 = 980;  // 0.70 * 1400 px/s
+const _TRIDENT_CLIP_V_MIN = 420;
+const _TRIDENT_CLIP_V_MAX = 1550;
+const _TRIDENT_CLIP_P_MAX = 0.62;
+
+const _tridentLineScratchA = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 1, dirY: 0, length: 0, radius: 9 };
+const _tridentLineScratchB = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 1, dirY: 0, length: 0, radius: 8 };
+const _tridentShieldLineScratch = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 0, dirY: 1, normalX: 1, normalY: 0, length: 0, radius: 0, thickness: 12 };
+const _tridentSegSegScratch = { x1: 0, y1: 0, x2: 0, y2: 0, dSq: Infinity };
+const _tridentHitScratch = { x: 0, y: 0, nx: 0, ny: 0, overlap: 0 };
+const _obsRayHitScratch = { x: 0, y: 0, nx: 0, ny: 0, t: 0, hit: false };
+const _tridentVelScratch = { vx: 0, vy: 0, bodyVx: 0, bodyVy: 0, muscleVx: 0, muscleVy: 0 };
+const _tridentPierceSegs = new Int16Array(3);
+
+function _getTridentArmorPenRatio(speed) {
+    if (speed < _TRIDENT_PEN_V_25) return 0.00;
+    if (speed < _TRIDENT_PEN_V_50) return 0.25;
+    if (speed < _TRIDENT_PEN_V_75) return 0.50;
+    return 0.75;
+}
+
+function _getTridentClipChance(speed) {
+    if (speed <= _TRIDENT_CLIP_V_MIN) return 0.0;
+    const t = Math.min(1.0, (speed - _TRIDENT_CLIP_V_MIN) / (_TRIDENT_CLIP_V_MAX - _TRIDENT_CLIP_V_MIN));
+    return t * _TRIDENT_CLIP_P_MAX;
+}
+
 // ProjectileManager Coordinator & Global Exports
 /**
  * Centralized Projectile Manager
@@ -58,19 +92,25 @@ class ProjectileManager {
             // Active collision sweeps for airborne or unanchored dragged harpoons
             if (proj.type === 'HARPOON' && (proj.state === 'FLYING' || proj.state === 'UNANCHORED')) {
                 this.checkHarpoonCollisions(proj, aliveWhales, aliveCount, obstacles);
-            } else if ((proj.type === 'TRIDENT' || proj.type === 'JAVELIN' || proj.isTrident || proj.isJavelin) && proj.state === 'projectile') {
-                // Milestone 5: Ballistic Trident / Javelin collision & armor penetration (NO impact FX)
+            } else if ((proj.type === 'TRIDENT' || proj.isTrident) && proj.state === 'projectile') {
+                // Ballistic Trident collision: velocity damage, tiered armor pen, multi-pierce, clip-through, deflection & stick
                 this.checkThrownWeaponCollisions(proj, aliveWhales, aliveCount, obstacles);
             }
         }
     }
 
     /**
-     * Milestone 5: Ballistic Trident / Javelin hit detection & armor penetration.
-     * Strictly NO weapon impact VFX in this milestone.
+     * Ballistic Trident hit detection:
+     * - Velocity-scaled 0–187.5 HP raw damage
+     * - 4-tier non-splitting armor penetration (full damage to armor + 0% / 25% / 50% / 75% to segment)
+     * - Angle-dependent 1–3 segment pierce with per-throw segment deduplication
+     * - Speed-scaled clip-through vs. held weapons and raised shields
+     * - Mid-air weapon momentum deflection & durability wear
+     * - Raised shield stick (direct) or reflect (glancing)
+     * - Harpoon-style sticking with 1.0–2.0 s fall-off timer
      */
     checkThrownWeaponCollisions(proj, aliveWhales, count, obstacles) {
-        if (!proj || proj.isDead || proj.state !== 'projectile') return;
+        if (!proj || proj.isDead || proj.isBroken || proj.state !== 'projectile') return;
         const speed = Math.sqrt((proj.vx || 0) * (proj.vx || 0) + (proj.vy || 0) * (proj.vy || 0));
         if (speed <= 40) {
             if (typeof proj.deactivate === 'function') proj.deactivate();
@@ -81,56 +121,226 @@ class ProjectileManager {
         const rootX = (proj.rootX !== undefined) ? proj.rootX : proj.x;
         const rootY = (proj.rootY !== undefined) ? proj.rootY : proj.y;
         const hitRad = Math.max(8, proj.radius || 9);
+        const dirX = (speed > 0.001) ? (proj.vx / speed) : Math.cos(proj.angle || 0);
+        const dirY = (speed > 0.001) ? (proj.vy / speed) : Math.sin(proj.angle || 0);
 
-        // 1. Obstacle collision sweep (tip, mid, and root so narrow pillars cannot be skipped)
-        const midX = (rootX + tipX) * 0.5;
-        const midY = (rootY + tipY) * 0.5;
+        // 1. Obstacle collision sweep using exact visual-surface raycast (zero floating gap on concave rocks/planks!)
         if (obstacles && obstacles.length > 0) {
+            const sweepStartX = rootX - dirX * 8;
+            const sweepStartY = rootY - dirY * 8;
             for (let o = 0; o < obstacles.length; o++) {
                 const obs = obstacles[o];
                 if (!obs) continue;
                 const obsR = (obs.radius || 30) + hitRad;
-                if (Math.abs(tipX - obs.x) > obsR + 48 && Math.abs(proj.x - obs.x) > obsR + 48 && Math.abs(rootX - obs.x) > obsR + 48) continue;
-                if (Math.abs(tipY - obs.y) > obsR + 48 && Math.abs(proj.y - obs.y) > obsR + 48 && Math.abs(rootY - obs.y) > obsR + 48) continue;
-                let hit = null;
-                for (let k = 0; k < 3; k++) {
-                    const sx = (k === 0) ? tipX : ((k === 1) ? midX : rootX);
-                    const sy = (k === 0) ? tipY : ((k === 1) ? midY : rootY);
-                    if (typeof obs.resolveCircleCollision === 'function') {
-                        hit = obs.resolveCircleCollision(sx, sy, hitRad);
+                if (Math.abs(tipX - obs.x) > obsR + 56 && Math.abs(proj.x - obs.x) > obsR + 56 && Math.abs(rootX - obs.x) > obsR + 56) continue;
+                if (Math.abs(tipY - obs.y) > obsR + 56 && Math.abs(proj.y - obs.y) > obsR + 56 && Math.abs(rootY - obs.y) > obsR + 56) continue;
+
+                let surfaceHit = null;
+                if (typeof obs.raycastVisualSurface === 'function') {
+                    surfaceHit = obs.raycastVisualSurface(sweepStartX, sweepStartY, tipX, tipY, _obsRayHitScratch);
+                } else if (typeof obs.resolveCircleCollision === 'function') {
+                    const cHit = obs.resolveCircleCollision(tipX, tipY, 0);
+                    if (cHit) {
+                        _obsRayHitScratch.x = tipX + cHit.nx * cHit.overlap;
+                        _obsRayHitScratch.y = tipY + cHit.ny * cHit.overlap;
+                        _obsRayHitScratch.nx = cHit.nx;
+                        _obsRayHitScratch.ny = cHit.ny;
+                        _obsRayHitScratch.hit = true;
+                        surfaceHit = _obsRayHitScratch;
+                    }
+                } else {
+                    const dx = tipX - obs.x;
+                    const dy = tipY - obs.y;
+                    const d = Math.sqrt(dx * dx + dy * dy);
+                    if (d < (obs.radius || 30) && d > 0.001) {
+                        _obsRayHitScratch.nx = dx / d;
+                        _obsRayHitScratch.ny = dy / d;
+                        _obsRayHitScratch.x = obs.x + _obsRayHitScratch.nx * (obs.radius || 30);
+                        _obsRayHitScratch.y = obs.y + _obsRayHitScratch.ny * (obs.radius || 30);
+                        _obsRayHitScratch.hit = true;
+                        surfaceHit = _obsRayHitScratch;
+                    }
+                }
+
+                if (surfaceHit) {
+                    // Embed the barbed spearhead tip 10px directly INTO the real obstacle outline
+                    const embedPx = 10.0;
+                    const fxX = surfaceHit.x;
+                    const fxY = surfaceHit.y;
+                    const ux = Math.cos(proj.angle || Math.atan2(dirY, dirX));
+                    const uy = Math.sin(proj.angle || Math.atan2(dirY, dirX));
+                    const halfLen = (proj.worldLength || 90) * 0.5;
+                    const embTipX = fxX + ux * embedPx;
+                    const embTipY = fxY + uy * embedPx;
+                    proj.x = embTipX - ux * halfLen;
+                    proj.y = embTipY - uy * halfLen;
+                    proj.rootX = proj.x - ux * halfLen;
+                    proj.rootY = proj.y - uy * halfLen;
+                    proj.tipX = embTipX;
+                    proj.tipY = embTipY;
+
+                    if (typeof proj.attachToObstacle === 'function') {
+                        proj.attachToObstacle(obs, -surfaceHit.nx, -surfaceHit.ny);
                     } else {
-                        const dx = sx - obs.x;
-                        const dy = sy - obs.y;
-                        const d = Math.sqrt(dx * dx + dy * dy);
-                        if (d < obsR && d > 0.001) {
-                            hit = { nx: dx / d, ny: dy / d, overlap: obsR - d };
+                        proj.vx = (proj.vx || 0) * -0.25;
+                        proj.vy = (proj.vy || 0) * -0.25;
+                        if (typeof proj.deactivate === 'function') proj.deactivate();
+                    }
+
+                    const obsCol = obs.baseColor || obs.woodColor || obs.ironColor || obs.color || '#6b7280';
+                    if (typeof spawnHarpoonImpactFX === 'function') {
+                        const outwardAngle = (surfaceHit.nx !== 0 || surfaceHit.ny !== 0)
+                            ? Math.atan2(surfaceHit.ny, surfaceHit.nx)
+                            : ((proj.angle || 0) + Math.PI);
+                        spawnHarpoonImpactFX(fxX, fxY, outwardAngle, obsCol, false);
+                    }
+                    if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') {
+                        sfx.playClashAt(fxX, fxY);
+                    }
+                    if (typeof particles !== 'undefined' && Array.isArray(particles)) {
+                        const fnSp = (typeof _spawnSpark === 'function') ? _spawnSpark : (typeof getPooledSpark === 'function' ? getPooledSpark : null);
+                        if (fnSp) {
+                            for (let s = 0; s < 4; s++) {
+                                particles.push(fnSp(fxX, fxY, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#facc15'));
+                            }
                         }
                     }
-                    if (hit) break;
+                    if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager && typeof rendererPixi.particlesManager.emitSparks === 'function') {
+                        rendererPixi.particlesManager.emitSparks(fxX, fxY, 14);
+                    }
+                    return;
+                } else {
+                    // Near-miss obstacle scrape FX (matches harpoon scrape behavior)
+                    const obsRad = obs.radius || 30;
+                    const dxSeg = tipX - rootX;
+                    const dySeg = tipY - rootY;
+                    const lenSq = dxSeg * dxSeg + dySeg * dySeg;
+                    const tSeg = lenSq > 0.0001 ? Math.max(0, Math.min(1, ((obs.x - rootX) * dxSeg + (obs.y - rootY) * dySeg) / lenSq)) : 0;
+                    const projX = rootX + tSeg * dxSeg;
+                    const projY = rootY + tSeg * dySeg;
+                    const distSq = (obs.x - projX) * (obs.x - projX) + (obs.y - projY) * (obs.y - projY);
+                    const scrapeMargin = obsRad + 14.0;
+                    if (distSq <= scrapeMargin * scrapeMargin) {
+                        const obsId = obs.id !== undefined ? obs.id : o;
+                        if (proj._scrapedObsSet && !proj._scrapedObsSet.has(obsId)) {
+                            proj._scrapedObsSet.add(obsId);
+                            const distObs = Math.sqrt(distSq) || 1;
+                            const scrapeX = obs.x + ((projX - obs.x) / distObs) * obsRad;
+                            const scrapeY = obs.y + ((projY - obs.y) / distObs) * obsRad;
+                            const obsCol = obs.baseColor || obs.woodColor || obs.ironColor || obs.color || '#6b7280';
+                            if (typeof spawnHarpoonScrapeFX === 'function') {
+                                spawnHarpoonScrapeFX(scrapeX, scrapeY, Math.atan2(dirY, dirX), obsCol, speed);
+                            }
+                        }
+                    }
                 }
-                if (hit) {
-                    proj.x += hit.nx * (hit.overlap || 4);
-                    proj.y += hit.ny * (hit.overlap || 4);
-                    proj.vx = (proj.vx || 0) * -0.25;
-                    proj.vy = (proj.vy || 0) * -0.25;
-                    if (typeof proj.deactivate === 'function') proj.deactivate();
+            }
+        }
+
+        const thrower = proj.thrower || null;
+        const pMinX = Math.min(rootX, tipX) - hitRad;
+        const pMaxX = Math.max(rootX, tipX) + hitRad;
+        const pMinY = Math.min(rootY, tipY) - hitRad;
+        const pMaxY = Math.max(rootY, tipY) + hitRad;
+        const clipChance = _getTridentClipChance(speed);
+
+        // 2. Held-weapon mid-air collision & momentum deflection (before hitting owner body)
+        if (typeof _testWeaponVsWeapon === 'function' && typeof getWeaponSegmentLine === 'function') {
+            const pLine = getWeaponSegmentLine(proj, _tridentLineScratchA);
+            for (let i = 0; i < count; i++) {
+                const owner = aliveWhales[i];
+                if (!owner || owner.isDead || owner.isSquid) continue;
+                if (owner === thrower && (proj.selfGraceTimer || 0) > 0) continue;
+                if (thrower && thrower.team !== 0 && thrower.team === owner.team) continue;
+                if (thrower && typeof areInLoveProtected === 'function' && areInLoveProtected(thrower, owner)) continue;
+                if (owner.invulnTimer > 0 || owner.hitGraceTimer > 0 || owner.protectionTimer > 0
+                    || (owner.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))) continue;
+                if (owner._bbMinX !== undefined) {
+                    if (pMaxX < owner._bbMinX - 160 || pMinX > owner._bbMaxX + 160 || pMaxY < owner._bbMinY - 160 || pMinY > owner._bbMaxY + 160) continue;
+                }
+                const wL = owner.leftFlipperItem || null;
+                const wR = owner.rightFlipperItem || null;
+                for (let wi = 0; wi < 2; wi++) {
+                    const heldWep = (wi === 0) ? wL : wR;
+                    if (!heldWep || heldWep === proj || heldWep.isDead || heldWep.isBroken) continue;
+                    if (wi === 1 && heldWep === wL) continue;
+                    if (heldWep.isShield || heldWep.category === 'shield' || heldWep.isArmorClump) continue;
+                    if (!heldWep.isWeapon && heldWep.category !== 'weapon' && !heldWep.isTrident) continue;
+
+                    const wLine = getWeaponSegmentLine(heldWep, _tridentLineScratchB);
+                    if (!_testWeaponVsWeapon(proj, pLine, heldWep, wLine, _tridentHitScratch)) continue;
+                    if (typeof proj.canDeflectFromWeapon === 'function' && !proj.canDeflectFromWeapon(heldWep, 0.14)) continue;
+
+                    // Velocity-scaled clip-through check
+                    if (clipChance > 0 && Math.random() < clipChance) {
+                        proj.vx *= 0.88;
+                        proj.vy *= 0.88;
+                        continue;
+                    }
+
+                    const hX = _tridentHitScratch.x;
+                    const hY = _tridentHitScratch.y;
+                    let wvx = owner.vx || 0;
+                    let wvy = owner.vy || 0;
+                    if (typeof _getWeaponContactVelocity === 'function') {
+                        _getWeaponContactVelocity(owner, heldWep, hX, hY, _tridentVelScratch);
+                        wvx = _tridentVelScratch.vx;
+                        wvy = _tridentVelScratch.vy;
+                    }
+                    const projMass = Math.max(0.25, proj.effectiveMass || proj.baseMass || 1.15);
+                    const wepMass = Math.max(0.25, heldWep.effectiveMass || heldWep.baseMass || 1.0);
+                    const massRatio = Math.max(0.45, Math.min(2.2, wepMass / projMass));
+
+                    // Apply held weapon's momentum directly to the flying trident's velocity & spin
+                    const relVx = wvx - (proj.vx || 0);
+                    const relVy = wvy - (proj.vy || 0);
+                    const relSpd = Math.sqrt(relVx * relVx + relVy * relVy);
+                    const transfer = Math.min(1.35, 0.58 * massRatio);
+                    proj.vx = (proj.vx || 0) * 0.48 + wvx * (0.52 * massRatio) + relVx * (0.28 * transfer);
+                    proj.vy = (proj.vy || 0) * 0.48 + wvy * (0.52 * massRatio) + relVy * (0.28 * transfer);
+                    const rx = hX - proj.x;
+                    const ry = hY - proj.y;
+                    const torque = (rx * relVy - ry * relVx) * 0.00055 * massRatio;
+                    proj.angularVel = Math.max(-18, Math.min(18, (proj.angularVel || 0) + torque + (Math.random() - 0.5) * 2.0));
+
+                    // Separate slightly along contact normal
+                    if (_tridentHitScratch.overlap > 0.1) {
+                        proj.x -= _tridentHitScratch.nx * (_tridentHitScratch.overlap + 2);
+                        proj.y -= _tridentHitScratch.ny * (_tridentHitScratch.overlap + 2);
+                    }
+                    proj.selfGraceTimer = Math.max(proj.selfGraceTimer || 0, 0.10);
+
+                    // Apply durability damage to both weapons
+                    const durDmg = Math.max(6, Math.min(48, relSpd * 0.028 * massRatio));
+                    if (typeof heldWep.applyDurabilityDamage === 'function') {
+                        heldWep.applyDurabilityDamage(durDmg * 0.35);
+                    }
+                    if (typeof proj.applyDurabilityDamage === 'function') {
+                        proj.applyDurabilityDamage(durDmg);
+                    }
+                    if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') {
+                        sfx.playClashAt(hX, hY);
+                    }
+                    if (typeof spawnHarpoonImpactFX === 'function') {
+                        spawnHarpoonImpactFX(hX, hY, Math.atan2(-_tridentHitScratch.ny, -_tridentHitScratch.nx), '#fbbf24', true);
+                    }
+                    if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager && typeof rendererPixi.particlesManager.emitSparks === 'function') {
+                        rendererPixi.particlesManager.emitSparks(hX, hY, 12);
+                    }
+                    if (proj.isBroken || proj.isDead) {
+                        if (typeof proj._unregisterFromProjectileMgr === 'function') proj._unregisterFromProjectileMgr();
+                        return;
+                    }
                     return;
                 }
             }
         }
 
-        // 2. Whale & Squid collision & force-gated armor penetration sweep
-        const thrower = proj.thrower || null;
-        const penThresh = proj.armorPenetrationSpeedThreshold || 650;
-        const chargeThresh = proj.armorPenetrationChargeThreshold || 0.42;
-        const penForce = Math.max(speed, proj.lastThrowSpeed || 0);
-        const dirX = (speed > 0.001) ? (proj.vx / speed) : Math.cos(proj.angle || 0);
-        const dirY = (speed > 0.001) ? (proj.vy / speed) : Math.sin(proj.angle || 0);
+        // 3. Whale & Squid collision sweep: raised shield block/clip/stick/reflect + 0–187.5 velocity damage & multi-segment pierce
+        const dmgNorm = Math.max(0, Math.min(1, (speed - _TRIDENT_DMG_V_MIN) / (_TRIDENT_DMG_V_MAX - _TRIDENT_DMG_V_MIN)));
+        const rawDmg = dmgNorm * _TRIDENT_MAX_RAW_DMG;
+        const penRatio = _getTridentArmorPenRatio(speed);
         const massFavor = proj.combatMassFavor || (1.0 + (Math.max(1, proj.lastThrowerLevel || 1) - 1) * 0.04);
-        const pMinX = Math.min(rootX, tipX) - hitRad;
-        const pMaxX = Math.max(rootX, tipX) + hitRad;
-        const pMinY = Math.min(rootY, tipY) - hitRad;
-        const pMaxY = Math.max(rootY, tipY) + hitRad;
         const abx = tipX - rootX;
         const aby = tipY - rootY;
         const abLenSq = abx * abx + aby * aby;
@@ -142,6 +352,9 @@ class ProjectileManager {
             if (!victim || victim.isDead) continue;
             if (victim === thrower && (proj.selfGraceTimer || 0) > 0) continue;
             if (thrower && thrower.team !== 0 && thrower.team === victim.team) continue;
+            if (thrower && typeof areInLoveProtected === 'function' && areInLoveProtected(thrower, victim)) continue;
+            if (victim.invulnTimer > 0 || victim.hitGraceTimer > 0 || victim.protectionTimer > 0
+                || (victim.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))) continue;
             if (proj._projHitWhales && proj._projHitWhales.has(victim)) continue;
 
             if (victim._bbMinX !== undefined) {
@@ -153,106 +366,268 @@ class ProjectileManager {
             let hitSeg = -1;
             let hitX = tipX;
             let hitY = tipY;
+            let hitUb = 0.5;
             for (let n = 0; n < nodes.length; n++) {
                 const nd = nodes[n];
                 const r = (nd.radius || 14) + hitRad;
                 let cx = rootX;
                 let cy = rootY;
+                let tSeg = 0.5;
                 if (abLenSq > 0.0001) {
-                    let t = ((nd.x - rootX) * abx + (nd.y - rootY) * aby) / abLenSq;
-                    if (t < 0) t = 0;
-                    else if (t > 1) t = 1;
-                    cx = rootX + abx * t;
-                    cy = rootY + aby * t;
+                    tSeg = ((nd.x - rootX) * abx + (nd.y - rootY) * aby) / abLenSq;
+                    if (tSeg < 0) tSeg = 0;
+                    else if (tSeg > 1) tSeg = 1;
+                    cx = rootX + abx * tSeg;
+                    cy = rootY + aby * tSeg;
                 }
                 const dx = nd.x - cx;
                 const dy = nd.y - cy;
                 if (dx * dx + dy * dy <= r * r) {
                     hitSeg = n;
-                    hitX = nd.x;
-                    hitY = nd.y;
+                    hitX = cx;
+                    hitY = cy;
+                    hitUb = tSeg;
                     break;
                 }
             }
-            if (hitSeg === -1) continue;
+            // Check active raised shield blocking directly against shield surface first (so shields intercept before spine!)
+            const activeShield = (!victim.isSquid && typeof _getActiveBlockingShield === 'function')
+                ? _getActiveBlockingShield(victim)
+                : null;
+            let hitShieldDirect = false;
+            let shieldHitX = tipX;
+            let shieldHitY = tipY;
+            if (activeShield && typeof _closestPointsSegSeg === 'function') {
+                const sLine = (typeof activeShield.getSegmentLine === 'function')
+                    ? activeShield.getSegmentLine(_tridentShieldLineScratch)
+                    : (typeof getShieldSegmentLine === 'function' ? getShieldSegmentLine(activeShield, _tridentShieldLineScratch) : null);
+                if (sLine) {
+                    _closestPointsSegSeg(rootX, rootY, tipX, tipY, sLine.rootX, sLine.rootY, sLine.tipX, sLine.tipY, _tridentSegSegScratch);
+                    const sHitR = hitRad + (sLine.thickness || 12) * 0.55;
+                    if (_tridentSegSegScratch.dSq <= sHitR * sHitR) {
+                        hitShieldDirect = true;
+                        shieldHitX = (_tridentSegSegScratch.x1 + _tridentSegSegScratch.x2) * 0.5;
+                        shieldHitY = (_tridentSegSegScratch.y1 + _tridentSegSegScratch.y2) * 0.5;
+                    }
+                }
+            }
+
+            if (hitSeg === -1 && !hitShieldDirect) continue;
+
+            if (hitShieldDirect) {
+                hitX = shieldHitX;
+                hitY = shieldHitY;
+            }
+            const isBlockedArc = Boolean(activeShield && (
+                hitShieldDirect ||
+                ((typeof _isWeaponBlockedByShield === 'function')
+                    ? _isWeaponBlockedByShield(thrower, victim, proj, tipX, tipY, hitX, hitY)
+                    : true)
+            ));
+            if (activeShield && isBlockedArc) {
+                const didClipShield = (clipChance > 0 && Math.random() < clipChance);
+                if (didClipShield) {
+                    proj.vx *= 0.84;
+                    proj.vy *= 0.84;
+                    if (hitSeg === -1) continue;
+                } else {
+                    const vAng = victim.angle || 0;
+                    let sNormX = (typeof activeShield.normalX === 'number' && Number.isFinite(activeShield.normalX))
+                        ? activeShield.normalX
+                        : Math.cos(vAng);
+                    let sNormY = (typeof activeShield.normalY === 'number' && Number.isFinite(activeShield.normalY))
+                        ? activeShield.normalY
+                        : Math.sin(vAng);
+                    const sLen = Math.hypot(sNormX, sNormY);
+                    if (sLen > 0.001) {
+                        sNormX /= sLen;
+                        sNormY /= sLen;
+                    }
+                    // Ensure sNorm faces incoming trident (dot(sNorm, dir) <= 0)
+                    if (sNormX * dirX + sNormY * dirY > 0) {
+                        sNormX = -sNormX;
+                        sNormY = -sNormY;
+                    }
+                    const normalDot = Math.abs(dirX * sNormX + dirY * sNormY);
+
+                    // Apply durability damage to shield and trident
+                    const shdDmg = rawDmg * (proj.shieldBreakMult || 0.60);
+                    if (typeof _applyShieldDurabilityHit === 'function') {
+                        _applyShieldDurabilityHit(activeShield, shdDmg);
+                    } else if (typeof activeShield.applyDurabilityDamage === 'function') {
+                        activeShield.applyDurabilityDamage(shdDmg);
+                    }
+                    if (typeof proj.applyDurabilityDamage === 'function') {
+                        proj.applyDurabilityDamage(Math.max(4, rawDmg * 0.28));
+                    }
+
+                    const _shdKbMult = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.blockKnockbackMult) ? SHIELD_CONFIG.blockKnockbackMult : 0.40;
+                    const shdKb = (120 + speed * 0.16) * (proj.knockbackMult || 1.0) * massFavor * _shdKbMult;
+                    victim.vx = (victim.vx || 0) + dirX * shdKb;
+                    victim.vy = (victim.vy || 0) + dirY * shdKb;
+                    if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') {
+                        sfx.playClashAt(hitX, hitY);
+                    }
+                    if (typeof spawnHarpoonImpactFX === 'function') {
+                        spawnHarpoonImpactFX(hitX, hitY, Math.atan2(sNormY, sNormX), activeShield.color || '#cbd5e1', true);
+                    }
+                    if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager && typeof rendererPixi.particlesManager.emitSparks === 'function') {
+                        rendererPixi.particlesManager.emitSparks(hitX, hitY, 14);
+                    }
+                    if (proj.isBroken || proj.isDead) {
+                        if (typeof proj._unregisterFromProjectileMgr === 'function') proj._unregisterFromProjectileMgr();
+                        return;
+                    }
+
+                    // Branch on impact angle: direct/steep sticks to shield, glancing/shallow reflects
+                    if (normalDot >= 0.45 && !activeShield.isBroken && !activeShield.isDead && typeof proj.attachToTarget === 'function') {
+                        proj.attachToTarget(victim, -1, 0.5, -sNormX, -sNormY, true);
+                    } else {
+                        const vn = (proj.vx || 0) * sNormX + (proj.vy || 0) * sNormY;
+                        const restitution = 0.58;
+                        proj.vx = ((proj.vx || 0) - (1.0 + restitution) * vn * sNormX) * 0.85;
+                        proj.vy = ((proj.vy || 0) - (1.0 + restitution) * vn * sNormY) * 0.85;
+                        proj.x += sNormX * 8;
+                        proj.y += sNormY * 8;
+                        const cross = dirX * sNormY - dirY * sNormX;
+                        proj.angularVel = (proj.angularVel || 0) + cross * 9.5;
+                        if (proj._projHitWhales) proj._projHitWhales.add(victim);
+                        const refSpd = Math.hypot(proj.vx, proj.vy);
+                        if (refSpd <= 120 && typeof proj.deactivate === 'function') {
+                            proj.deactivate();
+                        }
+                    }
+                    if (typeof GameEvents !== 'undefined') {
+                        GameEvents.emit('weapon:projectile_hit', {
+                            projectile: proj,
+                            weaponType: proj.weaponType,
+                            attacker: thrower,
+                            victim,
+                            segmentIndex: hitSeg,
+                            damageDealt: 0,
+                            blockedByShield: true,
+                            armorPenetrated: false,
+                            speed
+                        });
+                    }
+                    return;
+                }
+            }
+
+            // Angle-dependent multi-segment pierce (1 = perpendicular, 2 = oblique, 3 = shallow/lengthwise)
+            const segCountMax = nodes.length;
+            const prevIdx = hitSeg > 0 ? hitSeg - 1 : 0;
+            const nextIdx = hitSeg + 1 < segCountMax ? hitSeg + 1 : segCountMax - 1;
+            let tanX = Math.cos(victim.angle || 0);
+            let tanY = Math.sin(victim.angle || 0);
+            if (nextIdx > prevIdx) {
+                const dxT = nodes[nextIdx].x - nodes[prevIdx].x;
+                const dyT = nodes[nextIdx].y - nodes[prevIdx].y;
+                const lenT = Math.hypot(dxT, dyT);
+                if (lenT > 0.001) {
+                    tanX = dxT / lenT;
+                    tanY = dyT / lenT;
+                }
+            }
+            const alignDot = dirX * tanX + dirY * tanY;
+            const absAlign = Math.abs(alignDot);
+            let pierceCount = 0;
+            _tridentPierceSegs[pierceCount++] = hitSeg;
+            if (absAlign >= 0.42 && segCountMax > 1) {
+                if (absAlign >= 0.78) {
+                    // Shallow / lengthwise skewer: hit up to 3 segments (hitIdx - 1, hitIdx, hitIdx + 1)
+                    if (hitSeg - 1 >= 0) _tridentPierceSegs[pierceCount++] = hitSeg - 1;
+                    if (hitSeg + 1 < segCountMax) _tridentPierceSegs[pierceCount++] = hitSeg + 1;
+                } else {
+                    // Oblique: hit 2 segments (hitIdx + nearest neighbor along flight vector)
+                    const step = alignDot >= 0 ? 1 : -1;
+                    const nbr = hitSeg + step;
+                    if (nbr >= 0 && nbr < segCountMax) {
+                        _tridentPierceSegs[pierceCount++] = nbr;
+                    } else if (hitSeg - step >= 0 && hitSeg - step < segCountMax) {
+                        _tridentPierceSegs[pierceCount++] = hitSeg - step;
+                    }
+                }
+            }
 
             if (proj._projHitWhales) proj._projHitWhales.add(victim);
 
-            const hasArmor = Boolean(victim.hasArmor || victim.isArmored || (typeof victim.armor === 'number' && victim.armor > 0));
-            const victimShield = victim.heldShield || null;
-            const hasShield = Boolean(
-                !victim.isShieldBashing
-                && victimShield && !victimShield.isBroken && !victimShield.isDead && !victimShield.isBashing
-            );
-            const hasEnoughForce = (penForce >= penThresh) || ((proj.lastThrowCharge || 0) >= chargeThresh && speed >= penThresh * 0.70);
+            let totalDealt = 0;
+            let anyArmorPen = false;
+            let hitHead = false;
+            let severCutIdx = -1;
+            for (let ps = 0; ps < pierceCount; ps++) {
+                const sIdx = _tridentPierceSegs[ps];
+                if (typeof proj.hasHitSegment === 'function' && proj.hasHitSegment(victim, sIdx)) continue;
+                if (typeof proj.markSegmentHit === 'function') proj.markSegmentHit(victim, sIdx);
+                if (sIdx === 0) hitHead = true;
 
-            // Milestone 6: 120 ms Shield Parry reflects projectile force & deals zero stamina damage
-            if (hasShield && Boolean(victim.isShieldRaised) && victimShield && (typeof victimShield.isParryActive === 'function' ? victimShield.isParryActive() : ((victimShield.parryTimer || 0) > 0))) {
-                const _pAng = victim.angle || 0;
-                const _inDotP = ((proj.x - victim.x) * Math.cos(_pAng) + (proj.y - victim.y) * Math.sin(_pAng)) / Math.max(1, Math.sqrt((proj.x - victim.x) * (proj.x - victim.x) + (proj.y - victim.y) * (proj.y - victim.y)));
-                if (_inDotP > -0.15) {
-                    if (typeof victimShield.triggerParryGlow === 'function') victimShield.triggerParryGlow(1.0);
-                    else victimShield.parryGlowTimer = 1.0;
-                    const reflRatio = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.parryReflectRatio) ? SHIELD_CONFIG.parryReflectRatio : 0.80;
-                    proj.vx = -(proj.vx || 0) * reflRatio;
-                    proj.vy = -(proj.vy || 0) * reflRatio;
-                    proj.angle = Math.atan2(proj.vy, proj.vx);
-                    proj.lastThrower = victim;
-                    proj.selfGraceTimer = 0.25;
-                    if (proj._projHitWhales) proj._projHitWhales.clear();
-                    if (typeof GameEvents !== 'undefined') {
-                        GameEvents.emit('shield:parried', { defender: victim, attacker: thrower, shield: victimShield, reflectedForce: speed * reflRatio, x: hitX, y: hitY });
+                const segArmorHp = (!victim.isSquid && typeof _getSegmentArmorHp === 'function')
+                    ? _getSegmentArmorHp(victim, sIdx)
+                    : ((!victim.isSquid && typeof victim.armor === 'number') ? victim.armor : 0);
+
+                let segDmg = rawDmg;
+                if (segArmorHp > 0 && rawDmg > 0) {
+                    const armorDmg = rawDmg;
+                    segDmg = rawDmg * penRatio;
+                    if (penRatio > 0) {
+                        anyArmorPen = true;
+                        proj.hasPenetratedArmor = true;
                     }
-                    continue;
-                }
-            }
-
-            let baseDmg = (proj.baseDamage || 50) * Math.max(0.55, Math.min(2.0, speed / 780)) * massFavor;
-            let armorPenetrated = false;
-            let projBlockedByShield = false;
-            if (hasShield && victimShield && !hasEnoughForce) {
-                projBlockedByShield = true;
-                baseDmg *= (proj.shieldDamageMult || 0.55);
-                // Taking hits on raised shields no longer depletes stamina
-                if (typeof victimShield.applyDurabilityDamage === 'function') {
-                    victimShield.applyDurabilityDamage(baseDmg * (proj.shieldBreakMult || 0.6));
-                }
-            } else if (hasArmor) {
-                if (hasEnoughForce) {
-                    // Thrown with sufficient force: penetrates armor!
-                    armorPenetrated = true;
-                    proj.hasPenetratedArmor = true;
-                    baseDmg *= (proj.armorPenetrationDamageMult || 1.25);
-                    if (typeof victim.armor === 'number' && victim.armor > 0) {
-                        victim.armor = Math.max(0, victim.armor - (baseDmg * (proj.armorBreakMult || 0.85)));
+                    if (typeof _applyArmorHitDamage === 'function') {
+                        _applyArmorHitDamage(victim, sIdx, armorDmg, proj.armorBreakMult || 1.0, 1.0);
+                    } else if (typeof victim.armor === 'number' && victim.armor > 0) {
+                        victim.armor = Math.max(0, victim.armor - armorDmg);
                     }
-                } else {
-                    baseDmg *= (proj.armorDamageMult || 0.52);
+                }
+
+                if (victim.isSquid) {
+                    if (typeof killSquidWithTusk === 'function') killSquidWithTusk(victim, thrower);
+                    totalDealt += segDmg;
+                    break;
+                }
+
+                if (segDmg > 0 && typeof victim.applySegmentDamage === 'function') {
+                    victim.applySegmentDamage(sIdx, segDmg);
+                    totalDealt += segDmg;
+                    if (typeof victim.getSegmentHp === 'function' && victim.getSegmentHp(sIdx) <= 0) {
+                        if (severCutIdx === -1 || sIdx < severCutIdx) severCutIdx = sIdx;
+                    }
                 }
             }
 
-            if (victim.isSquid && typeof killSquidWithTusk === 'function') {
-                killSquidWithTusk(victim, thrower);
-            } else if (typeof victim.applySegmentDamage === 'function') {
-                victim.applySegmentDamage(hitSeg, baseDmg);
+            if (severCutIdx !== -1 && !victim.isDead && !victim.isSquid && typeof _severDepletedSegmentNoFx === 'function') {
+                _severDepletedSegmentNoFx(thrower, victim, severCutIdx, dirX, dirY);
             }
-            const _shdKbMultP = projBlockedByShield ? ((typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG.blockKnockbackMult) ? SHIELD_CONFIG.blockKnockbackMult : 0.40) : 1.0;
-            const kbMag = (180 + speed * 0.25) * (proj.knockbackMult || 1.0) * massFavor * _shdKbMultP;
+
+            const kbMag = (180 + speed * 0.25) * (proj.knockbackMult || 1.0) * massFavor;
             victim.vx = (victim.vx || 0) + dirX * kbMag;
             victim.vy = (victim.vy || 0) + dirY * kbMag;
             if (typeof victim.applyCollisionTorque === 'function') {
                 victim.applyCollisionTorque(hitX, hitY, dirX * kbMag, dirY * kbMag, 2.0);
             }
-            if (hitSeg === 0 && typeof victim.addDaze === 'function') {
-                victim.addDaze(14 * (proj.concussiveMult || 0.8));
+            if (!victim.isSquid && hitHead) {
+                const rawDaze = Math.min(85, (18 + dmgNorm * 62) * (proj.concussiveMult || 0.85));
+                if (typeof victim.addDazeHit === 'function') victim.addDazeHit(rawDaze);
+                else if (typeof victim.addDaze === 'function') victim.addDaze(rawDaze * 0.80);
             }
-            if (!projBlockedByShield && !victim.isSquid && baseDmg > 0) {
+            if (!victim.isSquid && totalDealt > 0) {
                 const activeCapP = (typeof fpsCap !== 'undefined' && Number.isFinite(fpsCap)) ? fpsCap : 120;
                 const effectiveFpsP = activeCapP > 0 ? activeCapP : 120;
                 const hitstopP = 2 + Math.max(0, Math.floor((effectiveFpsP - 60) / 20));
                 if ((victim.hitstopFrames || 0) < hitstopP) victim.hitstopFrames = hitstopP;
             }
             if (typeof victim.triggerReflexBlink === 'function') victim.triggerReflexBlink(0.22);
+            if (typeof spawnHarpoonImpactFX === 'function') {
+                spawnHarpoonImpactFX(hitX, hitY, Math.atan2(-dirY, -dirX), anyArmorPen ? '#cbd5e1' : (victim.color || '#ef4444'), anyArmorPen);
+            }
+            if (anyArmorPen && typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager && typeof rendererPixi.particlesManager.emitSparks === 'function') {
+                rendererPixi.particlesManager.emitSparks(hitX, hitY, 10);
+            }
+
+            if (typeof proj.applyDurabilityDamage === 'function' && rawDmg > 0) {
+                proj.applyDurabilityDamage(Math.max(3, rawDmg * 0.16));
+            }
             if (typeof GameEvents !== 'undefined') {
                 GameEvents.emit('weapon:projectile_hit', {
                     projectile: proj,
@@ -260,17 +635,33 @@ class ProjectileManager {
                     attacker: thrower,
                     victim,
                     segmentIndex: hitSeg,
-                    damageDealt: baseDmg,
-                    armorPenetrated,
+                    piercedSegments: pierceCount,
+                    damageDealt: totalDealt,
+                    rawDamage: rawDmg,
+                    armorPenRatio: penRatio,
+                    armorPenetrated: anyArmorPen,
                     speed
                 });
             }
 
-            // Deflect/slow down cleanly into world state for re-grab (NO impact FX)
-            proj.vx = (proj.vx || 0) * (armorPenetrated ? 0.18 : -0.18);
-            proj.vy = (proj.vy || 0) * (armorPenetrated ? 0.18 : -0.18);
-            if (typeof proj.deactivate === 'function') proj.deactivate();
-            return;
+            if (proj.isBroken || proj.isDead) {
+                if (typeof proj._unregisterFromProjectileMgr === 'function') proj._unregisterFromProjectileMgr();
+                return;
+            }
+
+            if (!victim.isDead && typeof proj.attachToTarget === 'function') {
+                // Harpoon-style sticking on surviving targets (1.0–2.0 s timer + momentum drop)
+                proj.attachToTarget(victim, hitSeg, hitUb, dirX, dirY, false);
+                return;
+            } else {
+                // Lethal blow: keep flying through with a momentum penalty (never instantly stop!)
+                const killRetain = anyArmorPen ? 0.62 : 0.70;
+                proj.vx = (proj.vx || 0) * killRetain;
+                proj.vy = (proj.vy || 0) * killRetain;
+                proj.lastThrowSpeed = Math.hypot(proj.vx, proj.vy);
+                proj.lastThrowForce = proj.lastThrowSpeed * (proj.effectiveMass || proj.baseMass || 1.0);
+                continue;
+            }
         }
     }
 
@@ -294,10 +685,20 @@ class ProjectileManager {
                 if (Math.abs(harpoon.x - obs.x) > obsBroadR && Math.abs(hTipX - obs.x) > obsBroadR) continue;
                 if (Math.abs(harpoon.y - obs.y) > obsBroadR && Math.abs(hTipY - obs.y) > obsBroadR) continue;
                 let hit = null;
-                if (typeof obs.resolveCircleCollision === 'function') {
+                let surfaceHitH = null;
+                if (harpoon.state === 'FLYING' && typeof obs.raycastVisualSurface === 'function') {
+                    const hStartX = (harpoon.prevTipX !== undefined) ? harpoon.prevTipX : hRootX;
+                    const hStartY = (harpoon.prevTipY !== undefined) ? harpoon.prevTipY : hRootY;
+                    surfaceHitH = obs.raycastVisualSurface(hStartX, hStartY, hTipX, hTipY, _obsRayHitScratch);
+                    if (!surfaceHitH) {
+                        surfaceHitH = obs.raycastVisualSurface(hRootX, hRootY, hTipX, hTipY, _obsRayHitScratch);
+                    }
+                    if (surfaceHitH) {
+                        hit = surfaceHitH;
+                    }
+                } else if (typeof obs.resolveCircleCollision === 'function') {
                     hit = obs.resolveCircleCollision(hTipX, hTipY, 8.0);
                     if (!hit && harpoon.state === 'FLYING' && harpoon.prevTipX !== undefined) {
-                        // Continuous swept test at midpoint between previous and current tip to prevent high-speed tunneling
                         hit = obs.resolveCircleCollision((hTipX + harpoon.prevTipX) * 0.5, (hTipY + harpoon.prevTipY) * 0.5, 8.0);
                     }
                     if (!hit && harpoon.state === 'UNANCHORED') {
@@ -329,7 +730,7 @@ class ProjectileManager {
 
                 if (hit) {
                     if (harpoon.state === 'FLYING') {
-                        // Strike obstacle: stop and anchor/embed into obstacle (must be manually retracted)
+                        // Embed the harpoon tip 8px directly INTO the real visual obstacle outline!
                         harpoon.state = 'ANCHORED';
                         harpoon.isLodgedInObstacle = true;
                         harpoon.lodgedObstacle = obs;
@@ -341,8 +742,19 @@ class ProjectileManager {
                         harpoon.isDropping = false;
                         harpoon.hasHitFloor = false;
 
-                        harpoon.x += hit.nx * hit.overlap;
-                        harpoon.y += hit.ny * hit.overlap;
+                        const cosH = Math.cos(harpoon.angle);
+                        const sinH = Math.sin(harpoon.angle);
+                        const fxX = surfaceHitH ? surfaceHitH.x : (hTipX + hit.nx * (hit.overlap || 0));
+                        const fxY = surfaceHitH ? surfaceHitH.y : (hTipY + hit.ny * (hit.overlap || 0));
+                        const hEmbedPx = 8.0;
+                        const embTipX = fxX + cosH * hEmbedPx;
+                        const embTipY = fxY + sinH * hEmbedPx;
+                        harpoon.tipX = embTipX;
+                        harpoon.tipY = embTipY;
+                        harpoon.x = embTipX - cosH * 31.0;
+                        harpoon.y = embTipY - sinH * 31.0;
+                        harpoon.rootX = harpoon.x - cosH * 20.0;
+                        harpoon.rootY = harpoon.y - sinH * 20.0;
                         harpoon.lodgedX = harpoon.x;
                         harpoon.lodgedY = harpoon.y;
                         harpoon.lodgedAngle = harpoon.angle;
@@ -351,30 +763,24 @@ class ProjectileManager {
                             harpoon.lodgedRelY = harpoon.y - obs.y;
                         }
 
-                        // Recompute tip and root immediately
-                        harpoon.rootX = harpoon.x - Math.cos(harpoon.angle) * 20.0;
-                        harpoon.rootY = harpoon.y - Math.sin(harpoon.angle) * 20.0;
-                        harpoon.tipX = harpoon.x + Math.cos(harpoon.angle) * 31.0;
-                        harpoon.tipY = harpoon.y + Math.sin(harpoon.angle) * 31.0;
-
                         const obsCol = obs.baseColor || obs.woodColor || obs.ironColor || obs.color || '#6b7280';
                         if (typeof spawnHarpoonImpactFX === 'function') {
                             const outwardAngle = (hit && (hit.nx !== 0 || hit.ny !== 0))
                                 ? Math.atan2(hit.ny, hit.nx)
                                 : (harpoon.angle + Math.PI);
-                            spawnHarpoonImpactFX(harpoon.tipX, harpoon.tipY, outwardAngle, obsCol, false);
+                            spawnHarpoonImpactFX(fxX, fxY, outwardAngle, obsCol, false);
                         }
 
                         if (typeof sfx !== 'undefined' && sfx && typeof sfx.playClashAt === 'function') {
-                            sfx.playClashAt(harpoon.tipX, harpoon.tipY);
+                            sfx.playClashAt(fxX, fxY);
                         }
                         if (typeof particles !== 'undefined' && typeof _spawnSpark === 'function') {
                             for (let s = 0; s < 4; s++) {
-                                particles.push(_spawnSpark(harpoon.tipX, harpoon.tipY, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#facc15'));
+                                particles.push(_spawnSpark(fxX, fxY, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, '#facc15'));
                             }
                         }
                         if (typeof rendererPixi !== 'undefined' && rendererPixi && rendererPixi.particlesManager) {
-                            rendererPixi.particlesManager.emitSparks(harpoon.tipX, harpoon.tipY, 14);
+                            rendererPixi.particlesManager.emitSparks(fxX, fxY, 14);
                         }
                         return;
                     } else if (harpoon.state === 'UNANCHORED') {
@@ -545,6 +951,9 @@ class ProjectileManager {
             const other = aliveWhales[i];
             if (other === shooter || other.isMothership) continue;
             if (shooter && shooter.team !== 0 && shooter.team === other.team) continue;
+            if (shooter && typeof areInLoveProtected === 'function' && areInLoveProtected(shooter, other)) continue;
+            if (other.invulnTimer > 0 || other.hitGraceTimer > 0 || other.protectionTimer > 0
+                || (other.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))) continue;
 
             // Fast broadphase distance check
             if (Math.abs(harpoon.x - other.x) > 280 || Math.abs(harpoon.y - other.y) > 280) continue;
@@ -616,6 +1025,7 @@ class ProjectileManager {
             const victim = aliveWhales[i];
             if (victim === shooter || victim.isDead) continue;
             if (shooter && shooter.team !== 0 && shooter.team === victim.team) continue;
+            if (shooter && typeof areInLoveProtected === 'function' && areInLoveProtected(shooter, victim)) continue;
             if (harpoon._piercedWhales && harpoon._piercedWhales.includes(victim)) continue;
             if (Math.abs(harpoon.x - victim.x) > 260 || Math.abs(harpoon.y - victim.y) > 260) continue;
 
@@ -649,7 +1059,8 @@ class ProjectileManager {
 
             if (hitIndex !== -1) {
                 // Invulnerability / Protection status check strictly ON PHYSICAL IMPACT
-                if (victim.protectionTimer > 0 || victim.invulnTimer > 0 || (victim.isPlayer && (typeof cheatInvincible !== 'undefined' && cheatInvincible))) {
+                if (victim.protectionTimer > 0 || victim.hitGraceTimer > 0 || victim.invulnTimer > 0
+                    || (victim.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))) {
                     // Harpoon bounces harmlessly off invulnerable victim on actual physical contact
                     const normX = -(victim.y - harpoon.y);
                     const normY = (victim.x - harpoon.x);
@@ -847,6 +1258,9 @@ class ProjectileManager {
 
                     const SeveredPartClass = (typeof SeveredPart !== 'undefined') ? SeveredPart : (typeof global !== 'undefined' ? global.SeveredPart : null);
                     if (SeveredPartClass && backNodes.length >= 1 && typeof ragdollPieces !== 'undefined' && Array.isArray(ragdollPieces)) {
+                        const finIdxNF = (typeof finSegmentIndex !== 'undefined') ? Math.max(0, Math.round(finSegmentIndex)) : 2;
+                        const tailHasFinsNF = finIdxNF >= frontNodes.length && (finIdxNF - frontNodes.length) < backNodes.length;
+                        const tailFinNodeIdxNF = tailHasFinsNF ? (finIdxNF - frontNodes.length) : -1;
                         const severedTail = new SeveredPartClass(
                             backNodes,
                             victim.color,
@@ -866,7 +1280,9 @@ class ProjectileManager {
                             victim.isPlayer,
                             null,
                             (typeof cloneVisualVariantForPart === 'function' ? cloneVisualVariantForPart(victim, false, frontNodes.length) : null),
-                            false
+                            tailHasFinsNF,
+                            false,
+                            tailFinNodeIdxNF
                         );
                         severedTail.xpOrbCount = (typeof calculateSeveredPartXpOrbs === 'function')
                             ? calculateSeveredPartXpOrbs(victim, backNodes.length, totalNodes)

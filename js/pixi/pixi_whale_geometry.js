@@ -7,12 +7,8 @@
     const MAX_SPINE_NODES = 48;
     const MAX_VERTS = 1024;
     const MAX_INDICES = 4096;
-    function _normalizeAngle(a) {
-        if (typeof normalizeAngle === 'function') return normalizeAngle(a);
-        while (a > Math.PI) a -= Math.PI * 2;
-        while (a < -Math.PI) a += Math.PI * 2;
-        return a;
-    }
+    const _pu = root.PixiUtils || (typeof require === 'function' ? require('./pixi_utils') : null);
+    const _normalizeAngle = _pu.normalizeAngle;
     const _gm = {
         dyn: null,
         pos: null,

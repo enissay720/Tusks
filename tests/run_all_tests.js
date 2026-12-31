@@ -55,29 +55,42 @@ function runSuiteAsync(suite, index) {
   });
 }
 
+const quiet = process.argv.includes('--quiet') || process.argv.includes('-q') || process.env.QUIET === '1';
+
 (async () => {
-  console.log('================================================================================');
-  console.log('                 TUSKS - UNIFIED TEST RUNNER & SUITE DASHBOARD                ');
-  console.log('================================================================================\n');
+  if (!quiet) {
+    console.log('================================================================================');
+    console.log('                 TUSKS - UNIFIED TEST RUNNER & SUITE DASHBOARD                ');
+    console.log('================================================================================\n');
+  }
 
   const totalStartTime = Date.now();
 
   // Phase 1: Run isolated correctness suites in parallel for lower wall-clock latency
-  console.log(`>>> Running Correctness Phase (${correctnessSuites.length} suites in parallel)...\n`);
+  if (!quiet) {
+    console.log(`>>> Running Correctness Phase (${correctnessSuites.length} suites in parallel)...\n`);
+  }
   const phase1Results = await Promise.all(
     correctnessSuites.map((suite, i) => runSuiteAsync(suite, i))
   );
 
   for (const res of phase1Results) {
-    console.log(`>>> [${res.index + 1}/${totalSuites}]: ${res.name}`);
-    if (res.stdout) process.stdout.write(res.stdout);
-    if (res.stderr) process.stderr.write(res.stderr);
-    console.log(`>>> Completed in ${res.durationMs}ms with status: ${res.status === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}\n`);
+    if (!quiet || res.status !== 'PASSED') {
+      console.log(`>>> [${res.index + 1}/${totalSuites}]: ${res.name}`);
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      console.log(`>>> Completed in ${res.durationMs}ms with status: ${res.status === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}\n`);
+    }
   }
 
   const suiteResults = phase1Results;
   const overallSuccess = suiteResults.every(r => r.status === 'PASSED');
   const totalWallTime = ((Date.now() - totalStartTime) / 1000).toFixed(2);
+
+  if (quiet && overallSuccess) {
+    console.log(`PASS: ${suiteResults.length}/${suiteResults.length} suites passed in ${totalWallTime}s`);
+    process.exit(0);
+  }
 
   console.log('================================================================================');
   console.log('                           CONSOLIDATED TEST DASHBOARD                          ');

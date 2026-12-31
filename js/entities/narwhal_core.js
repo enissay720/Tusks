@@ -6,16 +6,11 @@ const _CONTEXT_WHISKERS = [
     { offset: 1.05 }
 ];
 
-function _finNormAng(a) {
-    if (typeof normalizeAngle === 'function') return normalizeAngle(a);
-    while (a > Math.PI) a -= Math.PI * 2;
-    while (a < -Math.PI) a += Math.PI * 2;
-    return a;
-}
+const _finNormAng = normalizeAngle;
 
 function _isMeleeCapableItem(it) {
     return Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon')
-        && !it.isTrident && !it.isJavelin && it.category !== 'trident' && it.category !== 'javelin');
+        && !it.isTrident && it.category !== 'trident');
 }
 
 function _toNoseAng(rawA) {
@@ -372,10 +367,6 @@ class Narwhal {
         this.tipSpeed = 0;
         this.clashSurgeTimer = 0;
         this.tuskClashFxCooldown = 0;
-        this.tuskParryTimer = 0;
-        this.tuskParryDuration = 0.12;
-        this.tuskParryFlashTimer = 0;
-        this.tuskParryFlashDuration = 0.24;
         this.tuskHurtCooldown = 0;
         this.tuskImpaleTimer = 0;
         this.tuskImpaleState = {
@@ -401,7 +392,7 @@ class Narwhal {
         this.tuskSliceEntryY = 0;
         this.tuskSliceNormalX = 0;
         this.tuskSliceNormalY = 0;
-        // Pre-allocated zero-allocation debounce ring buffers for tusk-to-segment (32 slots) and parry pairs (4 slots)
+        // Pre-allocated zero-allocation debounce ring buffer for tusk-to-segment (32 slots)
         this._tuskSegHitVictim = [
             null, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null,
@@ -421,12 +412,10 @@ class Narwhal {
             0, 0, 0, 0, 0, 0, 0, 0
         ];
         this._tuskSegHitWriteIdx = 0;
-        this._tuskParryHitRefs = [null, null, null, null];
-        this._tuskParryHitTimers = [0, 0, 0, 0];
-        this._tuskParryHitWriteIdx = 0;
-        // 80 ms counter-hit buffer: tracks attackers who just landed a valid hit on this whale
+        // 140 ms counter-hit buffer: tracks attackers who just hit/touched this whale + their hit power
         this._counterHitLockFrom = [null, null, null, null];
         this._counterHitLockTimer = [0, 0, 0, 0];
+        this._counterHitLockPower = [0, 0, 0, 0];
         this._counterHitLockWriteIdx = 0;
         this.hitstopFrames = 0;
 
@@ -504,7 +493,7 @@ class Narwhal {
         this.staminaMax = 200;
         this.stamina = 200;
         this.staminaRegenRate = 25.0; // units per second passive recovery when no draining action is active
-        this.staminaExhaustionThreshold = 15; // Must recover to >= 15 before weapons/shields unlock
+        this.staminaExhaustionThreshold = 30; // Must recover to >= 15% of staminaMax (200) before weapons/items unlock
         this.isStaminaExhausted = false;
         this._staminaDrainedThisTick = false;
         this.nearMissFlashTimer = 0;
@@ -571,6 +560,15 @@ class Narwhal {
         this.aiToneLossTimer = 0; // >0 when hit with >=40 daze: AI loses muscle tone & stops inputting movement for 0.4..0.8s
         this.disorientTimer = 0;
         this.dazeEffectFadeTimer = 0;
+        this.inLoveTimer = 0;
+        this.inLoveOwner = null;
+        this.inLoveWearOffTimer = 0;
+        this.inLoveWearOffActive = false;
+        this.inLoveShatterDone = false;
+        this.inLoveFxAccum = 0;
+        this._rubyWindupActive = false;
+        this.rubyDecals = [];
+        this._hasActiveRubyDecal = false;
         this.baseMistakeChance = 0.08;
         this.aiMistakeChanceBonus = 0;
         this.aiEffectiveMistakeChance = 0.08;
@@ -767,7 +765,7 @@ class Narwhal {
     _syncEquipmentRefs() {
         const lItem = this.leftFlipperItem || null;
         const rItem = this.rightFlipperItem || null;
-        const isWep = (it) => Boolean(it && (it.isWeapon || it.category === 'weapon' || it.category === 'trident' || it.category === 'javelin'));
+        const isWep = (it) => Boolean(it && (it.isWeapon || it.category === 'weapon' || it.category === 'trident'));
         const isShd = (it) => Boolean(it && (it.isShield || it.category === 'shield'));
 
         this.heldWeapon = isWep(rItem) ? rItem : (isWep(lItem) ? lItem : null);
@@ -795,7 +793,7 @@ class Narwhal {
         }
 
         // Maintain legacy single-slot mirror (prefer non-weapon/non-shield throwable if present, else occupied item)
-        const isThrow = (it) => Boolean(it && !isWep(it) && !isShd(it));
+        const isThrow = (it) => Boolean(it && !isWep(it) && !isShd(it) && !it.isRubyWand && it.category !== 'wand');
         if (this.heldItem && (this.heldItem === lItem || this.heldItem === rItem) && isThrow(this.heldItem)) {
             this.heldItemFlipper = (this.heldItem === lItem) ? 'left' : 'right';
         } else if (isThrow(lItem)) {
@@ -846,7 +844,7 @@ class Narwhal {
     }
 
     getEquippedWeaponSlot() {
-        const isWep = (it) => Boolean(it && (it.isWeapon || it.category === 'weapon' || it.category === 'trident' || it.category === 'javelin'));
+        const isWep = (it) => Boolean(it && (it.isWeapon || it.category === 'weapon' || it.category === 'trident'));
         if (isWep(this.rightFlipperItem)) return 'right';
         if (isWep(this.leftFlipperItem)) return 'left';
         return null;
@@ -896,14 +894,6 @@ class Narwhal {
         }
         if (this.shieldBashTimer <= 0) this.isShieldBashing = false;
         return null;
-    }
-
-    isShieldParryActive() {
-        if (this.isDead || this.isMothership || !this.isShieldRaised || this.isShieldBashing) return false;
-        const shd = this.heldShield;
-        if (!shd || shd.isBroken || shd.isDead) return false;
-        if (typeof shd.isParryActive === 'function') return shd.isParryActive();
-        return Boolean((shd.parryTimer || 0) > 0 && !shd.isBashing);
     }
 
     getShieldStaminaDrainPerSec() {
@@ -1234,7 +1224,7 @@ class Narwhal {
         const weaponSlot = this.getEquippedWeaponSlot();
         const shieldSlot = this.getEquippedShieldSlot();
         const equippedWepItem = weaponSlot ? this.getFlipperItem(weaponSlot) : null;
-        const weaponIsThrowableProj = Boolean(equippedWepItem && (equippedWepItem.isTrident || equippedWepItem.isJavelin || equippedWepItem.category === 'trident' || equippedWepItem.category === 'javelin'));
+        const weaponIsThrowableProj = Boolean(equippedWepItem && (equippedWepItem.isTrident || equippedWepItem.category === 'trident'));
         const _isMeleeCapable = _isMeleeCapableItem;
         const leftWepItem = (!leftSevered && _isMeleeCapable(this.leftFlipperItem)) ? this.leftFlipperItem : null;
         const rightWepItem = (!rightSevered && _isMeleeCapable(this.rightFlipperItem)) ? this.rightFlipperItem : null;
@@ -1254,7 +1244,7 @@ class Narwhal {
         const rightShieldActiveNow = Boolean(shieldRaisedNow && shieldSlot === 'right');
         const leftArmAimNow = Boolean(leftWeaponActiveNow || leftShieldActiveNow);
         const rightArmAimNow = Boolean(rightWeaponActiveNow || rightShieldActiveNow);
-        const activeThrowHeld = Boolean(this.heldItem && this.heldItemFlipper && (this.heldItem.isTrident || this.heldItem.isJavelin || this.heldItem.category === 'trident' || this.heldItem.category === 'javelin' || (!this.heldItem.isWeapon && !this.heldItem.isShield && this.heldItem.category !== 'weapon' && this.heldItem.category !== 'shield')));
+        const activeThrowHeld = Boolean(this.heldItem && this.heldItemFlipper && (this.heldItem.isTrident || this.heldItem.category === 'trident' || (!this.heldItem.isWeapon && !this.heldItem.isShield && !this.heldItem.isRubyWand && this.heldItem.category !== 'weapon' && this.heldItem.category !== 'shield' && this.heldItem.category !== 'wand')));
 
         // Compute body angle at the flipper node so arm world-space inertia matches getWhaleFlipperWorldPos & rendering
         let finBodyAng = this.angle || 0;
@@ -1330,7 +1320,7 @@ class Narwhal {
                 const holdCharge = Math.max(0.0, Math.min(0.80, this.heldItem.spinCharge !== undefined ? this.heldItem.spinCharge : (this.heldItemCharge || 0.0)));
                 const normCharge = holdCharge / 0.80;
                 // Starts strictly at T-pose (1.57 rad / 90 deg) and smoothly cocks back purely from charge energy (0..max 0.80)
-                // Scale spring stiffness slightly by held item mass so heavier throwables (e.g. Trident) feel weightier than lighter ones (Javelin)
+                // Scale spring stiffness slightly by held item mass so heavier throwables (e.g. Trident) feel weightier
                 const itemMass = Math.max(0.6, Math.min(3.0, Number(this.heldItem.baseMass) || 1.0));
                 const massSpringScale = Math.max(0.65, Math.min(1.12, 1.0 / Math.sqrt(itemMass)));
                 isolatedFinSide = this.heldItemFlipper;
@@ -2256,6 +2246,15 @@ class Narwhal {
         this.aiEffectiveMistakeChance = Math.max(0, Math.min(1, Number(this.baseMistakeChance) || 0.08));
         this.disorientTimer = 0;
         this.dazeEffectFadeTimer = 0;
+        this.inLoveTimer = 0;
+        this.inLoveOwner = null;
+        this.inLoveWearOffTimer = 0;
+        this.inLoveWearOffActive = false;
+        this.inLoveShatterDone = false;
+        this.inLoveFxAccum = 0;
+        this._rubyWindupActive = false;
+        this.rubyDecals = [];
+        this._hasActiveRubyDecal = false;
     }
 
     /**
@@ -2646,8 +2645,8 @@ class Narwhal {
                 const cbBlendNowL = Number.isFinite(this._leftFlipperCockBackBlend) ? this._leftFlipperCockBackBlend : 0;
                 const useCbLimL = Boolean(cbBlendNowL > 0.005 && this.leftFlipperItem && !this.leftFlipperItem.isDead && !this.leftFlipperItem.isBroken
                     && (this.leftFlipperItem.isWeapon || this.leftFlipperItem.category === 'weapon')
-                    && !this.leftFlipperItem.isTrident && !this.leftFlipperItem.isJavelin
-                    && this.leftFlipperItem.category !== 'trident' && this.leftFlipperItem.category !== 'javelin');
+                    && !this.leftFlipperItem.isTrident
+                    && this.leftFlipperItem.category !== 'trident');
                 const rearRes = useCbLimL
                     ? this._clampWeaponFlipperPivotAndTransfer('left', curA, nextA, 0, false, true, 0.016,
                         -MAX_REAR_FLIPPER_ARC_RAD * (1.0 - cbBlendNowL),
@@ -2680,8 +2679,8 @@ class Narwhal {
                 const cbBlendNowR = Number.isFinite(this._rightFlipperCockBackBlend) ? this._rightFlipperCockBackBlend : 0;
                 const useCbLimR = Boolean(cbBlendNowR > 0.005 && this.rightFlipperItem && !this.rightFlipperItem.isDead && !this.rightFlipperItem.isBroken
                     && (this.rightFlipperItem.isWeapon || this.rightFlipperItem.category === 'weapon')
-                    && !this.rightFlipperItem.isTrident && !this.rightFlipperItem.isJavelin
-                    && this.rightFlipperItem.category !== 'trident' && this.rightFlipperItem.category !== 'javelin');
+                    && !this.rightFlipperItem.isTrident
+                    && this.rightFlipperItem.category !== 'trident');
                 const rearRes = useCbLimR
                     ? this._clampWeaponFlipperPivotAndTransfer('right', curA, nextA, 0, false, true, 0.016,
                         -MAX_REAR_FLIPPER_ARC_RAD * (1.0 - cbBlendNowR),
@@ -2802,7 +2801,7 @@ class Narwhal {
             : (Number.isFinite(this._rightFlipperCockBackBlend) ? this._rightFlipperCockBackBlend : 0);
         const isWeaponPivot = Boolean(cbBlendNow > 0.005 && held && !held.isDead && !held.isBroken
             && (held.isWeapon || held.category === 'weapon')
-            && !held.isTrident && !held.isJavelin && held.category !== 'trident' && held.category !== 'javelin');
+            && !held.isTrident && held.category !== 'trident');
         const effMinNose = isWeaponPivot ? (-MAX_REAR_FLIPPER_ARC_RAD * (1.0 - cbBlendNow)) : -MAX_REAR_FLIPPER_ARC_RAD;
         const effMaxNose = isWeaponPivot ? (MAX_REAR_FLIPPER_ARC_RAD + (WEAPON_FLIPPER_MAX_NOSE_RAD - MAX_REAR_FLIPPER_ARC_RAD) * cbBlendNow) : MAX_REAR_FLIPPER_ARC_RAD;
         const minPivotFinAng = isWeaponPivot ? _norm(Math.PI - effMaxNose) : REAR_FLIPPER_MIN_FIN_ANGLE;
@@ -2893,7 +2892,7 @@ class Narwhal {
         if (this.isRobo && typeof this.maxFuel === 'number' && this.maxFuel > 0) {
             this._lastSyncedRoboFuel = this.fuel;
         }
-        const threshold = (typeof this.staminaExhaustionThreshold === 'number') ? this.staminaExhaustionThreshold : 15;
+        const threshold = (typeof this.staminaExhaustionThreshold === 'number') ? this.staminaExhaustionThreshold : Math.round(maxS * 0.15);
         if (clamped <= 0) {
             this.isStaminaExhausted = true;
         } else if (this.isStaminaExhausted && clamped >= threshold) {
@@ -3007,32 +3006,6 @@ class Narwhal {
         const dur = (typeof flashDuration === 'number' && flashDuration > 0) ? flashDuration : (this.nearMissFlashDuration || 0.50);
         this.nearMissFlashTimer = Math.max(this.nearMissFlashTimer || 0, dur);
         return true;
-    }
-
-    /**
-     * Activates the 120 ms tusk dash parry window at the start of a forward tusk dash.
-     */
-    startTuskDashParry(duration = 0.12) {
-        if (this.isDead || this.isMothership) return;
-        const dur = (typeof duration === 'number' && duration > 0) ? duration : (this.tuskParryDuration || 0.12);
-        this.tuskParryTimer = Math.max(this.tuskParryTimer || 0, dur);
-    }
-
-    /**
-     * Returns true while the tusk is inside its initial 120 ms dash parry window.
-     */
-    isTuskParryActive() {
-        return Boolean(!this.isDead && !this.isMothership && (this.tuskParryTimer || 0) > 0);
-    }
-
-    /**
-     * Triggers a brief additive flash strictly on this whale's tusk after successfully parrying.
-     */
-    triggerTuskParryFlash(duration = 0.24) {
-        if (this.isDead || this.isMothership) return;
-        const dur = (typeof duration === 'number' && duration > 0) ? duration : (this.tuskParryFlashDuration || 0.24);
-        this.tuskParryFlashDuration = dur;
-        this.tuskParryFlashTimer = Math.max(this.tuskParryFlashTimer || 0, dur);
     }
 
     /**
@@ -3320,65 +3293,66 @@ class Narwhal {
     }
 
     /**
-     * Per-pair parry debounce so a parrying whale can still parry MULTIPLE opposing tusks in 120 ms.
+     * Records a 140 ms counter-hit lockout on this whale against the attacker who just hit/touched it,
+     * along with that hit's power so a stronger counter-hit in the same window takes priority.
      */
-    canParryTuskPair(other) {
-        const refs = this._tuskParryHitRefs;
-        const timers = this._tuskParryHitTimers;
-        if (!other || !refs || !timers) return true;
-        for (let i = 0; i < refs.length; i++) {
-            if (refs[i] === other && timers[i] > 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    recordTuskParryPair(other, cooldown = 0.20) {
-        const refs = this._tuskParryHitRefs;
-        const timers = this._tuskParryHitTimers;
-        if (!other || !refs || !timers) return;
-        for (let i = 0; i < refs.length; i++) {
-            if (refs[i] === other) {
-                timers[i] = Math.max(timers[i], cooldown);
-                return;
-            }
-        }
-        const idx = (this._tuskParryHitWriteIdx || 0) % refs.length;
-        refs[idx] = other;
-        timers[idx] = cooldown;
-        this._tuskParryHitWriteIdx = (idx + 1) % refs.length;
-    }
-
-    /**
-     * Records an 80 ms counter-hit lockout on this whale against the attacker who just hit it.
-     */
-    recordCounterHitLock(attacker, duration = 0.08) {
+    recordCounterHitLock(attacker, duration = 0.14, power = 0) {
         const refs = this._counterHitLockFrom;
         const timers = this._counterHitLockTimer;
+        const powers = this._counterHitLockPower;
         if (!attacker || !refs || !timers) return;
-        const dur = (typeof duration === 'number' && duration > 0) ? duration : 0.08;
+        const dur = (typeof duration === 'number' && duration > 0) ? duration : 0.14;
+        const pwr = (typeof power === 'number' && Number.isFinite(power) && power > 0) ? power : 0;
         for (let i = 0; i < refs.length; i++) {
             if (refs[i] === attacker) {
-                timers[i] = Math.max(timers[i], dur);
+                if (timers[i] > 0 && powers) {
+                    powers[i] = Math.max(powers[i], pwr);
+                    timers[i] = Math.max(timers[i], dur);
+                } else {
+                    timers[i] = dur;
+                    if (powers) powers[i] = pwr;
+                }
                 return;
             }
         }
         const idx = (this._counterHitLockWriteIdx || 0) % refs.length;
         refs[idx] = attacker;
         timers[idx] = dur;
+        if (powers) powers[idx] = pwr;
         this._counterHitLockWriteIdx = (idx + 1) % refs.length;
     }
 
     /**
-     * Returns true if this whale was validly hit by `target` within the last 80 ms.
+     * Clears any active counter-hit lockout recorded from `target` (used when a stronger hit takes over).
      */
-    isCounterHitLockedBy(target) {
+    clearCounterHitLock(target) {
         const refs = this._counterHitLockFrom;
         const timers = this._counterHitLockTimer;
+        const powers = this._counterHitLockPower;
+        if (!target || !refs || !timers) return;
+        for (let i = 0; i < refs.length; i++) {
+            if (refs[i] === target) {
+                refs[i] = null;
+                timers[i] = 0;
+                if (powers) powers[i] = 0;
+            }
+        }
+    }
+
+    /**
+     * Returns true if this whale is currently locked out from hurting `target`.
+     * When `incomingPower` is provided, a strictly stronger hit (> stored power) breaks through.
+     */
+    isCounterHitLockedBy(target, incomingPower = null) {
+        const refs = this._counterHitLockFrom;
+        const timers = this._counterHitLockTimer;
+        const powers = this._counterHitLockPower;
         if (!target || !refs || !timers) return false;
         for (let i = 0; i < refs.length; i++) {
             if (refs[i] === target && timers[i] > 0) {
+                if (typeof incomingPower === 'number' && Number.isFinite(incomingPower) && powers) {
+                    return incomingPower <= powers[i];
+                }
                 return true;
             }
         }
@@ -3386,16 +3360,10 @@ class Narwhal {
     }
 
     /**
-     * Advances tusk dash parry timer, impalement stick timer, and debounce ring buffers (zero allocations).
+     * Advances tusk impalement stick timer and debounce ring buffers (zero allocations).
      */
     updateTuskCombatTimers(dt) {
         const stepDt = (dt > 0) ? dt : 0;
-        if (this.tuskParryTimer > 0) {
-            this.tuskParryTimer = Math.max(0, this.tuskParryTimer - stepDt);
-        }
-        if (this.tuskParryFlashTimer > 0) {
-            this.tuskParryFlashTimer = Math.max(0, this.tuskParryFlashTimer - stepDt);
-        }
         if (this.tuskHurtCooldown > 0) {
             this.tuskHurtCooldown = Math.max(0, this.tuskHurtCooldown - stepDt);
         }
@@ -3425,22 +3393,9 @@ class Narwhal {
             }
         }
 
-        const pRefs = this._tuskParryHitRefs;
-        const pTimers = this._tuskParryHitTimers;
-        if (pRefs && pTimers) {
-            for (let i = 0; i < pTimers.length; i++) {
-                if (pTimers[i] > 0) {
-                    pTimers[i] -= stepDt;
-                    if (pTimers[i] <= 0) {
-                        pTimers[i] = 0;
-                        pRefs[i] = null;
-                    }
-                }
-            }
-        }
-
         const cRefs = this._counterHitLockFrom;
         const cTimers = this._counterHitLockTimer;
+        const cPowers = this._counterHitLockPower;
         if (cRefs && cTimers) {
             for (let i = 0; i < cTimers.length; i++) {
                 if (cTimers[i] > 0) {
@@ -3448,6 +3403,7 @@ class Narwhal {
                     if (cTimers[i] <= 0) {
                         cTimers[i] = 0;
                         cRefs[i] = null;
+                        if (cPowers) cPowers[i] = 0;
                     }
                 }
             }

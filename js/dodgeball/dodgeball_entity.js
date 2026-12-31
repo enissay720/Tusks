@@ -267,7 +267,9 @@ class Dodgeball {
         }
         const blend = (this._groundTouchBlend !== undefined) ? this._groundTouchBlend : 1.0;
         if (blend < 0.999) {
-            const easeB = 1.0 - Math.pow(1.0 - Math.max(0, blend), 2);
+            const bt = Math.max(0, Math.min(1.0, blend));
+            const u = Math.pow(bt, 1.2);
+            const easeB = u * u * (3.0 - 2.0 * u);
             const startG = (this._groundTouchStartElev !== undefined) ? this._groundTouchStartElev : strayElev;
             return startG + (strayElev - startG) * easeB;
         }
@@ -885,7 +887,7 @@ class Dodgeball {
         if (this.state === 'CARRIED' && this._carryLiftProgress < 1.0) {
             this._carryLiftProgress = Math.min(1.0, (this._carryLiftProgress || 0) + dt / 0.24);
         } else if (this.state !== 'CARRIED' && this._groundTouchBlend < 1.0) {
-            this._groundTouchBlend = Math.min(1.0, (this._groundTouchBlend || 0) + dt / 0.22);
+            this._groundTouchBlend = Math.min(1.0, (this._groundTouchBlend || 0) + dt / 0.48);
         }
 
         // Advance aim reticle animation timers
@@ -1222,7 +1224,7 @@ class Dodgeball {
                     const isActiveProtected = Boolean((ent.protectionTimer > 0) || ent.isRoboProtecting);
                     const isVictimProtected = isActiveProtected || (typeof isWhaleDodgeballProtected === 'function'
                         ? isWhaleDodgeballProtected(ent)
-                        : ((ent.dodgeballPossessInvulnTimer > 0) || (ent.isPlayer && ((ent.invulnTimer > 0) || (typeof cheatInvincible !== 'undefined' && cheatInvincible)))));
+                        : ((ent.dodgeballPossessInvulnTimer > 0) || (ent.isPlayer && ((ent.invulnTimer > 0) || (typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))));
 
                     // 1. SPEEDBALL FIRED BALL:
                     // "You will make a new system that gives balls "speedBall" status, this status is given if the ball is going very fast."
@@ -1494,7 +1496,7 @@ class Dodgeball {
                         const isActiveProtected = Boolean((ent.protectionTimer > 0) || ent.isRoboProtecting);
                         const isVictimInvulnerable = isActiveProtected || (typeof isWhaleDodgeballProtected === 'function'
                             ? isWhaleDodgeballProtected(ent)
-                            : ((ent.dodgeballPossessInvulnTimer > 0) || (ent.isPlayer && ((ent.invulnTimer > 0) || (typeof cheatInvincible !== 'undefined' && cheatInvincible)))));
+                            : ((ent.dodgeballPossessInvulnTimer > 0) || (ent.isPlayer && ((ent.invulnTimer > 0) || (typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))));
 
                         if (!isActiveProtected) {
                             // Dodgeballs apply a localized impulse to the struck body segment/region

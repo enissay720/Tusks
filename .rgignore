@@ -1,4 +1,7 @@
-# Exclude third-party minified bundles & lockfiles from text searches
+# Exclude third-party minified bundles, lockfiles, and deprecated backups from text searches
 js/lib/
 node_modules/
 package-lock.json
+backups/
+css/tailwind.min.css
+PIXI_VS_CANVAS_AUDIT.txt

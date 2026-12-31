@@ -13,6 +13,7 @@
     const _jTangs = Array.from({ length: 16 }, () => ({ tx: 0, ty: 0, nx: 0, ny: 0 }));
     const _jArmR1 = { x: 0, y: 0 }, _jArmR2 = { x: 0, y: 0 };
     const _jArmL1 = { x: 0, y: 0 }, _jArmL2 = { x: 0, y: 0 };
+    const _inLoveHeartPoly = [];
 
     // Static Tusk Splatter Lookup (mirrors tuskRenderer.js for 100% WebGL parity without globals leakage)
     const _DECAL_RIDGES = [
@@ -68,37 +69,16 @@
         ]
     ];
 
+    const _pu = root.PixiUtils || (typeof require === 'function' ? require('./pixi_utils') : null);
     function _hexToNum(col, def = 0xef4444) {
-        if (typeof col === 'number') return col;
-        if (!col || typeof col !== 'string') return def;
-        if (col.charCodeAt(0) === 35) {
-            let h = col.slice(1);
-            if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-            if (h.length === 6) return parseInt(h, 16) || def;
-        }
-        return def;
+        return _pu.hexToNumber(col, def);
     }
 
-    function _darkenNum(hexNum, factor) {
-        const r = Math.round(((hexNum >> 16) & 255) * factor);
-        const g = Math.round(((hexNum >> 8) & 255) * factor);
-        const b = Math.round((hexNum & 255) * factor);
-        return (r << 16) | (g << 8) | b;
-    }
-
-    function _mixNum(aHex, bHex, t) {
-        const ar = (aHex >> 16) & 255, ag = (aHex >> 8) & 255, ab = aHex & 255;
-        const br = (bHex >> 16) & 255, bg = (bHex >> 8) & 255, bb = bHex & 255;
-        const r = Math.round(ar + (br - ar) * t);
-        const g = Math.round(ag + (bg - ag) * t);
-        const b = Math.round(ab + (bb - ab) * t);
-        return (r << 16) | (g << 8) | b;
-    }
+    const _darkenNum = _pu.adjustHexColor;
+    const _mixNum = _pu.mixHexColor;
 
     function _setVec3FromHex(vec, hexNum) {
-        vec[0] = ((hexNum >> 16) & 255) / 255;
-        vec[1] = ((hexNum >> 8) & 255) / 255;
-        vec[2] = (hexNum & 255) / 255;
+        _pu.hexNumToRgbNormalizedInto(hexNum, vec);
     }
 
     function _drawRotRect(gfx, cx, cy, cos, sin, x0, y0, x1, y1) {
@@ -364,6 +344,7 @@
                 const hasStump = (!ent._isRagdollPiece && ent.isHealing === 1 && count >= 2)
                     || (ent._isRagdollPiece && !(ent.hasHead && ent.hasTail) && count >= 1 && Boolean(ent.gibProfile || ent.backGibProfile));
                 const hasInk = Boolean(ent._hasActiveInk && ent.inkedSegments && ent.inkedSegments.length > 0);
+                const hasRubyDecal = Boolean(ent._hasActiveRubyDecal && ent.rubyDecals && ent.rubyDecals.length > 0);
                 let hasSegArmor = false;
                 if (Array.isArray(ent.segmentArmor) && ent.segmentArmor.length > 0) {
                     const maxArm = Math.min(count, ent.segmentArmor.length);
@@ -387,7 +368,7 @@
                         }
                     }
                 }
-                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk || hasSegDmgOrRegrow || hasSegArmor || hasFlipArmor);
+                const needsBodyGfx = Boolean(ent.isZombie || ent.isRobo || ent.isMothership || count > 3 || hasLaceration || hasStump || hasInk || hasRubyDecal || hasSegDmgOrRegrow || hasSegArmor || hasFlipArmor);
                 if (!needsBodyGfx) {
                     if (gfx._hasBodyFxContent) {
                         gfx.clear();
@@ -618,6 +599,38 @@
                 // Per-segment Forged Armor Plates, Progressive Wear-and-Tear & Inked Decals
                 if (hasSegArmor) {
                     this._drawSegmentArmorGfx(gfx, ent, workNodes, tangents, count);
+                }
+
+                // Per-segment Ruby Wand Impact Marks (on armor or bare flesh; fades same duration as ink)
+                if (hasRubyDecal) {
+                    const rList = ent.rubyDecals;
+                    const maxRSeg = Math.min(count, rList.length);
+                    const durD = (typeof _INK_DISSOLVE_DURATION !== 'undefined' && _INK_DISSOLVE_DURATION > 0) ? _INK_DISSOLVE_DURATION : 1.0;
+                    for (let ri = 0; ri < maxRSeg; ri++) {
+                        const rs = rList[ri];
+                        if (!rs || !rs.active) continue;
+                        const nd = workNodes[ri];
+                        const tNd = tangents[ri] || tangents[0];
+                        if (!nd || !tNd) continue;
+                        const dp = (rs.holdTimer <= 0 && rs.dissolveTimer > 0) ? Math.max(0, Math.min(1.0, rs.dissolveTimer / durD)) : 0.0;
+                        const fadeA = 1.0 - dp * dp * (3.0 - 2.0 * dp);
+                        if (fadeA <= 0.01) continue;
+                        const nxR = -tNd.ty, nyR = tNd.tx;
+                        const rr = Math.max(5.5, (nd.radius || 14) * 0.56) * (1.0 - 0.35 * dp);
+                        const mx = nd.x + nxR * ((rs.side || 1) * (nd.radius || 14) * 0.25);
+                        const my = nd.y + nyR * ((rs.side || 1) * (nd.radius || 14) * 0.25);
+                        gfx.lineStyle(0);
+                        gfx.beginFill(0xf43f5e, 0.36 * fadeA);
+                        gfx.drawCircle(mx, my, rr * 1.15);
+                        gfx.endFill();
+                        gfx.beginFill(0xef4444, 0.88 * fadeA);
+                        gfx.drawCircle(mx, my, rr * 0.65);
+                        gfx.drawCircle(mx + tNd.tx * rr * 0.32, my + tNd.ty * rr * 0.32, rr * 0.30);
+                        gfx.endFill();
+                        gfx.beginFill(0xfecaca, 0.72 * fadeA);
+                        gfx.drawCircle(mx - tNd.tx * rr * 0.14, my - tNd.ty * rr * 0.14, rr * 0.24);
+                        gfx.endFill();
+                    }
                 }
 
                 // Per-segment Squid Ink Splotches & 1s Slide-off / Dissolve Animation
@@ -910,6 +923,18 @@
                 const segIdxSetting = (ent._isRagdollPiece && ent.finNodeIndex !== undefined)
                     ? ent.finNodeIndex
                     : ((typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2);
+                if (isRagdoll && (typeof segIdxSetting !== 'number' || !Number.isFinite(segIdxSetting) || segIdxSetting < 0 || segIdxSetting >= count)) {
+                    ng.finLFill.visible = false;
+                    ng.finLRim.visible = false;
+                    ng.finRFill.visible = false;
+                    ng.finRRim.visible = false;
+                    if (ng.finLPanel) ng.finLPanel.visible = false;
+                    if (ng.finRPanel) ng.finRPanel.visible = false;
+                    if (ng.boosterL) ng.boosterL.visible = false;
+                    if (ng.boosterR) ng.boosterR.visible = false;
+                    if (ng.boosterFlameGfx) ng.boosterFlameGfx.visible = false;
+                    return;
+                }
                 const nodeIdx = Math.min(count - 1, Math.max(0, segIdxSetting));
                 const fNode = workNodes[nodeIdx], prevNode = workNodes[Math.max(0, nodeIdx - 1)], nextNode = workNodes[Math.min(count - 1, nodeIdx + 1)], headNode = workNodes[0];
                 const bodyDx = headNode.x - fNode.x, bodyDy = headNode.y - fNode.y;
@@ -958,7 +983,23 @@
                     dorsalFinTint = this._tintColorDark(tintNum, shadeAlphas.dorsalAlpha);
                 }
 
-                const lsx = fNode.x - nxB * finLat, lsy = fNode.y - nyB * finLat;
+                // When a ragdoll is cut directly adjacent to its flipper node, shift the flipper socket inward
+                // along the body flank so the entire unclipped flipper & rim seat flush with the flat cut edge.
+                const hasTailCutEnd = isRagdoll && !ent.hasTail && nodeIdx === count - 1;
+                const hasHeadCutEnd = isRagdoll && !ent.hasHead && nodeIdx === 0;
+                const rootHalfW = 15.3 * finScale; // matches finFillTexture root half-width (50 * 0.306)
+                let cutShiftL = 0, cutShiftR = 0;
+                if (hasTailCutEnd && !hasHeadCutEnd) {
+                    const maxShift = (count > 1 && prevNode) ? Math.hypot(prevNode.x - fNode.x, prevNode.y - fNode.y) * 0.95 : rootHalfW;
+                    cutShiftL = Math.min(maxShift, rootHalfW * Math.abs(Math.sin(finAngleL)));
+                    cutShiftR = Math.min(maxShift, rootHalfW * Math.abs(Math.sin(finAngleR)));
+                } else if (hasHeadCutEnd && !hasTailCutEnd) {
+                    const maxShift = (count > 1 && nextNode) ? Math.hypot(fNode.x - nextNode.x, fNode.y - nextNode.y) * 0.95 : rootHalfW;
+                    cutShiftL = -Math.min(maxShift, rootHalfW * Math.abs(Math.sin(finAngleL)));
+                    cutShiftR = -Math.min(maxShift, rootHalfW * Math.abs(Math.sin(finAngleR)));
+                }
+
+                const lsx = fNode.x - nxB * finLat + fxB * cutShiftL, lsy = fNode.y - nyB * finLat + fyB * cutShiftL;
                 const lRot = bodyAng - (Math.PI - finAngleL);
                 ng.finLFill.visible = !leftSevered;
                 ng.finLRim.visible = !leftSevered;
@@ -967,7 +1008,7 @@
                     ng.finLRim.position.set(lsx, lsy); ng.finLRim.rotation = lRot; ng.finLRim.scale.set(leftScale, -leftScale); ng.finLRim.tint = rimTint;
                 }
 
-                const rsx = fNode.x + nxB * finLat, rsy = fNode.y + nyB * finLat;
+                const rsx = fNode.x + nxB * finLat + fxB * cutShiftR, rsy = fNode.y + nyB * finLat + fyB * cutShiftR;
                 const rRot = bodyAng + (Math.PI - finAngleR);
                 ng.finRFill.visible = !rightSevered;
                 ng.finRRim.visible = !rightSevered;
@@ -1067,54 +1108,12 @@
                 }
             }
 
-            _syncShieldParryFlash(ng, ent) {
-                const sp = ng.shieldParryFlashSprite;
-                if (!sp) return;
-                const shd = ent ? ent.heldShield : null;
-                const flashTimer = shd ? (shd.parryGlowTimer || 0) : 0;
-                const isFlashing = Boolean(
-                    !ent.isDead && shd && !shd.isDead && !shd.isBroken && flashTimer > 0.001
-                    && (Math.floor(Date.now() / 333.33) % 2 === 0)
-                );
-                if (!isFlashing) {
-                    sp.visible = false;
-                    return;
-                }
-                const tex = this.shieldAuraTexture || this.glowDiscTexture;
-                if (tex && sp.texture !== tex) sp.texture = tex;
-                const shieldDia = Math.max(48, (shd.worldLength || 72) * 1.65);
-                const texW = (tex && tex.width > 0) ? tex.width : 128;
-                sp.visible = true;
-                sp.position.set((shd.x || 0) - (ent.x || 0), (shd.y || 0) - (ent.y || 0));
-                sp.rotation = (shd.faceAngle !== undefined ? shd.faceAngle : (ent.angle || 0));
-                sp.scale.set((shieldDia * 0.72) / texW, (shieldDia * 1.18) / texW);
-                sp.tint = 0xfef08a; // Matches reverse-dash yellow flash tint
-                sp.alpha = 0.80;    // Matches reverse-dash yellow flash alpha
-            }
-
-            _syncTuskParryFlash(ng, ent) {
-                const fs = ng.tuskFlashSprite;
-                const flashTimer = ent.tuskParryFlashTimer || 0;
-                if (!fs || flashTimer <= 0.001 || !ng.tusk.visible || !ng.tusk.texture) return;
-                const flashDur = (ent.tuskParryFlashDuration > 0) ? ent.tuskParryFlashDuration : 0.24;
-                const norm = Math.max(0, Math.min(1, flashTimer / flashDur));
-                fs.visible = true;
-                fs.texture = ng.tusk.texture;
-                fs.anchor.set(ng.tusk.anchor.x, ng.tusk.anchor.y);
-                fs.position.set(ng.tusk.position.x, ng.tusk.position.y);
-                fs.rotation = ng.tusk.rotation;
-                fs.scale.set(ng.tusk.scale.x * (1.0 + 0.08 * norm), ng.tusk.scale.y * (1.0 + 0.24 * norm));
-                fs.tint = 0xe0f2fe;
-                fs.alpha = Math.min(1.0, 0.95 * norm * norm);
-            }
-
             _syncTuskAndDecals(ng, ent, head, cosA, sinA, tuskLen, baseWidth) {
                 const snoutDist = head.radius * 0.85;
                 const rx = head.x + cosA * snoutDist;
                 const ry = head.y + sinA * snoutDist;
 
                 if (ng.tuskDecalGfx) ng.tuskDecalGfx.visible = false;
-                if (ng.tuskFlashSprite) ng.tuskFlashSprite.visible = false;
                 const hasHeadArmor = (typeof ent.hasHeadArmor === 'function')
                     ? ent.hasHeadArmor()
                     : Boolean(Array.isArray(ent.segmentArmor) && ent.segmentArmor[0] && ent.segmentArmor[0].hp > 0);
@@ -1133,7 +1132,6 @@
                         ng.tusk.position.set(rx, ry);
                         ng.tusk.rotation = ent.angle;
                         ng.tusk.scale.set(0.5);
-                        this._syncTuskParryFlash(ng, ent);
                     }
                     return;
                 }
@@ -1147,7 +1145,6 @@
                         ng.tusk.position.set(rx, ry);
                         ng.tusk.rotation = ent.angle;
                         ng.tusk.scale.set(tuskLen / 192, baseWidth / 126.32);
-                        this._syncTuskParryFlash(ng, ent);
                     }
                     return;
                 }
@@ -1162,7 +1159,6 @@
                         ng.tusk.position.set(rx, ry);
                         ng.tusk.rotation = ent.angle;
                         ng.tusk.scale.set(tuskLen / 192, baseWidth / 126.32);
-                        this._syncTuskParryFlash(ng, ent);
                     }
                     return;
                 }
@@ -1175,7 +1171,6 @@
                 ng.tusk.position.set(rx, ry);
                 ng.tusk.rotation = ent.angle;
                 ng.tusk.scale.set(tuskLen / 96, (baseWidth * 0.19) / 12);
-                this._syncTuskParryFlash(ng, ent);
 
                 const decalLvl = ent.tuskDecalDisplayLevel || 0;
                 const stainColors = ent.tuskStainColors;
@@ -1359,7 +1354,6 @@
                 this._syncBodyDetails(ng, ent, workNodes, tangents, leftBorder, rightBorder, count, tintNum);
                 this._syncDodgeballJersey(ng, ent, workNodes, tangents, count, cosA, sinA);
                 this._syncFinsAndBoosters(ng, ent, workNodes, tangents, count, tintNum, shadeAlphas);
-                this._syncShieldParryFlash(ng, ent);
 
                 // Blowhole
                 if (!hasHead || ent.isMothership) {
@@ -1456,6 +1450,7 @@
                     : null;
                 const hasFxVector = Boolean(
                     ent.isMothership ||
+                    (!isRagdoll && (ent.inLoveTimer > 0 || ent.inLoveWearOffActive)) ||
                     _headArm ||
                     headInkSlot ||
                     telEase > 0.01 ||
@@ -1503,7 +1498,105 @@
                 const elx = head.x + cosA * eyeFwd - hPerpX * eyeSide, ely = head.y + sinA * eyeFwd - hPerpY * eyeSide;
                 const erx = head.x + cosA * eyeFwd + hPerpX * eyeSide, ery = head.y + sinA * eyeFwd + hPerpY * eyeSide;
 
-                if (ent.isMothership) {
+                const _inLoveActive = (!isRagdoll && ent.inLoveTimer > 0);
+                const _inLoveWear = (!isRagdoll && Boolean(ent.inLoveWearOffActive));
+                const _inLoveWt = _inLoveWear ? (ent.inLoveWearOffTimer || 0) : 0;
+                const _inLoveShowHearts = _inLoveActive || (_inLoveWear && _inLoveWt < 0.65);
+                const _inLoveShattering = (_inLoveWear && _inLoveWt >= 0.65 && _inLoveWt < 0.98);
+                const _inLoveForceBlink = (_inLoveWear && ((_inLoveWt >= 0.98 && _inLoveWt < 1.18) || (_inLoveWt >= 1.54 && _inLoveWt < 1.74)));
+
+                if (_inLoveShowHearts) {
+                    fx._hasFxContent = true;
+                    ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
+                    const nowMs = Date.now ? Date.now() : 0;
+                    const cracked = (_inLoveWear && _inLoveWt < 0.65);
+                    const crackT = cracked ? Math.min(1.0, _inLoveWt / 0.65) : 0;
+                    const pulse = _inLoveActive ? (1.0 + 0.10 * Math.sin(nowMs * 0.011)) : (1.0 + 0.06 * crackT);
+                    const hSz = Math.max(4.4, baseWidth * 0.175) * pulse;
+                    const hScale = hSz / 16;
+                    const hYOff = 2.45 * hScale; // Center heart curve symmetrically on exact eye socket!
+                    const hRot = headAng - Math.PI * 0.5;
+                    const cR = Math.cos(hRot), sR = Math.sin(hRot);
+                    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                        const shake = cracked ? (Math.sin(nowMs * 0.075 + sideIdx * 2.1) * (0.45 + 1.15 * crackT)) : 0;
+                        const ex = (sideIdx === 0 ? elx : erx) + hPerpX * shake;
+                        const ey = (sideIdx === 0 ? ely : ery) + hPerpY * shake;
+                        // Trace directly via moveTo/lineTo/closePath (zero PixiJS v7 drawPolygon array-reference aliasing!)
+                        fx.lineStyle(1.2, 0x7f1d1d, 1.0);
+                        fx.beginFill(0xef4444, 1.0);
+                        for (let k = 0; k < 12; k++) {
+                            const t = (k / 12) * Math.PI * 2;
+                            const hxL = 16 * Math.pow(Math.sin(t), 3) * hScale;
+                            const hyL = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * hScale - hYOff;
+                            const px = ex + hxL * cR - hyL * sR;
+                            const py = ey + hxL * sR + hyL * cR;
+                            if (k === 0) fx.moveTo(px, py);
+                            else fx.lineTo(px, py);
+                        }
+                        fx.closePath();
+                        fx.endFill();
+                        fx.lineStyle(0);
+                        fx.beginFill(0xfecaca, 0.85);
+                        fx.drawCircle(ex + cosA * (hSz * 0.25) - hPerpX * (hSz * 0.20), ey + sinA * (hSz * 0.25) - hPerpY * (hSz * 0.20), Math.max(1.0, hSz * 0.20));
+                        fx.endFill();
+                        if (cracked) {
+                            const crA = Math.min(1.0, 0.35 + crackT * 0.95);
+                            fx.lineStyle(1.25 + crackT * 0.65, 0x18181b, crA);
+                            fx.moveTo(ex + cosA * hSz * 0.68, ey + sinA * hSz * 0.68);
+                            fx.lineTo(ex + hPerpX * hSz * 0.26, ey + hPerpY * hSz * 0.26);
+                            fx.lineTo(ex - cosA * hSz * 0.32 - hPerpX * hSz * 0.16, ey - sinA * hSz * 0.32 - hPerpY * hSz * 0.16);
+                            fx.lineTo(ex - cosA * hSz * 0.78 + hPerpX * hSz * 0.22, ey - sinA * hSz * 0.78 + hPerpY * hSz * 0.22);
+                            if (crackT > 0.32) {
+                                const brA = Math.min(1.0, (crackT - 0.32) / 0.35);
+                                fx.lineStyle(1.0, 0x18181b, brA);
+                                fx.moveTo(ex + hPerpX * hSz * 0.26, ey + hPerpY * hSz * 0.26);
+                                fx.lineTo(ex + cosA * hSz * 0.12 + hPerpX * hSz * 0.72, ey + sinA * hSz * 0.12 + hPerpY * hSz * 0.72);
+                                fx.moveTo(ex - cosA * hSz * 0.32 - hPerpX * hSz * 0.16, ey - sinA * hSz * 0.32 - hPerpY * hSz * 0.16);
+                                fx.lineTo(ex - cosA * hSz * 0.15 - hPerpX * hSz * 0.76, ey - sinA * hSz * 0.15 - hPerpY * hSz * 0.76);
+                            }
+                            if (crackT > 0.60) {
+                                fx.lineStyle(0.9, 0xfecaca, Math.min(1.0, (crackT - 0.60) / 0.35));
+                                fx.moveTo(ex + cosA * hSz * 0.48, ey + sinA * hSz * 0.48);
+                                fx.lineTo(ex - cosA * hSz * 0.48, ey - sinA * hSz * 0.48);
+                            }
+                        }
+                    }
+                } else if (_inLoveShattering) {
+                    fx._hasFxContent = true;
+                    ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
+                    // Visible split heart fragments flying outward from each eye socket right on the face!
+                    const shT = Math.max(0, Math.min(1.0, (_inLoveWt - 0.65) / 0.33));
+                    const easeOut = 1.0 - (1.0 - shT) * (1.0 - shT);
+                    const fragAlpha = Math.max(0, 1.0 - shT * 1.15);
+                    const hSz = Math.max(4.4, baseWidth * 0.175);
+                    if (fragAlpha > 0.02) {
+                        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+                            const ex = sideIdx === 0 ? elx : erx;
+                            const ey = sideIdx === 0 ? ely : ery;
+                            if (shT < 0.65) {
+                                fx.lineStyle(Math.max(0.8, 1.8 * (1.0 - shT)), 0xfecaca, fragAlpha * 0.85);
+                                fx.drawCircle(ex, ey, hSz * (0.7 + easeOut * 1.9));
+                            }
+                            for (let q = 0; q < 4; q++) {
+                                const qa = headAng + q * (Math.PI * 0.5) + 0.38 + sideIdx * 0.3;
+                                const dist = easeOut * hSz * 2.9;
+                                const qx = ex + Math.cos(qa) * dist;
+                                const qy = ey + Math.sin(qa) * dist;
+                                const qs = hSz * 0.62 * (1.0 - shT * 0.42);
+                                const qr = qa + shT * (q % 2 === 0 ? 1.8 : -1.8);
+                                const uqx = Math.cos(qr), uqy = Math.sin(qr);
+                                const nqx = -uqy, nqy = uqx;
+                                fx.lineStyle(1.0, 0x7f1d1d, fragAlpha);
+                                fx.beginFill(0xef4444, fragAlpha);
+                                fx.moveTo(qx + uqx * qs, qy + uqy * qs);
+                                fx.lineTo(qx + nqx * (qs * 0.72), qy + nqy * (qs * 0.72));
+                                fx.lineTo(qx - uqx * (qs * 0.68), qy - uqy * (qs * 0.68));
+                                fx.closePath();
+                                fx.endFill();
+                            }
+                        }
+                    }
+                } else if (ent.isMothership) {
                     ng.eyeWL.visible = false; ng.eyeWR.visible = false; ng.pupL.visible = false; ng.pupR.visible = false;
                 } else if (ent.isRobo) {
                     const lensCol = (telType === 'reverse' && telEase > 0.05) ? 0xf59e0b
@@ -1582,7 +1675,7 @@
                     if (!isRagdoll && ent.isBlinking && ent.blinkDuration > 0) blinkRatio = Math.sin(Math.min(1.0, Math.max(0.0, ent.blinkElapsed / ent.blinkDuration)) * Math.PI);
                     const isDazeEyesClosed = (dazeValForEye >= 80) || (dazeEyeClose >= 0.98);
                     const canDazeBlink = !isRagdoll && (dazeValForEye < 80);
-                    const isFullBlink = isDazeEyesClosed || (canDazeBlink && blinkRatio >= 0.85 && telEase <= 0.05);
+                    const isFullBlink = _inLoveForceBlink || isDazeEyesClosed || (canDazeBlink && blinkRatio >= 0.85 && telEase <= 0.05);
                     const useTelEye = (telEase > 0.01 && expr !== 'DAZED' && !isDazeEyesClosed);
                     const useDazeSquint = (!isFullBlink && dazeEyeClose > 0.01);
                     let texL = this.eyeWhiteTexture, texR = this.eyeWhiteTexture;
@@ -2054,17 +2147,8 @@
                     // Dedicated Segment Regrowth Animation (0 -> 1)
                     if (typeof sn.regrowAnim === 'number' && sn.regrowAnim < 0.999) {
                         const p = Math.max(0.0, Math.min(1.0, sn.regrowAnim));
-                        const inv = 1.0 - p;
                         const pulse = Math.sin(p * Math.PI);
-                        const outerCol = isRobo ? 0x38bdf8 : (isZombie ? 0x4ade80 : 0x34d399);
                         const innerCol = isRobo ? 0xe0f2fe : (isZombie ? 0xbbf7d0 : 0xa7f3d0);
-                        const ringR = r * (0.45 + 0.85 * p + 0.18 * pulse);
-                        gfx.lineStyle(0);
-                        gfx.beginFill(outerCol, 0.34 * pulse);
-                        gfx.drawCircle(wn.x, wn.y, r * (0.35 + 0.72 * p));
-                        gfx.endFill();
-                        gfx.lineStyle(2.2 * (0.5 + 0.5 * inv), outerCol, Math.min(0.95, 0.35 + 0.65 * inv));
-                        gfx.drawCircle(wn.x, wn.y, ringR);
                         gfx.lineStyle(1.3, innerCol, Math.min(0.95, 0.80 * pulse));
                         const arcSpan = r * (0.62 * (0.4 + 0.6 * p));
                         gfx.moveTo(wn.x - nx * arcSpan, wn.y - ny * arcSpan);
@@ -2078,6 +2162,7 @@
                 const segIdxSetting = (ent._isRagdollPiece && ent.finNodeIndex !== undefined)
                     ? ent.finNodeIndex
                     : ((typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2);
+                if (ent._isRagdollPiece && (typeof segIdxSetting !== 'number' || !Number.isFinite(segIdxSetting) || segIdxSetting < 0 || segIdxSetting >= count)) return;
                 const nodeIdx = Math.min(count - 1, Math.max(0, segIdxSetting));
                 const fNode = workNodes[nodeIdx];
                 const prevNode = workNodes[Math.max(0, nodeIdx - 1)];
@@ -2118,13 +2203,26 @@
                     if (!isSevered && dmg <= 0.001 && growProg >= 0.999 && !hasFlash && !hasFlipInk && !hasThisFlipArmor) continue;
 
                     const sideSign = isLeft ? -1 : 1;
-                    const sockX = fNode.x + nxB * finLat * sideSign;
-                    const sockY = fNode.y + nyB * finLat * sideSign;
                     const finAng = isLeft
                         ? ((ent.finAngleLeft !== undefined ? ent.finAngleLeft : 1.57)
                             + (Number.isFinite(ent.flipperRecoilAngleLeft) ? ent.flipperRecoilAngleLeft : 0))
                         : ((ent.finAngleRight !== undefined ? ent.finAngleRight : 1.57)
                             + (Number.isFinite(ent.flipperRecoilAngleRight) ? ent.flipperRecoilAngleRight : 0));
+                    const rootHalfW = 15.3 * (finLen / 50);
+                    let cutShift = 0;
+                    if (ent._isRagdollPiece) {
+                        const hasTailCutEnd = !ent.hasTail && nodeIdx === count - 1;
+                        const hasHeadCutEnd = !ent.hasHead && nodeIdx === 0;
+                        if (hasTailCutEnd && !hasHeadCutEnd) {
+                            const maxShift = (count > 1 && prevNode) ? Math.hypot(prevNode.x - fNode.x, prevNode.y - fNode.y) * 0.95 : rootHalfW;
+                            cutShift = Math.min(maxShift, rootHalfW * Math.abs(Math.sin(finAng)));
+                        } else if (hasHeadCutEnd && !hasTailCutEnd) {
+                            const maxShift = (count > 1 && nextNode) ? Math.hypot(fNode.x - nextNode.x, fNode.y - nextNode.y) * 0.95 : rootHalfW;
+                            cutShift = -Math.min(maxShift, rootHalfW * Math.abs(Math.sin(finAng)));
+                        }
+                    }
+                    const sockX = fNode.x + nxB * finLat * sideSign + fxB * cutShift;
+                    const sockY = fNode.y + nyB * finLat * sideSign + fyB * cutShift;
                     const sNx = nxB * sideSign, sNy = nyB * sideSign;
                     const axX = -fxB * Math.cos(finAng) + sNx * Math.sin(finAng);
                     const axY = -fyB * Math.cos(finAng) + sNy * Math.sin(finAng);
@@ -2652,8 +2750,6 @@
         Cls.prototype._syncBodyDetails = _DetailsExt.prototype._syncBodyDetails;
         Cls.prototype._syncDodgeballJersey = _DetailsExt.prototype._syncDodgeballJersey;
         Cls.prototype._syncFinsAndBoosters = _DetailsExt.prototype._syncFinsAndBoosters;
-        Cls.prototype._syncTuskParryFlash = _DetailsExt.prototype._syncTuskParryFlash;
-        Cls.prototype._syncShieldParryFlash = _DetailsExt.prototype._syncShieldParryFlash;
         Cls.prototype._syncTuskAndDecals = _DetailsExt.prototype._syncTuskAndDecals;
         Cls.prototype._drawCapeAndTailBandGfx = _DetailsExt.prototype._drawCapeAndTailBandGfx;
         Cls.prototype._syncAllWhaleDetails = _DetailsExt.prototype._syncAllWhaleDetails;

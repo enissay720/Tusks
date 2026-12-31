@@ -13,40 +13,6 @@ if (typeof isDodgeballNewRoundReady === 'undefined') var isDodgeballNewRoundRead
 if (typeof dodgeballEliminatedTeam1 === 'undefined') var dodgeballEliminatedTeam1 = [];
 if (typeof dodgeballEliminatedTeam2 === 'undefined') var dodgeballEliminatedTeam2 = [];
 
-function isCoolColor(hex) {
-    if (typeof globalThis !== 'undefined' && typeof globalThis.isCoolColor === 'function' && globalThis.isCoolColor !== isCoolColor) {
-        return globalThis.isCoolColor(hex);
-    }
-    if (DODGEBALL_COOL_COLORS.includes(hex)) return true;
-    if (DODGEBALL_WARM_COLORS.includes(hex)) return false;
-    if (typeof hexToRgb === 'function') {
-        const rgb = hexToRgb(hex);
-        const r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
-        const max = Math.max(r, g, b), min = Math.min(r, g, b);
-        let h = 0;
-        if (max !== min) {
-            const d = max - min;
-            switch (max) {
-                case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-                case g: h = (b - r) / d + 2; break;
-                case b: h = (r - g) / d + 4; break;
-            }
-            h *= 60;
-        }
-        return h > 75 && h < 320;
-    }
-    return false;
-}
-
-function isWarmColor(hex) {
-    if (typeof globalThis !== 'undefined' && typeof globalThis.isWarmColor === 'function' && globalThis.isWarmColor !== isWarmColor) {
-        return globalThis.isWarmColor(hex);
-    }
-    if (DODGEBALL_WARM_COLORS.includes(hex)) return true;
-    if (DODGEBALL_COOL_COLORS.includes(hex)) return false;
-    return !isCoolColor(hex);
-}
-
 /**
  * Determine if a dodgeball is stationary (at rest or barely moving on the court).
  * Carried and actively fired balls are never stationary.
@@ -171,17 +137,6 @@ function canWhaleCatchDodgeball(whale, ball) {
     }
 
     return false;
-}
-
-// Helper: Zero-allocation distance from point to segment
-function distToSegment(px, py, x1, y1, x2, y2) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq === 0) return Math.sqrt((px - x1) * (px - x1) + (py - y1) * (py - y1));
-    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
-    t = Math.max(0, Math.min(1, t));
-    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
 const _DB_NODE_WEIGHTS_SCRATCH = new Float64Array(64);
@@ -455,7 +410,7 @@ function isWhaleDodgeballProtected(whale) {
     if (!whale) return false;
     if (whale.protectionTimer > 0 || whale.isRoboProtecting) return true;
     if (whale.dodgeballPossessInvulnTimer > 0) return true;
-    if (whale.isPlayer && ((whale.invulnTimer > 0) || (typeof cheatInvincible !== 'undefined' && cheatInvincible))) {
+    if (whale.isPlayer && ((whale.invulnTimer > 0) || (typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isPlacementMode !== 'undefined' && isPlacementMode))) {
         return true;
     }
     return false;
@@ -480,8 +435,11 @@ function killWhaleWithHeadshot(victim, killer, impactSpeed = 1200, hitX, hitY, h
     const baseVy = (typeof preHitVy === 'number') ? preHitVy : (victim.vy || 0);
 
     if (typeof SeveredPart === 'function' && typeof ragdollPieces !== 'undefined') {
+        const finIdxDB = (typeof finSegmentIndex !== 'undefined') ? Math.max(0, Math.round(finSegmentIndex)) : 2;
+        const dbNodes = victim.nodes.slice(0);
+        const bodyHasFins = finIdxDB >= 0 && finIdxDB < dbNodes.length;
         const intactBody = new SeveredPart(
-            victim.nodes.slice(0),
+            dbNodes,
             victim.color,
             hasRegionHit
                 ? { x: baseVx, y: baseVy }
@@ -501,8 +459,9 @@ function killWhaleWithHeadshot(victim, killer, impactSpeed = 1200, hitX, hitY, h
             victim.isPlayer,
             null,
             (typeof cloneVisualVariantForPart === 'function' ? cloneVisualVariantForPart(victim, true) : null),
-            true,  // hasFins: TRUE
-            true   // isHeadshot: TRUE
+            bodyHasFins,
+            true,  // isHeadshot: TRUE
+            bodyHasFins ? finIdxDB : -1
         );
         if (hasRegionHit && intactBody.nodes && intactBody.nodes.length > 0) {
             const factor = (typeof DODGEBALL_IMPULSE_FACTOR !== 'undefined') ? DODGEBALL_IMPULSE_FACTOR : 0.35;
@@ -520,7 +479,6 @@ function killWhaleWithHeadshot(victim, killer, impactSpeed = 1200, hitX, hitY, h
             intactBody.angularVel = region.angularDelta * spinSetting;
         }
         intactBody.isHeadshot = true;
-        intactBody.hasFins = true;
         intactBody.isDodgeballCorpse = true;
         intactBody.hasPermanentDaze = true;
         intactBody.bleedTimer = 0;

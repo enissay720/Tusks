@@ -1,6 +1,6 @@
 /**
  * js/grabbable/item_weapons.js
- * WeaponItem base class, SwordWeapon, AxeWeapon, ThrownWeaponItem, TridentWeapon, JavelinWeapon.
+ * WeaponItem base class, SwordWeapon, AxeWeapon, ThrownWeaponItem, TridentWeapon.
  * Part of the @grabbable module group (split from js/grabbable_items.js).
  */
 (function (root, factory) {
@@ -93,7 +93,6 @@
                 baseRadius: arch.baseRadius,
                 isWeapon: true,
                 isTrident: arch.id === 'trident',
-                isJavelin: arch.id === 'javelin',
                 scalesWithLevel: true,
                 mass: arch.mass
             });
@@ -208,10 +207,10 @@
             this.wristPressure = 0;
             this.wristMaxSlackRad = (typeof arch.wristMaxSlackRad === 'number')
                 ? arch.wristMaxSlackRad
-                : ((arch.category === 'trident' || arch.category === 'javelin') ? 1.22 : (arch.id === 'mace' ? 0.95 : 1.05));
+                : ((arch.category === 'trident') ? 1.22 : (arch.id === 'mace' ? 0.95 : 1.05));
             this.wristGripStiffness = (typeof arch.wristGripStiffness === 'number')
                 ? arch.wristGripStiffness
-                : (arch.id === 'axe' ? 196 : (arch.id === 'mace' ? 169 : (arch.id === 'trident' ? 361 : (arch.id === 'javelin' ? 576 : 484))));
+                : (arch.id === 'axe' ? 196 : (arch.id === 'mace' ? 169 : (arch.id === 'trident' ? 361 : 484)));
             this.wristGripDamping = (typeof arch.wristGripDamping === 'number')
                 ? arch.wristGripDamping
                 : (2.0 * Math.sqrt(this.wristGripStiffness));
@@ -570,6 +569,9 @@
             this.durability = 0;
             this._syncWearProfile();
             this.clearSlice();
+            if (typeof spawnWeaponBreakDebris === 'function') {
+                spawnWeaponBreakDebris(this);
+            }
             this._emitShatterSparks(14);
             if (typeof sfx !== 'undefined' && sfx && typeof sfx.playMetalRipAt === 'function') {
                 sfx.playMetalRipAt(this.x, this.y);
@@ -577,6 +579,13 @@
             if (this.carrier) {
                 this.drop((this.carrier.vx || 0) * -0.25, (this.carrier.vy || 0) * -0.25);
             }
+            if (typeof this._unregisterFromProjectileMgr === 'function') {
+                this._unregisterFromProjectileMgr();
+            }
+            this.stuckTarget = null;
+            this.stuckShield = null;
+            this.stuckSegIndex = -1;
+            this.stuckTimer = 0;
             this.isDead = true;
             if (typeof GameEvents !== 'undefined') {
                 GameEvents.emit('weapon:broken', { weapon: this, weaponType: this.weaponType });
@@ -1426,7 +1435,7 @@
                 }
             }
 
-            // Rigid-weapon inertia feedback (Sword < Trident/Javelin < Axe < Mace/Flail):
+            // Rigid-weapon inertia feedback (Sword < Trident < Axe < Mace/Flail):
             // 1) Centrifugal linear pull for rigid bladed weapons
             // 2) Follow-through rotational swing pull coupled through bodyPullFactor & I_body
             // Both are gated by wristPressure so scraping an obstacle never spin-launches the whale,
@@ -1530,14 +1539,291 @@
             this.lastThrowerLevel = 1;
             this.hasPenetratedArmor = false;
             this._projHitWhales = new WeakSet();
+            this._projHitSegVictims = new Array(64);
+            this._projHitSegIndices = new Int16Array(64);
+            this._projHitSegCount = 0;
+            this._projDeflectMap = new WeakMap();
+            this._scrapedObsSet = new Set();
             this._registeredInProjectileMgr = false;
+
+            // Harpoon-style sticking state
+            this.stuckTarget = null;
+            this.stuckSegIndex = -1;
+            this.stuckShield = null;
+            this.stuckUb = 0.5;
+            this.stuckLocalX = 0;
+            this.stuckLocalY = 0;
+            this.stuckRelAngle = 0;
+            this.stuckNormalX = 0;
+            this.stuckNormalY = 0;
+            this.stuckTimer = 0;
+            this.stuckTargetWasShield = false;
+            this.stuckTargetWasObstacle = false;
+            this.isLodgedInObstacle = false;
+            this.lodgedObstacle = null;
+
+            // Pre-allocated airborne ribbon trail ring buffer (tip, center, tail, angle)
+            this._ttSlots = _SLASH_TRAIL_SLOTS;
+            this._ttHead = 0;
+            this._ttCount = 0;
+            this._ttEmitAccum = 0;
+            this._ttActive = false;
+            this._ttIntensity = 0;
+            this._ttMaxLife = 0.22;
+            this._ttTipX = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttTipY = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttCenterX = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttCenterY = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttTailX = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttTailY = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttAngle = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttAge = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttInt = new Float32Array(_SLASH_TRAIL_SLOTS);
+            this._ttAge.fill(99);
+            this._flightBubbleAccum = 0;
+        }
+
+        _emitFlightBubbles(count, speed) {
+            if (typeof bubbleParticles === 'undefined' || !Array.isArray(bubbleParticles)) return 0;
+            const fnBubble = (typeof getPooledBubbleParticle === 'function')
+                ? getPooledBubbleParticle
+                : (typeof BubbleParticle === 'function' ? ((bx, by, bvx, bvy, imp) => new BubbleParticle(bx, by, bvx, bvy, imp)) : null);
+            if (!fnBubble) return 0;
+            const ux = Math.cos(this.angle || 0);
+            const uy = Math.sin(this.angle || 0);
+            const nx = -uy;
+            const ny = ux;
+            const wLen = this.worldLength || 90;
+            const spdT = Math.max(0, Math.min(1, (speed - 220) / 1600));
+            const impactMag = 55 + spdT * 95;
+            for (let i = 0; i < count; i++) {
+                // Distributed strictly along the tail end & shaft (-0.50 .. +0.20 of worldLength)
+                const along = (-0.50 + Math.random() * 0.70) * wLen;
+                const lat = (Math.random() - 0.5) * 8.0;
+                const bx = this.x + ux * along + nx * lat;
+                const by = this.y + uy * along + ny * lat;
+                const bvx = -ux * (28 + Math.random() * 34 + spdT * 28) + nx * ((Math.random() - 0.5) * 26);
+                const bvy = -uy * (28 + Math.random() * 34 + spdT * 28) + ny * ((Math.random() - 0.5) * 26) - (16 + Math.random() * 18);
+                bubbleParticles.push(fnBubble(bx, by, bvx, bvy, impactMag));
+            }
+            return count;
+        }
+
+        clearFlightTrail() {
+            this._ttHead = 0;
+            this._ttCount = 0;
+            this._ttEmitAccum = 0;
+            this._ttActive = false;
+            this._ttIntensity = 0;
+            if (this._ttAge) this._ttAge.fill(99);
+        }
+
+        clearHitRecords() {
+            this._projHitWhales = new WeakSet();
+            this._projHitSegCount = 0;
+            this._projDeflectMap = new WeakMap();
+            if (this._scrapedObsSet) this._scrapedObsSet.clear();
+        }
+
+        hasHitSegment(victim, segIdx) {
+            for (let i = 0; i < this._projHitSegCount; i++) {
+                if (this._projHitSegVictims[i] === victim && this._projHitSegIndices[i] === segIdx) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        markSegmentHit(victim, segIdx) {
+            if (!victim) return;
+            if (this.hasHitSegment(victim, segIdx)) return;
+            if (this._projHitSegCount < this._projHitSegIndices.length) {
+                this._projHitSegVictims[this._projHitSegCount] = victim;
+                this._projHitSegIndices[this._projHitSegCount] = segIdx | 0;
+                this._projHitSegCount++;
+            }
+        }
+
+        canDeflectFromWeapon(weapon, cooldownSec = 0.14) {
+            if (!weapon) return false;
+            const last = this._projDeflectMap.get(weapon);
+            if (last !== undefined && (_g._globalItemTime - last) < cooldownSec) return false;
+            this._projDeflectMap.set(weapon, _g._globalItemTime);
+            return true;
+        }
+
+        attachToTarget(target, segIndex, ub = 0.5, normalX = 0, normalY = 0, isShield = false) {
+            if (!target) return false;
+            this.stuckTarget = target;
+            this.stuckTargetWasShield = Boolean(isShield);
+            this.stuckTargetWasObstacle = false;
+            this.isLodgedInObstacle = false;
+            this.lodgedObstacle = null;
+            this.stuckShield = isShield ? (target.heldShield || null) : null;
+            this.stuckSegIndex = isShield ? -1 : Math.max(0, segIndex | 0);
+            this.stuckUb = (typeof ub === 'number' && Number.isFinite(ub)) ? ub : 0.5;
+            this.stuckNormalX = (typeof normalX === 'number' && Number.isFinite(normalX)) ? normalX : Math.cos(this.angle || 0);
+            this.stuckNormalY = (typeof normalY === 'number' && Number.isFinite(normalY)) ? normalY : Math.sin(this.angle || 0);
+
+            let refX = target.x || 0;
+            let refY = target.y || 0;
+            let refAng = target.angle || 0;
+            if (isShield && this.stuckShield) {
+                refX = this.stuckShield.x;
+                refY = this.stuckShield.y;
+                refAng = (typeof this.stuckShield.angle === 'number' && Number.isFinite(this.stuckShield.angle))
+                    ? this.stuckShield.angle
+                    : Math.atan2(this.stuckNormalY, this.stuckNormalX);
+            } else {
+                const nodes = (target.isSquid && target.mantleNodes && target.mantleNodes.length > 0) ? target.mantleNodes : target.nodes;
+                if (nodes && nodes.length > 0) {
+                    const idx = Math.max(0, Math.min(nodes.length - 1, this.stuckSegIndex));
+                    this.stuckSegIndex = idx;
+                    const nd = nodes[idx];
+                    refX = nd.x;
+                    refY = nd.y;
+                    refAng = (typeof nd.angle === 'number' && Number.isFinite(nd.angle)) ? nd.angle : (target.angle || 0);
+                }
+            }
+
+            // Store local offset in target node's rotated frame so the trident tracks & rotates cleanly
+            const dx = this.x - refX;
+            const dy = this.y - refY;
+            const c = Math.cos(refAng);
+            const s = Math.sin(refAng);
+            this.stuckLocalX = dx * c + dy * s;
+            this.stuckLocalY = -dx * s + dy * c;
+            this.stuckRelAngle = (this.angle || 0) - refAng;
+
+            this.stuckTimer = 1.0 + Math.random() * 1.0; // 1.0–2.0 s fall-off timer
+            if (typeof this.cancelFall === 'function') this.cancelFall();
+            this.state = 'stuck';
+            this.vx = 0;
+            this.vy = 0;
+            this.angularVel = 0;
+            this.targetFloorDepth = 0;
+            this.floorDepth = 0;
+            this.syncFloorDepth();
+            this._unregisterFromProjectileMgr();
+            return true;
+        }
+
+        attachToObstacle(obs, intoNormalX = 0, intoNormalY = 0) {
+            if (!obs) return false;
+            this.stuckTarget = obs;
+            this.stuckTargetWasObstacle = true;
+            this.stuckTargetWasShield = false;
+            this.stuckShield = null;
+            this.stuckSegIndex = -1;
+            this.isLodgedInObstacle = true;
+            this.lodgedObstacle = obs;
+            this.stuckLocalX = this.x - (obs.x || 0);
+            this.stuckLocalY = this.y - (obs.y || 0);
+            this.stuckRelAngle = this.angle || 0;
+            this.stuckNormalX = (typeof intoNormalX === 'number' && Number.isFinite(intoNormalX)) ? intoNormalX : Math.cos(this.angle || 0);
+            this.stuckNormalY = (typeof intoNormalY === 'number' && Number.isFinite(intoNormalY)) ? intoNormalY : Math.sin(this.angle || 0);
+            this.stuckTimer = 1.0 + Math.random() * 1.0; // 1.0–2.0 s lodge timer before popping loose
+            if (typeof this.cancelFall === 'function') this.cancelFall();
+            this.state = 'stuck';
+            this.vx = 0;
+            this.vy = 0;
+            this.angularVel = 0;
+            const ux = Math.cos(this.angle || 0);
+            const uy = Math.sin(this.angle || 0);
+            this.rootX = this.x - ux * this.worldLength * 0.5;
+            this.rootY = this.y - uy * this.worldLength * 0.5;
+            this.tipX = this.x + ux * this.worldLength * 0.5;
+            this.tipY = this.y + uy * this.worldLength * 0.5;
+            this.targetFloorDepth = 0;
+            this.floorDepth = 0;
+            this.syncFloorDepth();
+            this._unregisterFromProjectileMgr();
+            return true;
+        }
+
+        detachFromTarget() {
+            const target = this.stuckTarget;
+            const wasShield = this.stuckTargetWasShield;
+            const shield = this.stuckShield;
+            let tvx = 0;
+            let tvy = 0;
+            let tAngVel = 0;
+            let rx = 0;
+            let ry = 0;
+
+            if (wasShield && shield) {
+                tvx = (typeof shield.vx === 'number' && Number.isFinite(shield.vx)) ? shield.vx : (target ? (target.vx || 0) : 0);
+                tvy = (typeof shield.vy === 'number' && Number.isFinite(shield.vy)) ? shield.vy : (target ? (target.vy || 0) : 0);
+                tAngVel = (typeof shield.angularVel === 'number' && Number.isFinite(shield.angularVel))
+                    ? shield.angularVel
+                    : (target && Number.isFinite(target.angularVelocity) ? target.angularVelocity : 0);
+                rx = this.x - (shield.x || 0);
+                ry = this.y - (shield.y || 0);
+            } else if (target) {
+                const nodes = (target.isSquid && target.mantleNodes && target.mantleNodes.length > 0) ? target.mantleNodes : target.nodes;
+                const nd = (nodes && nodes.length > 0 && this.stuckSegIndex >= 0 && this.stuckSegIndex < nodes.length)
+                    ? nodes[this.stuckSegIndex]
+                    : null;
+                tvx = (nd && typeof nd.vx === 'number' && Number.isFinite(nd.vx)) ? nd.vx : (target.vx || 0);
+                tvy = (nd && typeof nd.vy === 'number' && Number.isFinite(nd.vy)) ? nd.vy : (target.vy || 0);
+                tAngVel = (target && Number.isFinite(target.bodyAngVel))
+                    ? target.bodyAngVel
+                    : ((target && Number.isFinite(target.angularVelocity)) ? target.angularVelocity : 0);
+                rx = this.x - ((nd ? nd.x : target.x) || 0);
+                ry = this.y - ((nd ? nd.y : target.y) || 0);
+            }
+
+            // Inherit target velocity + rotational tangential velocity + small outward ejection impulse
+            const normLen = Math.hypot(this.stuckNormalX, this.stuckNormalY);
+            const ejectNx = (normLen > 0.001) ? -(this.stuckNormalX / normLen) : -Math.cos(this.angle || 0);
+            const ejectNy = (normLen > 0.001) ? -(this.stuckNormalY / normLen) : -Math.sin(this.angle || 0);
+            const ejectSpeed = 115;
+
+            this.vx = tvx - tAngVel * ry + ejectNx * ejectSpeed;
+            this.vy = tvy + tAngVel * rx + ejectNy * ejectSpeed;
+            this.angularVel = tAngVel * 0.65 + (Math.random() - 0.5) * 1.4;
+            this.x += ejectNx * 6;
+            this.y += ejectNy * 6;
+
+            this.stuckTarget = null;
+            this.stuckShield = null;
+            this.stuckSegIndex = -1;
+            this.stuckTargetWasShield = false;
+            this.stuckTargetWasObstacle = false;
+            this.isLodgedInObstacle = false;
+            this.lodgedObstacle = null;
+            this.stuckTimer = 0;
+
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+            if (typeof this.beginFall === 'function') this.beginFall();
+            this.state = 'idle_world';
+            this.targetFloorDepth = groundDepth;
+            this.syncFloorDepth();
+            this.thrower = null;
+            this._unregisterFromProjectileMgr();
+            const ux = Math.cos(this.angle || 0);
+            const uy = Math.sin(this.angle || 0);
+            this.rootX = this.x - ux * this.worldLength * 0.5;
+            this.rootY = this.y - uy * this.worldLength * 0.5;
+            this.tipX = this.x + ux * this.worldLength * 0.5;
+            this.tipY = this.y + uy * this.worldLength * 0.5;
+            return true;
         }
 
         deactivate() {
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+            if (typeof this.beginFall === 'function') this.beginFall();
             this.vx = 0;
             this.vy = 0;
+            this.stuckTarget = null;
+            this.stuckShield = null;
+            this.stuckSegIndex = -1;
+            this.stuckTargetWasShield = false;
+            this.stuckTargetWasObstacle = false;
+            this.isLodgedInObstacle = false;
+            this.lodgedObstacle = null;
+            this.stuckTimer = 0;
             this.state = 'idle_world';
-            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             this.targetFloorDepth = groundDepth;
             this.syncFloorDepth();
             this.thrower = null;
@@ -1564,11 +1850,30 @@
             }
         }
 
+        beginCharge() {
+            if (this.state === 'stuck') return false;
+            return super.beginCharge();
+        }
+
+        cancelCharge() {
+            return super.cancelCharge();
+        }
+
+        stepChargeState(dt, isHoldActive, cancelTriggered = false) {
+            if (this.state === 'stuck') return;
+            return super.stepChargeState(dt, isHoldActive, cancelTriggered);
+        }
+
+        releaseCharge(shouldLaunch = true) {
+            if (this.state === 'stuck') return false;
+            return super.releaseCharge(shouldLaunch);
+        }
+
         launch() {
             if (!this.isCarried() || !this.carrier) return false;
             const carrier = this.carrier;
             const charge = Math.max(0, Math.min(1.0, this.spinCharge || 0));
-            // Enforce throw stamina cost when throwing Trident / Javelin (unless infinite dashes cheat)
+            // Enforce throw stamina cost when throwing Trident (unless infinite dashes cheat)
             const hasCheat = Boolean(carrier.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes);
             if (!hasCheat && this.throwStaminaCost > 0) {
                 if (typeof carrier.canUseStaminaAbility === 'function' && !carrier.canUseStaminaAbility()) {
@@ -1580,8 +1885,18 @@
             }
             this.lastThrowerLevel = Math.max(1, Math.min(20, Number(carrier.level) || 1));
             this.lastThrowCharge = charge;
-            this._projHitWhales = new WeakSet();
+            this.clearHitRecords();
+            this.clearFlightTrail();
+            this._flightBubbleAccum = 0;
             this.hasPenetratedArmor = false;
+            this.stuckTarget = null;
+            this.stuckShield = null;
+            this.stuckSegIndex = -1;
+            this.stuckTargetWasShield = false;
+            this.stuckTargetWasObstacle = false;
+            this.isLodgedInObstacle = false;
+            this.lodgedObstacle = null;
+            this.stuckTimer = 0;
             const ok = super.launch();
             if (ok && this.state === 'projectile') {
                 this.lastThrowSpeed = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
@@ -1592,18 +1907,159 @@
                 this.rootY = this.y - Math.sin(this.angle) * this.worldLength * 0.5;
                 this.tipX = this.x + Math.cos(this.angle) * this.worldLength * 0.5;
                 this.tipY = this.y + Math.sin(this.angle) * this.worldLength * 0.5;
+                // Throw bubble burst: 2–5 bubbles scaled by throw speed
+                const throwSpdT = Math.max(0, Math.min(1, (this.lastThrowSpeed - 350) / 1650));
+                const throwBurst = Math.max(2, Math.min(5, Math.round(2 + throwSpdT * 2.4 + Math.random() * 0.8)));
+                this._emitFlightBubbles(throwBurst, this.lastThrowSpeed);
                 this._registerInProjectileMgr();
             }
             return ok;
         }
 
+        updateTrail(dt) {
+            super.updateTrail(dt);
+            const ages = this._ttAge;
+            if (!ages) return;
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            const slots = this._ttSlots || _SLASH_TRAIL_SLOTS;
+            const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
+            const allowEmit = Boolean(this.state === 'projectile' && spd > 220);
+
+            let targetInt = 0;
+            if (allowEmit) {
+                const raw = (spd - 220) / 1450;
+                const clamped = raw < 0 ? 0 : (raw > 1 ? 1 : raw);
+                targetInt = Math.pow(clamped, 0.80);
+            }
+            const rate = targetInt >= this._ttIntensity ? 18.0 : 8.5;
+            this._ttIntensity += (targetInt - this._ttIntensity) * Math.min(1.0, rate * safeDt);
+            if (this._ttIntensity < 0.01 && targetInt === 0) this._ttIntensity = 0;
+
+            const lifeRef = Math.max(0.08, 0.08 + 0.18 * Math.max(this._ttIntensity, targetInt * 0.75));
+            this._ttMaxLife = Math.max(this._ttMaxLife * Math.exp(-3.6 * safeDt), lifeRef);
+
+            let liveCount = 0;
+            for (let k = 0; k < this._ttCount; k++) {
+                const idx = (this._ttHead - k + slots) % slots;
+                const nextAge = ages[idx] + safeDt;
+                ages[idx] = nextAge;
+                if (nextAge < this._ttMaxLife) {
+                    liveCount = k + 1;
+                } else {
+                    break;
+                }
+            }
+            this._ttCount = liveCount;
+
+            if (allowEmit && this._ttIntensity > 0.025) {
+                this._ttEmitAccum += safeDt;
+                if (this._ttCount === 0 || this._ttEmitAccum >= 0.010) {
+                    this._ttEmitAccum = 0;
+                    const nextHead = (this._ttHead + 1) % slots;
+                    this._ttHead = nextHead;
+                    const ux = Math.cos(this.angle || 0);
+                    const uy = Math.sin(this.angle || 0);
+                    const halfLen = (this.worldLength || 80) * 0.5;
+                    this._ttTipX[nextHead] = Number.isFinite(this.tipX) ? this.tipX : (this.x + ux * halfLen);
+                    this._ttTipY[nextHead] = Number.isFinite(this.tipY) ? this.tipY : (this.y + uy * halfLen);
+                    this._ttCenterX[nextHead] = this.x;
+                    this._ttCenterY[nextHead] = this.y;
+                    this._ttTailX[nextHead] = Number.isFinite(this.rootX) ? this.rootX : (this.x - ux * halfLen);
+                    this._ttTailY[nextHead] = Number.isFinite(this.rootY) ? this.rootY : (this.y - uy * halfLen);
+                    this._ttAngle[nextHead] = this.angle || 0;
+                    ages[nextHead] = 0;
+                    this._ttInt[nextHead] = this._ttIntensity;
+                    if (this._ttCount < slots) this._ttCount++;
+                }
+            } else {
+                this._ttEmitAccum = 0;
+            }
+            this._ttActive = this._ttCount >= 2;
+        }
+
+        _updateStuckState(safeDt) {
+            const target = this.stuckTarget;
+            if (!target || target.isDead) {
+                this.detachFromTarget();
+                return;
+            }
+            if (this.stuckTargetWasObstacle) {
+                this.stuckTimer -= safeDt;
+                if (this.stuckTimer <= 0) {
+                    this.detachFromTarget();
+                    return;
+                }
+                this.x = (target.x || 0) + this.stuckLocalX;
+                this.y = (target.y || 0) + this.stuckLocalY;
+                this.angle = this.stuckRelAngle;
+            } else if (this.stuckTargetWasShield) {
+                const shd = this.stuckShield;
+                if (!shd || shd.isBroken || shd.isDead || target.heldShield !== shd) {
+                    this.detachFromTarget();
+                    return;
+                }
+                this.stuckTimer -= safeDt;
+                if (this.stuckTimer <= 0) {
+                    this.detachFromTarget();
+                    return;
+                }
+                const refAng = (typeof shd.angle === 'number' && Number.isFinite(shd.angle))
+                    ? shd.angle
+                    : Math.atan2(this.stuckNormalY, this.stuckNormalX);
+                const c = Math.cos(refAng);
+                const s = Math.sin(refAng);
+                this.x = shd.x + this.stuckLocalX * c - this.stuckLocalY * s;
+                this.y = shd.y + this.stuckLocalX * s + this.stuckLocalY * c;
+                this.angle = refAng + this.stuckRelAngle;
+            } else {
+                const nodes = (target.isSquid && target.mantleNodes && target.mantleNodes.length > 0) ? target.mantleNodes : target.nodes;
+                if (!nodes || nodes.length === 0 || this.stuckSegIndex < 0 || this.stuckSegIndex >= nodes.length) {
+                    this.detachFromTarget();
+                    return;
+                }
+                this.stuckTimer -= safeDt;
+                if (this.stuckTimer <= 0) {
+                    this.detachFromTarget();
+                    return;
+                }
+                const nd = nodes[this.stuckSegIndex];
+                const refAng = (typeof nd.angle === 'number' && Number.isFinite(nd.angle)) ? nd.angle : (target.angle || 0);
+                const c = Math.cos(refAng);
+                const s = Math.sin(refAng);
+                this.x = nd.x + this.stuckLocalX * c - this.stuckLocalY * s;
+                this.y = nd.y + this.stuckLocalX * s + this.stuckLocalY * c;
+                this.angle = refAng + this.stuckRelAngle;
+            }
+            const ux = Math.cos(this.angle || 0);
+            const uy = Math.sin(this.angle || 0);
+            this.rootX = this.x - ux * this.worldLength * 0.5;
+            this.rootY = this.y - uy * this.worldLength * 0.5;
+            this.tipX = this.x + ux * this.worldLength * 0.5;
+            this.tipY = this.y + uy * this.worldLength * 0.5;
+            this.floorDepth = 0;
+            this.targetFloorDepth = 0;
+            this.syncFloorDepth();
+            this.updateInk(safeDt);
+            this.updateTrail(safeDt);
+        }
+
         update(dt, optObstacles) {
-            // When registered in ProjectileManager, ballistic flight update is driven by projectiles.js
-            if (this.state === 'projectile' && this._registeredInProjectileMgr && optObstacles === undefined) {
-                const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
+            if (this.state === 'stuck') {
+                this._updateStuckState(safeDt);
+                return;
+            }
+            // When registered in ProjectileManager, ballistic flight update (and trail) is driven by projectiles.js
+            if (this.state === 'projectile') {
+                if (this._registeredInProjectileMgr && optObstacles === undefined) {
+                    if (this.selfGraceTimer > 0) this.selfGraceTimer = Math.max(0, this.selfGraceTimer - safeDt);
+                    this.updateInk(safeDt);
+                    return;
+                }
                 if (this.selfGraceTimer > 0) this.selfGraceTimer = Math.max(0, this.selfGraceTimer - safeDt);
+                this.updateProjectile(safeDt);
+                this._updateSiltFX(safeDt);
                 this.updateInk(safeDt);
-                this.updateTrail(safeDt);
                 return;
             }
             super.update(dt);
@@ -1617,7 +2073,10 @@
             this.x += this.vx * safeDt;
             this.y += this.vy * safeDt;
             const spd = Math.sqrt((this.vx) * (this.vx) + (this.vy) * (this.vy));
-            if (spd > 20) {
+            if (Math.abs(this.angularVel || 0) > 0.05) {
+                this.angle += this.angularVel * safeDt;
+                this.angularVel *= Math.exp(-2.8 * safeDt);
+            } else if (spd > 20) {
                 this.angle = Math.atan2(this.vy, this.vx);
             }
             this._clampToArenaBounds(0.45);
@@ -1628,6 +2087,19 @@
             this.tipX = this.x + ux * this.worldLength * 0.5;
             this.tipY = this.y + uy * this.worldLength * 0.5;
             this.syncFloorDepth();
+            this.updateTrail(safeDt);
+
+            // In-flight bubble stream: 1–2 bubbles every 0.1–0.3s (faster flight -> more bubbles & higher frequency)
+            if (this.state === 'projectile' && spd > 60) {
+                const fSpdT = Math.max(0, Math.min(1, (spd - 220) / 1600));
+                const bubbleInterval = 0.30 - 0.20 * fSpdT; // 0.30s slow -> 0.10s fast
+                this._flightBubbleAccum = (this._flightBubbleAccum || 0) + safeDt;
+                if (this._flightBubbleAccum >= bubbleInterval) {
+                    this._flightBubbleAccum -= bubbleInterval;
+                    const emitCount = (fSpdT >= 0.50 || (fSpdT > 0.15 && Math.random() < fSpdT)) ? 2 : 1;
+                    this._emitFlightBubbles(emitCount, spd);
+                }
+            }
 
             if (spd <= ITEM_STOP_SPEED) {
                 this.deactivate();
@@ -1641,15 +2113,8 @@
             super(x, y, 'trident');
             this.isTrident = true;
             this.type = 'TRIDENT';
-        }
-    }
-
-
-    class JavelinWeapon extends ThrownWeaponItem {
-        constructor(x = 0, y = 0) {
-            super(x, y, 'javelin');
-            this.isJavelin = true;
-            this.type = 'JAVELIN';
+            this.durability = 100;
+            this.maxDurability = 100;
         }
     }
 
@@ -1664,7 +2129,6 @@
     _g.AxeWeapon = AxeWeapon;
     _g.ThrownWeaponItem = ThrownWeaponItem;
     _g.TridentWeapon = TridentWeapon;
-    _g.JavelinWeapon = JavelinWeapon;
 
     // Public global exports
     root.getWeaponSegmentLine = getWeaponSegmentLine;
@@ -1672,14 +2136,12 @@
     root.SwordWeapon = SwordWeapon;
     root.AxeWeapon = AxeWeapon;
     root.TridentWeapon = TridentWeapon;
-    root.JavelinWeapon = JavelinWeapon;
 
     return {
         getWeaponSegmentLine,
         WeaponItem,
         SwordWeapon,
         AxeWeapon,
-        TridentWeapon,
-        JavelinWeapon
+        TridentWeapon
     };
 }));

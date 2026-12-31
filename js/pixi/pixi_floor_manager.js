@@ -23,11 +23,7 @@
         return def;
     };
 
-    function _hexToRgbNorm(hexNum, out) {
-        out[0] = ((hexNum >> 16) & 255) / 255;
-        out[1] = ((hexNum >> 8) & 255) / 255;
-        out[2] = (hexNum & 255) / 255;
-    }
+    const _hexToRgbNorm = PixiUtils.hexNumToRgbNormalizedInto;
 
     const RADIAL_BG_VERT = `
         attribute vec2 aVertexPosition;

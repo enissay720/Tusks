@@ -451,6 +451,75 @@ Narwhal.prototype.updateAI = function(dt) {
         }
     }
 
+    // Freeze all AI swimming/attacking while inLove wear-off heart-shatter animation plays
+    if (this.inLoveWearOffActive) {
+        this.aiTarget = null;
+        this.aiState = 0;
+        this.isDashing = false;
+        this.isBoosting = false;
+        this.isRetracting = false;
+        this.isWeaponActive = false;
+        this.isLeftWeaponActive = false;
+        this.isRightWeaponActive = false;
+        this.dashWindupTimer = 0;
+        this.retractWindupTimer = 0;
+        return;
+    }
+
+    // In-Love ally defense (Ruby Wand effect: stays close to shooter & prioritizes defending them)
+    if (this.inLoveTimer > 0 && this.inLoveOwner && !this.inLoveOwner.isDead) {
+        const lover = this.inLoveOwner;
+        let threat = null;
+        let bestThreatDist = 640;
+        const bestThreatDistSq = bestThreatDist * bestThreatDist;
+        let curBestSq = bestThreatDistSq;
+        for (let i = 0; i < entities.length; i++) {
+            const other = entities[i];
+            if (!other || other === this || other === lover || other.isDead || other.invulnTimer > 0) continue;
+            if (other.inLoveTimer > 0 && other.inLoveOwner === lover) continue;
+            if (other.isSquid && other.isHiding) continue;
+            const dx = other.x - lover.x;
+            const dy = other.y - lover.y;
+            if (Math.abs(dx) > bestThreatDist || Math.abs(dy) > bestThreatDist) continue;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < curBestSq) {
+                curBestSq = dSq;
+                threat = other;
+            }
+        }
+        if (threat) {
+            this.aiTarget = threat;
+            this.aiState = 1;
+            const angToEnemy = Math.atan2(threat.y - this.y, threat.x - this.x);
+            this.targetAngle = angToEnemy;
+            const dEnemy = Math.hypot(threat.x - this.x, threat.y - this.y);
+            if (dEnemy < 260 && this.chargeMeter >= 1.0 && !this.isDashing && this.dashWindupTimer <= 0) {
+                if (typeof this.startBotDashWindupInDirection === 'function') {
+                    this.startBotDashWindupInDirection(Math.cos(angToEnemy), Math.sin(angToEnemy));
+                } else {
+                    this.startBotDashWindup();
+                }
+            }
+        } else {
+            this.aiTarget = null;
+            this.aiState = 0;
+            const ldx = lover.x - this.x;
+            const ldy = lover.y - this.y;
+            const dLover = Math.hypot(ldx, ldy);
+            const orbitAng = Math.atan2(ldy, ldx);
+            if (dLover > 155) {
+                this.targetAngle = orbitAng;
+                if (dLover > 360 && this.chargeMeter >= 1.0 && !this.isDashing && this.dashWindupTimer <= 0) {
+                    this.startBotDashWindup();
+                }
+            } else {
+                // Affectionately orbit close to the shooter
+                this.targetAngle = normalizeAngle(orbitAng + Math.PI * 0.52);
+            }
+        }
+        return;
+    }
+
     // Default / Flanker AI: Inked Disorientation, Pre-Ink Evasion, Predictive Dodging & Zombie Avoidance
     if ((this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER') && !this.isZombie) {
         const aiModule = (typeof AIDefault !== 'undefined') ? AIDefault : (typeof AIFlanker !== 'undefined' ? AIFlanker : null);

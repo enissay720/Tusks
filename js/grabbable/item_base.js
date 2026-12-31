@@ -25,6 +25,7 @@
         ITEM_CHARGE_SPEED_MULT,
         ITEM_DEPTH_RISE_RATE,
         ITEM_DEPTH_SINK_RATE,
+        ITEM_FALL_DURATION_SEC,
         ITEM_DEPTH_SNAP_EPS,
         _clampItemFloorDepth,
         MINI_MINE_YELLOW_SPEED_THRESHOLD,
@@ -59,7 +60,6 @@
             this.isWeapon = Boolean(opts.isWeapon || isWeaponCategory(this.category));
             this.isShield = Boolean(opts.isShield || isShieldCategory(this.category));
             this.isTrident = Boolean(opts.isTrident || this.category === 'trident');
-            this.isJavelin = Boolean(opts.isJavelin || this.category === 'javelin');
             this.isArmorClump = Boolean(opts.isArmorClump || isArmorClumpCategory(this.category));
             this.scalesWithLevel = (opts.scalesWithLevel !== undefined) ? Boolean(opts.scalesWithLevel) : Boolean(this.isWeapon || this.isShield);
             this.levelScale = 1.0;
@@ -71,6 +71,11 @@
             const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             this.floorDepth = _clampItemFloorDepth(groundDepth, groundDepth);
             this.targetFloorDepth = this.floorDepth;
+            this._fallActive = false;
+            this._fallProgress = 1.0;
+            this._fallStartElev = 0.0;
+            this._fallStartDepth = this.floorDepth;
+            this._fallDuration = ITEM_FALL_DURATION_SEC;
             this.elevation = 0.0;
             this.isDead = false;
 
@@ -129,6 +134,14 @@
                 bleedEmittedCount: 0
             };
             this.isInked = false;
+            this.rubyDecalSlot = {
+                active: false,
+                holdTimer: 0,
+                dissolveTimer: 0,
+                seed: 0,
+                angleOffset: 0,
+                slideDir: 1
+            };
             this.wearSeed = Math.random();
             this.wearProfile = (typeof createEquipmentWearProfile === 'function')
                 ? createEquipmentWearProfile(this.maxDurability || 100, this.wearSeed)
@@ -208,7 +221,43 @@
             return true;
         }
 
+        applyRubyDecal(hitX, hitY) {
+            if (this.isDead) return false;
+            const slot = this.rubyDecalSlot;
+            if (!slot) return false;
+            slot.active = true;
+            slot.holdTimer = _ITEM_INK_HOLD_DURATION;
+            slot.dissolveTimer = 0;
+            slot.seed = Math.random();
+            slot.angleOffset = (Math.random() - 0.5) * 0.75;
+            if (Number.isFinite(hitX) && Number.isFinite(hitY)) {
+                const fx = Math.cos(this.angle || 0), fy = Math.sin(this.angle || 0);
+                const nx = -fy, ny = fx;
+                slot.slideDir = (((hitX - this.x) * nx + (hitY - this.y) * ny) >= 0) ? 1 : -1;
+            } else {
+                slot.slideDir = Math.random() < 0.5 ? -1 : 1;
+            }
+            return true;
+        }
+
         updateInk(dt) {
+            if (this.rubyDecalSlot && this.rubyDecalSlot.active) {
+                const rs = this.rubyDecalSlot;
+                if (this.isDead) {
+                    rs.active = false; rs.holdTimer = 0; rs.dissolveTimer = 0;
+                } else if (rs.holdTimer > 0) {
+                    rs.holdTimer -= dt;
+                    if (rs.holdTimer <= 0) {
+                        rs.dissolveTimer = Math.max(1e-5, -rs.holdTimer);
+                        rs.holdTimer = 0;
+                    }
+                } else {
+                    rs.dissolveTimer += dt;
+                    if (rs.dissolveTimer >= _ITEM_INK_DISSOLVE_DURATION) {
+                        rs.active = false; rs.holdTimer = 0; rs.dissolveTimer = 0;
+                    }
+                }
+            }
             const slot = this.inkSlot;
             if (!slot || !slot.active) {
                 this.isInked = false;
@@ -336,12 +385,78 @@
             return synced;
         }
 
+        beginFall(optDurationSec) {
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+            const curElev = Math.max(0, Math.min(1.0, this.getElevation()));
+            const curFd = _clampItemFloorDepth(this.floorDepth, groundDepth);
+            const depthElev = 0.38 * Math.max(0, Math.min(1.0, 1.0 - curFd / groundDepth));
+            const startElev = Math.max(curElev, depthElev);
+            if (startElev <= 0.004 && curFd >= groundDepth - 0.1) {
+                this._fallActive = false;
+                this._fallProgress = 1.0;
+                this._fallStartElev = 0.0;
+                this._fallStartDepth = groundDepth;
+                this.elevation = 0.0;
+                this.floorDepth = groundDepth;
+                this.targetFloorDepth = groundDepth;
+                return false;
+            }
+            const baseDur = (typeof optDurationSec === 'number' && optDurationSec > 0) ? optDurationSec : ITEM_FALL_DURATION_SEC;
+            const heightFrac = Math.max(0.35, Math.min(1.0, Math.max(startElev, (groundDepth - curFd) / groundDepth)));
+            this._fallActive = true;
+            this._fallProgress = 0.0;
+            this._fallStartElev = startElev;
+            this._fallStartDepth = curFd;
+            this._fallDuration = baseDur * heightFrac;
+            this.elevation = startElev;
+            this.targetFloorDepth = groundDepth;
+            if (this.floorDepth <= groundDepth - ITEM_GROUND_SILT_ARM_MARGIN) {
+                this._needsGroundSilt = true;
+                this.wasHighElev = true;
+            }
+            return true;
+        }
+
+        cancelFall() {
+            this._fallActive = false;
+            this._fallProgress = 1.0;
+            this._fallStartElev = 0.0;
+        }
+
+        _stepFall(dt) {
+            const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+            if (!this._fallActive) return this._stepFloorDepth(dt, ITEM_DEPTH_SINK_RATE);
+            const dur = Math.max(0.08, this._fallDuration || ITEM_FALL_DURATION_SEC);
+            this._fallProgress = Math.min(1.0, (this._fallProgress || 0) + dt / dur);
+            const p = this._fallProgress;
+            // Weighted underwater settle: gentle drift at release, smooth fall through water, cushioned seabed landing
+            const u = Math.pow(p, 1.2);
+            const rem = 1.0 - (u * u * (3.0 - 2.0 * u));
+            this.elevation = Math.max(0.0, this._fallStartElev * rem);
+            this.floorDepth = _clampItemFloorDepth(this._fallStartDepth + (groundDepth - this._fallStartDepth) * (1.0 - rem), groundDepth);
+            this.targetFloorDepth = groundDepth;
+            if (p >= 1.0 - 1e-6) {
+                this._fallActive = false;
+                this._fallProgress = 1.0;
+                this.elevation = 0.0;
+                this.floorDepth = groundDepth;
+            }
+            if (this.floorDepth <= groundDepth - ITEM_GROUND_SILT_ARM_MARGIN) {
+                this._needsGroundSilt = true;
+                this.wasHighElev = true;
+            }
+            return this.floorDepth;
+        }
+
         getElevation() {
             if (this.state === 'projectile') {
                 const spd = Math.sqrt((this.vx || 0) * (this.vx || 0) + (this.vy || 0) * (this.vy || 0));
                 if (spd < 15) return 0.0;
                 const norm = Math.max(0, Math.min(1.0, (spd - 15) / 1200));
                 return norm * norm * (3.0 - 2.0 * norm);
+            }
+            if (this._fallActive) {
+                return Math.max(0.0, Math.min(1.0, Number.isFinite(this.elevation) ? this.elevation : 0.0));
             }
             const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             const fd = _clampItemFloorDepth(this.floorDepth, groundDepth);
@@ -362,6 +477,9 @@
             return this.floorDepth;
         }
         syncFloorDepth() {
+            if (this._fallActive && this.state !== 'projectile') {
+                return this.getFloorDepth();
+            }
             this.elevation = this.getElevation();
             return this.getFloorDepth();
         }
@@ -445,6 +563,7 @@
             this.promptFlipperSide = null;
             this.grabSettleProgress = 0.0;
             this._grabStartAngle = Number.isFinite(this.angle) ? this.angle : 0.0;
+            this.cancelFall();
             const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
             this.floorDepth = _clampItemFloorDepth(this.floorDepth, groundDepth);
             this.targetFloorDepth = 0;
@@ -634,12 +753,12 @@
 
                 this.carrier = null;
                 this.attachedFlipper = null;
+                this.beginFall();
                 this.state = 'idle_world';
                 this.vx = Math.cos(tossAngle) * tossSpeed + cvx * 0.42;
                 this.vy = Math.sin(tossAngle) * tossSpeed + cvy * 0.42;
                 this.angularVel = (isSideToss ? -sideSign : sideSign) * (2.2 + Math.random() * 2.0);
                 const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
-                this.floorDepth = _clampItemFloorDepth(this.floorDepth, groundDepth);
                 this.targetFloorDepth = groundDepth;
                 this.syncFloorDepth();
                 this.spinCharge = 0.0;
@@ -687,6 +806,7 @@
 
             this.carrier = null;
             this.attachedFlipper = null;
+            this.cancelFall();
             this.state = 'projectile';
             this.vx = Math.cos(aimAngle) * launchSpeed + (carrier.vx || 0) * 0.22;
             this.vy = Math.sin(aimAngle) * launchSpeed + (carrier.vy || 0) * 0.22;
@@ -786,9 +906,9 @@
             this._heldVx = 0;
             this._heldVy = 0;
             this._heldAngVel = 0;
+            this.beginFall();
             this.state = 'idle_world';
             const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
-            this.floorDepth = _clampItemFloorDepth(this.floorDepth, groundDepth);
             this.targetFloorDepth = groundDepth;
             this.syncFloorDepth();
             this.spinCharge = 0.0;
@@ -1057,7 +1177,7 @@
                 const hp = this.chain.headBody.position;
                 spawnSiltBurst(this.x, this.y, Math.max(2, Math.floor(baseAmt * 0.35)), null, Math.PI * 2, speedMulti * 0.85, false, vxPush, vyPush);
                 spawnSiltBurst(hp.x, hp.y, Math.max(3, Math.floor(baseAmt * 0.55)), null, Math.PI * 2, speedMulti * 1.05, false, vxPush, vyPush);
-            } else if ((this.isWeapon || this.isTrident || this.isJavelin) && Number.isFinite(this.tipX) && Number.isFinite(this.tipY)) {
+            } else if ((this.isWeapon || this.isTrident) && Number.isFinite(this.tipX) && Number.isFinite(this.tipY)) {
                 const mainCount = Math.max(3, Math.floor(baseAmt * 0.45));
                 const tipCount = Math.max(2, Math.floor(baseAmt * 0.30));
                 spawnSiltBurst(this.x, this.y, mainCount, null, Math.PI * 2, speedMulti, false, vxPush, vyPush);
@@ -1121,6 +1241,8 @@
             for (let i = 0; i < entities.length; i++) {
                 const ent = entities[i];
                 if (!ent || ent.isDead || ent === this.carrier) continue;
+                if (ent.invulnTimer > 0 || ent.hitGraceTimer > 0 || ent.protectionTimer > 0
+                    || (ent.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)))) continue;
                 if (allowSelfGrace && ent === this.thrower && this.selfGraceTimer > 0) continue;
                 if (typeof ent.getTuskLine !== 'function') continue;
 
@@ -1354,7 +1476,11 @@
                 this.updateIdleWake(safeDt);
                 const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
                 this.targetFloorDepth = groundDepth;
-                this._stepFloorDepth(safeDt, ITEM_DEPTH_SINK_RATE);
+                if (this._fallActive) {
+                    this._stepFall(safeDt);
+                } else {
+                    this._stepFloorDepth(safeDt, ITEM_DEPTH_SINK_RATE);
+                }
             } else if (this.state === 'held' || this.state === 'charging') {
                 this._updateHeldAttachment(safeDt);
             } else if (this.state === 'projectile') {
@@ -1385,6 +1511,7 @@
 
             if (spd <= ITEM_STOP_SPEED) {
                 const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+                this.beginFall();
                 this.vx = 0;
                 this.vy = 0;
                 this.state = 'idle_world';

@@ -329,8 +329,6 @@ function resolveCollisions() {
                                 n.vx += nx * 18;
                                 n.vy += ny * 18;
                             }
-                            rn.x += nx * overlap * 0.35;
-                            rn.y += ny * overlap * 0.35;
                             en.x -= nx * overlap * 0.25;
                             en.y -= ny * overlap * 0.25;
                             wasBumped = true;
@@ -405,6 +403,17 @@ function resolveInkCollisions(alive, count) {
             if (ent.x > hiX) break;
             if (!ent || ent.isDead || ent.isSquid || !ent.nodes || ent.nodes.length === 0) continue;
             if (typeof ent.applySegmentInk !== 'function') continue;
+            const entInvuln = Boolean(
+                ent.invulnTimer > 0
+                || ent.hitGraceTimer > 0
+                || ent.protectionTimer > 0
+                || (ent.isPlayer && (
+                    (typeof cheatInvincible !== 'undefined' && cheatInvincible)
+                    || (typeof isSettingsOpen === 'function' && isSettingsOpen())
+                    || (typeof isPlacementMode !== 'undefined' && isPlacementMode)
+                ))
+            );
+            if (entInvuln) continue;
 
             if (ent._bbMinX !== undefined) {
                 const padS = (ent.isShieldRaised && !ent.isShieldBashing) ? 80 : 0;
@@ -564,6 +573,17 @@ function resolveInkCollisions(alive, count) {
             for (let gi = 0; gi < grabbableItems.length; gi++) {
                 const gItem = grabbableItems[gi];
                 if (!gItem || gItem.isDead || typeof gItem.applyInk !== 'function') continue;
+                const gc = gItem.carrier;
+                if (gc && (
+                    gc.invulnTimer > 0
+                    || gc.hitGraceTimer > 0
+                    || gc.protectionTimer > 0
+                    || (gc.isPlayer && (
+                        (typeof cheatInvincible !== 'undefined' && cheatInvincible)
+                        || (typeof isSettingsOpen === 'function' && isSettingsOpen())
+                    || (typeof isPlacementMode !== 'undefined' && isPlacementMode)
+                    ))
+                )) continue;
                 let itemHit = false;
                 if (gItem.isShield && !gItem.isBroken) {
                     const sLine = (typeof gItem.getSegmentLine === 'function')
@@ -576,7 +596,7 @@ function resolveInkCollisions(alive, count) {
                             : Math.hypot(ip.x - (sLine.rootX + sLine.tipX) * 0.5, ip.y - (sLine.rootY + sLine.tipY) * 0.5);
                         if (sDist <= shR) itemHit = true;
                     }
-                } else if (gItem.isWeapon || gItem.isTrident || gItem.isJavelin) {
+                } else if (gItem.isWeapon || gItem.isTrident) {
                     const wLine = (typeof gItem.getSegmentLine === 'function')
                         ? gItem.getSegmentLine(_inkWeaponLineScratch)
                         : (typeof getWeaponSegmentLine === 'function' ? getWeaponSegmentLine(gItem, _inkWeaponLineScratch) : null);

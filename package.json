@@ -5,6 +5,7 @@
   "main": "index.html",
   "scripts": {
     "test": "node tests/run_all_tests.js",
+    "test:quiet": "node tests/run_all_tests.js --quiet",
     "test:all": "node tests/run_all_tests.js",
     "test:pixi": "node tests/test_pixi_modular_batching.js",
     "test:browser": "node tests/check_browser_runtime.js",

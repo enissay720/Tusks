@@ -14,7 +14,6 @@ const _tuskStrikeResultScratch = {
 
 // Milestone 3: Tusks inherit Sword base properties WITHOUT sword buffs (no turn/length/power bonus)
 // and are weak against armor, shields, and dedicated weapons.
-Narwhal.TUSK_DASH_PARRY_DURATION = 0.12;   // 120 ms tusk dash parry window
 Narwhal.TUSK_IMPALE_STICK_DURATION = 0.16; // brief impalement stick duration (s)
 Narwhal.TUSK_WEAPON_PROFILE = {
     archetype: 'SWORD',
@@ -37,12 +36,10 @@ Narwhal.TUSK_WEAPON_PROFILE = {
     clashMaxDamage: 20,
     clashStaminaLossMin: 0,
     clashStaminaLossMax: 0,
-    parryStaminaLoss: 0,
-    parryWindowSec: 0.12,
     impaleSpeedThreshold: 220,     // forward speed along tusk required to penetrate/impale body
     minValidStrikeSpeed: 75,       // passive touching below this speed deals zero damage
-    highVelocityCounterSpeed: 380, // bypasses 80 ms counter-hit buffer when struck back this fast
-    counterHitBufferSec: 0.08      // 80 ms buffer blocking non-high-velocity return hits
+    highVelocityCounterSpeed: 380, // bypasses 80 ms weapon counter-hit buffer when struck back this fast
+    counterHitBufferSec: 0.14      // 140 ms tusk buffer blocking weaker return hits (1.75x of 80 ms)
 };
 
 Narwhal.prototype.throwHeldDodgeball = function() {
@@ -50,6 +47,7 @@ Narwhal.prototype.throwHeldDodgeball = function() {
     if (typeof dodgeballCountdownTimer === 'number' && dodgeballCountdownTimer > 0 && typeof currentMode !== 'undefined' && currentMode === 'DODGEBALL') return false;
     if (this.ballPickupTimer > 0) return false;
     if (this.isPlayer && this.requireNewClickToThrow) return false;
+    if (this.isStaminaExhausted && !(this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) return false;
     if (typeof isWhaleInEnemyDodgeballSide === 'function' && isWhaleInEnemyDodgeballSide(this)) {
         if (!this.dodgeballDenyShakeTimer || this.dodgeballDenyShakeTimer <= 0) {
             this.dodgeballDenyShakeElapsed = 0.0;
@@ -69,6 +67,7 @@ Narwhal.prototype.throwHeldDodgeball = function() {
 Narwhal.prototype.throwHeldItem = function() {
     if (!this.heldItem) return false;
     if (this.isPlayer && this.requireNewClickToThrow) return false;
+    if (this.isStaminaExhausted && !(this.isPlayer && typeof cheatInfiniteDashes !== 'undefined' && cheatInfiniteDashes)) return false;
     const item = this.heldItem;
     if (typeof item.releaseCharge === 'function') {
         return item.releaseCharge(true);
@@ -97,9 +96,6 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
             this.retractWindupTimer = 0;
             this.dashSettleTimer = 0;
             this.retractSettleTimer = 0;
-            if (typeof this.startTuskDashParry === 'function') {
-                this.startTuskDashParry(Narwhal.TUSK_DASH_PARRY_DURATION);
-            }
 
             if (!(this.isPlayer && cheatInfiniteDashes)) {
                 this.fuel = Math.max(0, (this.fuel !== undefined ? this.fuel : 100) - 20);
@@ -156,7 +152,7 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
                 this.consumeStamina(34);
             }
         }
-        const isAdvPlayer = Boolean(this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
+        const isAdvPlayer = Boolean(this.isPlayer);
         let dashDirX = Math.cos(this.angle);
         let dashDirY = Math.sin(this.angle);
         let dashAlignDot = 1.0;
@@ -207,9 +203,6 @@ Narwhal.prototype.dash = function(skipBallThrow = false) {
         } else {
             this.isDashing = true;
             this.dashTimer = advDashDuration;
-            if (typeof this.startTuskDashParry === 'function') {
-                this.startTuskDashParry(Narwhal.TUSK_DASH_PARRY_DURATION);
-            }
             // 0.50s buffer after LMB that prevents RMB reverse dash (AI bots have 15% longer buffer)
             this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
             if (this.isPlayer) {
@@ -303,9 +296,6 @@ Narwhal.prototype.dashInDirection = function(dirX, dirY, skipBallThrow = false) 
         this.isDashing = true;
         this.dashTimer = (typeof advDashDuration !== 'undefined' ? advDashDuration : 0.35);
         this.lmbDashBufferTimer = (typeof lmbDashBufferDuration !== 'undefined' ? lmbDashBufferDuration : 0.50) * bufferMulti;
-        if (typeof this.startTuskDashParry === 'function') {
-            this.startTuskDashParry(Narwhal.TUSK_DASH_PARRY_DURATION);
-        }
     }
 
     const healingPenalty = (typeof this.getDynamicHealingMultiplier === 'function') ? this.getDynamicHealingMultiplier() : 1.0;
@@ -369,7 +359,6 @@ Narwhal.prototype._getSingleWeaponTurnMult = function(w) {
     if (w.isSword || w.weaponType === 'sword') return 1.10;
     if (w.isMace || w.isFlail || w.weaponType === 'mace' || w.weaponType === 'flail') return 0.84;
     if (w.isTrident || w.weaponType === 'trident') return 0.95;
-    if (w.isJavelin || w.weaponType === 'javelin') return 0.98;
     return 1.0;
 };
 
@@ -382,7 +371,6 @@ Narwhal.prototype._getSingleWeaponMobilityMult = function(w) {
     if (w.isAxe || w.weaponType === 'axe') return 0.91;
     if (w.isMace || w.isFlail || w.weaponType === 'mace' || w.weaponType === 'flail') return 0.82;
     if (w.isTrident || w.weaponType === 'trident') return 0.94;
-    if (w.isJavelin || w.weaponType === 'javelin') return 0.96;
     return 1.0;
 };
 
@@ -412,10 +400,10 @@ Narwhal.prototype.getWeaponTurnMultiplier = function() {
     const rItem = this.rightFlipperItem || null;
     if (lItem || rItem) {
         let mult = 1.0;
-        if (lItem && (lItem.isWeapon || lItem.category === 'weapon' || lItem.category === 'trident' || lItem.category === 'javelin')) {
+        if (lItem && (lItem.isWeapon || lItem.category === 'weapon' || lItem.category === 'trident')) {
             mult *= this._getSingleWeaponTurnMult(lItem);
         }
-        if (rItem && rItem !== lItem && (rItem.isWeapon || rItem.category === 'weapon' || rItem.category === 'trident' || rItem.category === 'javelin')) {
+        if (rItem && rItem !== lItem && (rItem.isWeapon || rItem.category === 'weapon' || rItem.category === 'trident')) {
             mult *= this._getSingleWeaponTurnMult(rItem);
         }
         return Math.max(0.55, Math.min(1.25, mult));
@@ -428,10 +416,10 @@ Narwhal.prototype.getWeaponMobilityMultiplier = function() {
     const rItem = this.rightFlipperItem || null;
     if (lItem || rItem) {
         let mult = 1.0;
-        if (lItem && (lItem.isWeapon || lItem.category === 'weapon' || lItem.category === 'trident' || lItem.category === 'javelin')) {
+        if (lItem && (lItem.isWeapon || lItem.category === 'weapon' || lItem.category === 'trident')) {
             mult *= this._getSingleWeaponMobilityMult(lItem);
         }
-        if (rItem && rItem !== lItem && (rItem.isWeapon || rItem.category === 'weapon' || rItem.category === 'trident' || rItem.category === 'javelin')) {
+        if (rItem && rItem !== lItem && (rItem.isWeapon || rItem.category === 'weapon' || rItem.category === 'trident')) {
             mult *= this._getSingleWeaponMobilityMult(rItem);
         }
         return Math.max(0.55, Math.min(1.0, mult));
@@ -524,9 +512,9 @@ Narwhal.prototype.classifyTuskStrike = function(dirAX, dirAY, segDirX, segDirY, 
         return null;
     }
 
-    // Parallel scrapes (< minAngleRad) cannot impale or slice cleanly; active ones register as minor 'clash'
+    // Simple parallel scrapes (< minAngleRad) deal NO damage — collide solidly with scrape sparks only
     if (strikeAngle < minAngleRad) {
-        return 'clash';
+        return null;
     }
 
     // Direct perpendicular/steep thrust reaching the impaling velocity threshold -> 'stab' (penetrates & sticks!)
@@ -1054,7 +1042,6 @@ Narwhal.prototype.addKill = function() {
 Narwhal.prototype.die = function() {
     if (this.isDead) return;
     this.isDead = true;
-    this.tuskParryTimer = 0;
     if (typeof this.clearTuskImpalement === 'function') {
         this.clearTuskImpalement();
     }

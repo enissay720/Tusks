@@ -146,10 +146,11 @@
                     ? Math.max(1, remainingCorpseXp - headXp)
                     : 0;
 
-                const headHasFins = splitIdx > 2;
-                const tailHasFins = splitIdx <= 2;
-                const headFinNodeIdx = 2;
-                const tailFinNodeIdx = Math.max(0, 2 - splitIdx);
+                const finIdx = (typeof finSegmentIndex !== 'undefined') ? Math.max(0, Math.round(finSegmentIndex)) : 2;
+                const headHasFins = finIdx >= 0 && finIdx < frontNodes.length;
+                const tailHasFins = backNodes.length > 0 && finIdx >= frontNodes.length && (finIdx - frontNodes.length) < backNodes.length;
+                const headFinNodeIdx = headHasFins ? finIdx : -1;
+                const tailFinNodeIdx = tailHasFins ? (finIdx - frontNodes.length) : -1;
 
                 const headPart = new SeveredPart(
                     frontNodes,
@@ -239,6 +240,9 @@
             victim.totalXpConsumed = Math.max(0, Math.round((victim.totalXpConsumed || 0) * (1.0 - cutFraction)));
 
             if (typeof SeveredPart === 'function' && typeof ragdollPieces !== 'undefined' && backNodes.length >= 1) {
+                const finIdxNF = (typeof finSegmentIndex !== 'undefined') ? Math.max(0, Math.round(finSegmentIndex)) : 2;
+                const tailHasFinsNF = finIdxNF >= frontNodes.length && (finIdxNF - frontNodes.length) < backNodes.length;
+                const tailFinNodeIdxNF = tailHasFinsNF ? (finIdxNF - frontNodes.length) : -1;
                 const tailFlingVx = Math.cos(blastAngle) * (forceMag * 1.2);
                 const tailFlingVy = Math.sin(blastAngle) * (forceMag * 1.2);
                 const severedTail = new SeveredPart(
@@ -257,8 +261,9 @@
                     victim.isPlayer,
                     null,
                     (typeof cloneVisualVariantForPart === 'function') ? cloneVisualVariantForPart(victim, false, splitIdx) : null,
+                    tailHasFinsNF,
                     false,
-                    false
+                    tailFinNodeIdxNF
                 );
                 severedTail.ownerWhale = victim;
                 severedTail.ownerName = victim.name;
@@ -571,38 +576,41 @@
                     : 0;
                 if (d > dazeRadius + maxBodyPad) continue;
 
+                const isImmuneInvuln = Boolean(
+                    target.invulnTimer > 0
+                    || target.hitGraceTimer > 0
+                    || target.protectionTimer > 0
+                    || (target.isPlayer && (
+                        (typeof cheatInvincible !== 'undefined' && cheatInvincible)
+                        || (typeof isSettingsOpen === 'function' && isSettingsOpen())
+                        || (typeof isPlacementMode !== 'undefined' && isPlacementMode)
+                    ))
+                );
+                if (isImmuneInvuln) continue;
+
                 const isImmuneThrower = Boolean(noKillEntity && target === noKillEntity);
                 const isImmuneTeammate = Boolean(throwerTeam !== 0 && (target.team || 0) === throwerTeam);
-                const isImmune = isImmuneThrower || isImmuneTeammate;
+                const isImmuneInLove = Boolean(noKillEntity && typeof areInLoveProtected === 'function' && areInLoveProtected(noKillEntity, target));
+                const isImmune = isImmuneThrower || isImmuneTeammate || isImmuneInLove;
                 const isShielded = checkObstacleShielding(x, y, target.x, target.y);
                 const raisedBlockShield = (!isShielded && !isImmune) ? checkRaisedShieldBlastBlock(x, y, target) : null;
                 const shieldCfg = (typeof SHIELD_CONFIG !== 'undefined' && SHIELD_CONFIG) ? SHIELD_CONFIG : null;
                 const blastShieldForceMult = (shieldCfg && shieldCfg.blastForceMult > 0) ? shieldCfg.blastForceMult : 0.30;
                 const blastShieldDazeMult = (shieldCfg && shieldCfg.blastDazeMult > 0) ? shieldCfg.blastDazeMult : 0.25;
-                const isShieldBlastParry = Boolean(
-                    raisedBlockShield && Boolean(target.isShieldRaised) && (typeof raisedBlockShield.isParryActive === 'function'
-                        ? raisedBlockShield.isParryActive()
-                        : ((raisedBlockShield.parryTimer || 0) > 0))
-                );
 
                 // Outer daze ring (beyond blastRadius, inside dazeRadius)
                 if (d > blastRadius) {
                     if (d <= dazeRadius && !isShielded && !isImmune && maxDaze > 0) {
-                        if (isShieldBlastParry) {
-                            if (typeof raisedBlockShield.triggerParryGlow === 'function') raisedBlockShield.triggerParryGlow(1.0);
-                            else raisedBlockShield.parryGlowTimer = 1.0;
-                        } else {
-                            const dazeFalloff = Math.max(0, 1.0 - (d / dazeRadius));
-                            const dazeScale = raisedBlockShield ? blastShieldDazeMult : 1.0;
-                            const dazeAmt = Math.round(maxDaze * dazeFalloff * dazeScale);
-                            if (dazeAmt > 0) {
-                                if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
-                                else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
-                            }
+                        const dazeFalloff = Math.max(0, 1.0 - (d / dazeRadius));
+                        const dazeScale = raisedBlockShield ? blastShieldDazeMult : 1.0;
+                        const dazeAmt = Math.round(maxDaze * dazeFalloff * dazeScale);
+                        if (dazeAmt > 0) {
+                            if (typeof target.addDazeHit === 'function') target.addDazeHit(dazeAmt);
+                            else if (typeof target.addDaze === 'function') target.addDaze(dazeAmt * 0.80);
                         }
                     }
                     // Allow whales whose tail segments extend inside blastRadius to still receive partial segment damage
-                    if (isImmune || isShieldBlastParry || target.isSquid || !target.nodes || target.nodes.length === 0) {
+                    if (isImmune || target.isSquid || !target.nodes || target.nodes.length === 0) {
                         continue;
                     }
                     if (raisedBlockShield && !target.isStaminaExhausted) {
@@ -655,19 +663,10 @@
                     : (1650 * powerScale * (1.0 - distRatio));
 
                 if (raisedBlockShield) {
-                    if (isShieldBlastParry) {
-                        if (typeof raisedBlockShield.triggerParryGlow === 'function') raisedBlockShield.triggerParryGlow(1.0);
-                        else raisedBlockShield.parryGlowTimer = 1.0;
-                        forceMag *= 0.15;
-                        if (typeof GameEvents !== 'undefined') {
-                            GameEvents.emit('shield:parried', { defender: target, attacker: null, shield: raisedBlockShield, source: 'blast', x, y });
-                        }
-                    } else {
-                        // Taking hits/blasts on raised shields no longer depletes stamina
-                        forceMag *= blastShieldForceMult;
-                        if (typeof GameEvents !== 'undefined') {
-                            GameEvents.emit('shield:blocked', { defender: target, attacker: null, shield: raisedBlockShield, kind: 'blast', staminaDamage: 0, x, y });
-                        }
+                    // Taking hits/blasts on raised shields no longer depletes stamina
+                    forceMag *= blastShieldForceMult;
+                    if (typeof GameEvents !== 'undefined') {
+                        GameEvents.emit('shield:blocked', { defender: target, attacker: null, shield: raisedBlockShield, kind: 'blast', staminaDamage: 0, x, y });
                     }
                 }
 
@@ -682,7 +681,7 @@
                     }
                 }
 
-                if (isImmune || isShieldBlastParry) continue;
+                if (isImmune) continue;
 
                 // Directional raised shield splits blast damage: r in [0.30, 0.60] to shield, (1 - r) to flesh
                 let shieldFleshMult = 1.0;

@@ -12,7 +12,8 @@ class SeveredPart {
         this.hasTail = hasTail;
         this.isHeadshot = Boolean(isHeadshot);
         this.hasFins = Boolean(hasFins);
-        this.finNodeIndex = (finNodeIndex !== undefined) ? finNodeIndex : (this.hasHead ? 2 : 1);
+        const _defaultFinIdx = (typeof finSegmentIndex !== 'undefined') ? Math.max(0, Math.round(finSegmentIndex)) : 2;
+        this.finNodeIndex = (finNodeIndex !== undefined) ? finNodeIndex : (this.hasHead ? _defaultFinIdx : 1);
         this.flippers = (this.hasFins && visualVariant && visualVariant.flippers) ? {
             left: visualVariant.flippers.left ? { ...visualVariant.flippers.left, regrowAnim: 1.0, damageFlash: 0.0 } : null,
             right: visualVariant.flippers.right ? { ...visualVariant.flippers.right, regrowAnim: 1.0, damageFlash: 0.0 } : null
@@ -65,7 +66,7 @@ class SeveredPart {
         this.isRobo = isRobo;
         this.isMothership = isMothership;
         this.aiRole = aiRole;
-        this.angularVel = (angularSpin || (Math.random() - 0.5) * 4.0) * ragdollSpinSetting;
+        this.angularVel = ((typeof angularSpin === 'number' && Number.isFinite(angularSpin)) ? angularSpin : (Math.random() - 0.5) * 4.0) * ragdollSpinSetting;
         this.segmentDist = segmentDist || (isMothership ? 14.0 : 10.9);
         this.bleedTimer = bloodDurationSetting;
         this.bleedEmitInterval = 0;
@@ -87,6 +88,7 @@ class SeveredPart {
         this.mouthBubbleTimer = this.hasHead ? deathBubbleDuration : 0;
         this.mouthBubbleAccum = 0;
         this.isMineralFragment = false;
+        this.isEquipmentDebris = Boolean(visualVariant && visualVariant.isEquipmentDebris);
         this.pinnedToWhale = null;
         this.pinnedTimer = 0;
         this.sinkElevation = 1.0;
@@ -144,8 +146,9 @@ class SeveredPart {
         this._hasActiveInk = false;
         this.isInked = false;
 
+        this.isFlipperRagdoll = Boolean(visualVariant && visualVariant.isFlipperRagdoll);
         const hadSingleNodeTailShift = Boolean(nodes.length === 1 && this.hasTail);
-        if (nodes.length === 1) {
+        if (nodes.length === 1 && !this.isFlipperRagdoll && !this.isEquipmentDebris) {
             const n0 = nodes[0];
             const ang = n0.angle || 0;
             if (this.hasTail) {
@@ -172,6 +175,16 @@ class SeveredPart {
         }
 
         this.angle = nodes[0] ? (nodes[0].angle || 0) : 0;
+        if (hadSingleNodeTailShift && this.hasFins && !this.isFlipperRagdoll && typeof this.finNodeIndex === 'number') {
+            // Single-node tail unshift moved original n0 from index 0 to index 1.
+            this.finNodeIndex += 1;
+        }
+        if (this.hasFins && !this.isFlipperRagdoll && (typeof this.finNodeIndex !== 'number' || !Number.isFinite(this.finNodeIndex) || this.finNodeIndex < 0 || this.finNodeIndex >= nodes.length)) {
+            this.hasFins = false;
+            this.finNodeIndex = -1;
+            this.flippers = null;
+            this.flipperArmor = null;
+        }
         const randVx = (Math.random() - 0.5) * 24;
         const randVy = (Math.random() - 0.5) * 24;
         this.nodes = nodes.map(n => {
@@ -306,7 +319,9 @@ class SeveredPart {
         if (!this.hasFins || this.isMineralFragment || this.isFishRagdoll || this.isCrabRagdoll || this.isSquidRagdoll) return;
         if (!this.nodes || this.nodes.length === 0 || !(dt > 0)) return;
 
-        const fIdx = Math.min(this.nodes.length - 1, Math.max(0, this.finNodeIndex !== undefined ? this.finNodeIndex : 1));
+        const rawFIdx = this.finNodeIndex !== undefined ? this.finNodeIndex : 1;
+        if (rawFIdx < 0 || rawFIdx >= this.nodes.length) return;
+        const fIdx = rawFIdx;
         const fNode = this.nodes[fIdx] || this.nodes[0];
         const prevNode = fIdx > 0 ? this.nodes[fIdx - 1] : null;
         const bodyAng = (prevNode && fNode)
@@ -395,68 +410,12 @@ class SeveredPart {
         if (count < 2) return;
         const passes = Math.max(1, advRagdollConstraintIters);
         const segDist = this.segmentDist || 10.9;
-        const baseMaxBend = (typeof advMaxSpineBend !== 'undefined') ? advMaxSpineBend : 0.42;
-        const isWhaleRagdoll = (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll);
-        const maxRagdollBend = isWhaleRagdoll
-            ? (this.isMothership ? 0.35 : baseMaxBend)
-            : Math.max(0.50, baseMaxBend * 1.38);
-        const allowSelfSep = (!this.isMineralFragment && !this.isCrabRagdoll && count >= 4);
 
+        // Only maintain adjacent segment link distances — do not force-straighten bends
+        // or self-separate non-adjacent segments, so ragdolls rest naturally without readjusting/spinning.
         for (let iter = 0; iter < passes; iter++) {
-            this._solveAdjacentDistances(segDist, true);
-
-            // Constrain consecutive joint bend angle to prevent sharp hairpin/accordion folding
-            for (let i = 1; i < count - 1; i++) {
-                const prev = this.nodes[i - 1];
-                const mid = this.nodes[i];
-                const next = this.nodes[i + 1];
-                const ux = mid.x - prev.x;
-                const uy = mid.y - prev.y;
-                const vx = next.x - mid.x;
-                const vy = next.y - mid.y;
-                if ((ux * ux + uy * uy) > 0.0001 && (vx * vx + vy * vy) > 0.0001) {
-                    const bendDiff = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-                    const absBend = Math.abs(bendDiff);
-                    if (absBend > maxRagdollBend) {
-                        const excess = absBend - maxRagdollBend;
-                        const s = (bendDiff > 0) ? 1 : -1;
-                        if (this.pinnedTimer > 0 && i === 1) {
-                            const rot2 = -s * excess * 0.88;
-                            const c2 = Math.cos(rot2);
-                            const s2 = Math.sin(rot2);
-                            next.x = mid.x + (vx * c2 - vy * s2);
-                            next.y = mid.y + (vx * s2 + vy * c2);
-                        } else {
-                            const rot1 = s * excess * 0.45;
-                            const c1 = Math.cos(rot1);
-                            const s1 = Math.sin(rot1);
-                            prev.x = mid.x + ((-ux) * c1 - (-uy) * s1);
-                            prev.y = mid.y + ((-ux) * s1 + (-uy) * c1);
-                            next.x = mid.x + (vx * c1 + vy * s1);
-                            next.y = mid.y + (-vx * s1 + vy * c1);
-                        }
-                    }
-                }
-            }
-
-            // Non-adjacent segment separation: prevent curled/compressed ragdoll segments from stacking harshly
-            if (allowSelfSep) {
-                for (let i = 0; i < count - 3; i++) {
-                    const ni = this.nodes[i];
-                    const ri = ni.radius || 12;
-                    const lockI = (this.pinnedTimer > 0 && i === 0);
-                    for (let j = i + 3; j < count; j++) {
-                        const nj = this.nodes[j];
-                        const rj = nj.radius || 12;
-                        const minDist = Math.min((j - i) * segDist * 0.78, (ri + rj) * 0.78);
-                        _separateRagdollNodes(ni, nj, minDist, 1.0, 0.4, lockI, false, (this.angle || 0) + Math.PI);
-                    }
-                }
-            }
+            this._solveAdjacentDistances(segDist, iter === 0);
         }
-
-        // Final adjacent distance stabilization pass after bend & separation adjustments
-        this._solveAdjacentDistances(segDist, false);
 
         if (this.pinnedTimer > 0 && this.pinnedToWhale && !this.pinnedToWhale.isDead && this.nodes.length > 0) {
             const tusk = (typeof this.pinnedToWhale.getTuskLine === 'function') ? this.pinnedToWhale.getTuskLine() : null;
@@ -530,8 +489,17 @@ class SeveredPart {
 
         // Global ragdoll timer countdown
         this.life -= dt;
+        if (this.isEquipmentDebris) {
+            const fadeDur = this.fadeDuration || 0.85;
+            this.corpseAlpha = (this.life < fadeDur) ? Math.max(0, this.life / fadeDur) : 1.0;
+        }
         if (this.life <= 0) {
             if (this.pinnedTimer <= 0) {
+                if (this.isEquipmentDebris) {
+                    this.hasBurstIntoOrbs = true;
+                    this.life = 0;
+                    return;
+                }
                 if (this.isDodgeballCorpse) {
                     this.startDodgeballSwimExit();
                     return;
@@ -581,7 +549,7 @@ class SeveredPart {
                 this.hasHitFloor = true;
                 if (siltDisturbanceEnabled && siltTriggerRagdollFloor && this.nodes.length > 0) {
                     const hitNode = this.nodes[0];
-                    const puffCount = this.isMineralFragment ? Math.max(2, Math.floor(siltAmount * 0.35)) : Math.max(2, Math.floor(siltAmount * 0.40));
+                    const puffCount = (this.isMineralFragment || this.isEquipmentDebris) ? Math.max(1, Math.floor(siltAmount * 0.25)) : Math.max(2, Math.floor(siltAmount * 0.40));
                     spawnSiltBurst(hitNode.x, hitNode.y, puffCount, null, Math.PI * 2, 0.9);
                     if (this.nodes.length > 2) {
                         const midNode = this.nodes[Math.floor(this.nodes.length / 2)];
@@ -594,7 +562,7 @@ class SeveredPart {
         }
 
         // Dead narwhal head emits steady stream of bubbles from blowhole for 3 seconds (organic only, robots don't have blowhole bubbles, mineral fragments don't have blowhole bubbles, fauna doesn't have blowhole bubbles)
-        if (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll && this.hasHead && !this.isRobo && !this.isMothership && deathBubblesEnabled && this.mouthBubbleTimer > 0 && this.nodes.length > 0) {
+        if (!this.isMineralFragment && !this.isEquipmentDebris && !this.isFlipperRagdoll && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll && this.hasHead && !this.isRobo && !this.isMothership && deathBubblesEnabled && this.mouthBubbleTimer > 0 && this.nodes.length > 0) {
             this.mouthBubbleTimer -= dt;
             this.mouthBubbleAccum = (this.mouthBubbleAccum || 0) + dt;
             const deathInterval = 1 / Math.max(0.5, deathBubbleFrequency);
@@ -616,7 +584,7 @@ class SeveredPart {
             }
         }
 
-        if (!this.isMineralFragment && electricEffectEnabled && (this.isRobo || this.isMothership) && this.electricTimer > 0 && this.nodes.length > 0) {
+        if (!this.isMineralFragment && !this.isEquipmentDebris && electricEffectEnabled && (this.isRobo || this.isMothership) && this.electricTimer > 0 && this.nodes.length > 0) {
             this.electricTimer -= dt;
             const d60 = (dt || 0.016) * 60;
             const woundNode = (this.isHeadshot || !this.hasHead) ? this.nodes[0] : this.nodes[this.nodes.length - 1];
@@ -664,7 +632,7 @@ class SeveredPart {
         }
 
         const bleedRateLimit = this.isMothership ? 0.16 : 0.08;
-        if (!this.isMineralFragment && bloodyEffectEnabled && this.bleedTimer > 0 && this.nodes.length > 0) {
+        if (!this.isMineralFragment && !this.isEquipmentDebris && bloodyEffectEnabled && this.bleedTimer > 0 && this.nodes.length > 0) {
             this.bleedTimer -= dt;
             this.bleedEmitInterval += dt;
             if (this.bleedEmitInterval >= bleedRateLimit) {
@@ -692,7 +660,7 @@ class SeveredPart {
             }
         }
 
-        const isWhaleRagdoll = (!this.isMineralFragment && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll);
+        const isWhaleRagdoll = (!this.isMineralFragment && !this.isEquipmentDebris && !this.isFlipperRagdoll && !this.isFishRagdoll && !this.isCrabRagdoll && !this.isSquidRagdoll);
         // Match living whale water drag parity: Math.exp(-globalFriction * dt * 42)
         const dragKey = dt * globalFriction;
         if (dragKey !== _ragLastDragKey) {
@@ -729,8 +697,10 @@ class SeveredPart {
             }
         }
         const subDt = dt / subSteps;
+        this._hitObstacle = false;
 
         for (let step = 0; step < subSteps; step++) {
+            let hitObsThisStep = false;
             for (let i = 0; i < nCount; i++) {
                 const n = this.nodes[i];
                 n.x += n.vx * subDt;
@@ -745,9 +715,11 @@ class SeveredPart {
                             n.y += hit.ny * hit.overlap;
                             const dot = n.vx * hit.nx + n.vy * hit.ny;
                             if (dot < 0) {
-                                n.vx = (n.vx - 1.4 * dot * hit.nx) * 0.7;
-                                n.vy = (n.vy - 1.4 * dot * hit.ny) * 0.7;
+                                n.vx = (n.vx - 1.15 * dot * hit.nx) * 0.8;
+                                n.vy = (n.vy - 1.15 * dot * hit.ny) * 0.8;
                             }
+                            hitObsThisStep = true;
+                            this._hitObstacle = true;
                         }
                     }
                 }
@@ -767,7 +739,7 @@ class SeveredPart {
                 }
             }
 
-            if (nCount > 0) {
+            if (nCount > 0 && !hitObsThisStep && this.angularVel !== 0) {
                 let cx = 0, cy = 0;
                 for (let i = 0; i < nCount; i++) {
                     cx += this.nodes[i].x;
@@ -806,9 +778,17 @@ class SeveredPart {
             }
         }
         if (nCount > 0) {
+            if (this._hitObstacle) {
+                this.angularVel *= 0.88;
+            }
             this.angularVel *= waterDrag;
             if (isWhaleRagdoll && this.hasFins) {
                 this.updateFinPhysics(dt);
+            }
+            if (this.isFlipperRagdoll || this.isEquipmentDebris) {
+                this.angle = (this.angle || 0) + (this.angularVel || 0) * dt;
+                this.x = this.nodes[0].x;
+                this.y = this.nodes[0].y;
             }
             if (this.isSquidRagdoll) {
                 if (nCount >= 2) {
@@ -1006,7 +986,7 @@ function resolveRagdollPieceCollisions(piecesList) {
 
     for (let i = 0; i < list.length; i++) {
         const p = list[i];
-        if (!p || p.hasBurstIntoOrbs || p.isDematerializing || p.isSwimmingToWall || p.isMineralFragment) continue;
+        if (!p || p.hasBurstIntoOrbs || p.isDematerializing || p.isSwimmingToWall || p.isMineralFragment || p.isEquipmentDebris) continue;
         if (p.life <= 0 || !p.nodes || p.nodes.length === 0) continue;
 
         let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
@@ -1029,30 +1009,126 @@ function resolveRagdollPieceCollisions(piecesList) {
     const eCount = eligible.length;
     if (eCount < 2) return;
 
-    const overlapScale = 0.78;
+    const overlapScale = 0.42;
+    const maxPushPerPair = 1.6;
     for (let aIdx = 0; aIdx < eCount - 1; aIdx++) {
         const pa = eligible[aIdx];
-        const lockA = (pa.pinnedTimer > 0);
+        const lockA = (pa.pinnedTimer > 0) || Boolean(pa._hitObstacle);
         for (let bIdx = aIdx + 1; bIdx < eCount; bIdx++) {
             const pb = eligible[bIdx];
             if (pa._bbMaxX < pb._bbMinX || pa._bbMinX > pb._bbMaxX || pa._bbMaxY < pb._bbMinY || pa._bbMinY > pb._bbMaxY) continue;
-            const lockB = (pb.pinnedTimer > 0);
+            const lockB = (pb.pinnedTimer > 0) || Boolean(pb._hitObstacle);
             if (lockA && lockB) continue;
 
             const nodesA = pa.nodes;
             const nodesB = pb.nodes;
+            let bestOverlap = 0;
+            let bestNx = 0;
+            let bestNy = 0;
+            let found = false;
+
             for (let i = 0; i < nodesA.length; i++) {
                 const na = nodesA[i];
                 const ra = na.radius || 14;
                 for (let j = 0; j < nodesB.length; j++) {
                     const nb = nodesB[j];
                     const minDist = (ra + (nb.radius || 14)) * overlapScale;
-                    if (_separateRagdollNodes(na, nb, minDist, 0.42, 0.3, lockA, lockB, aIdx * 1.7 + bIdx * 2.3 + i * 0.5)) {
-                        pa._hadPieceSep = true;
-                        pb._hadPieceSep = true;
+                    const dx = nb.x - na.x;
+                    if (Math.abs(dx) >= minDist) continue;
+                    const dy = nb.y - na.y;
+                    if (Math.abs(dy) >= minDist) continue;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 >= minDist * minDist) continue;
+
+                    let nx, ny, d;
+                    if (d2 > 0.0001) {
+                        d = Math.sqrt(d2);
+                        nx = dx / d;
+                        ny = dy / d;
+                    } else {
+                        const fallbackAng = aIdx * 1.7 + bIdx * 2.3 + i * 0.5;
+                        d = 0;
+                        nx = Math.cos(fallbackAng);
+                        ny = Math.sin(fallbackAng);
+                    }
+                    const ov = minDist - d;
+                    if (ov > bestOverlap) {
+                        bestOverlap = ov;
+                        bestNx = nx;
+                        bestNy = ny;
+                        found = true;
                     }
                 }
             }
+
+            if (!found || bestOverlap <= 0.001) continue;
+
+            // Rigid per-piece separation prevents asymmetric single-node torque whip/spin on newly severed halves.
+            const push = Math.min(maxPushPerPair, bestOverlap * 0.16);
+            if (lockA) {
+                for (let j = 0; j < nodesB.length; j++) {
+                    nodesB[j].x += bestNx * push;
+                    nodesB[j].y += bestNy * push;
+                }
+                pb._bbMinX += bestNx * push; pb._bbMaxX += bestNx * push;
+                pb._bbMinY += bestNy * push; pb._bbMaxY += bestNy * push;
+            } else if (lockB) {
+                for (let i = 0; i < nodesA.length; i++) {
+                    nodesA[i].x -= bestNx * push;
+                    nodesA[i].y -= bestNy * push;
+                }
+                pa._bbMinX -= bestNx * push; pa._bbMaxX -= bestNx * push;
+                pa._bbMinY -= bestNy * push; pa._bbMaxY -= bestNy * push;
+            } else {
+                const halfPush = push * 0.5;
+                for (let i = 0; i < nodesA.length; i++) {
+                    nodesA[i].x -= bestNx * halfPush;
+                    nodesA[i].y -= bestNy * halfPush;
+                }
+                for (let j = 0; j < nodesB.length; j++) {
+                    nodesB[j].x += bestNx * halfPush;
+                    nodesB[j].y += bestNy * halfPush;
+                }
+                pa._bbMinX -= bestNx * halfPush; pa._bbMaxX -= bestNx * halfPush;
+                pa._bbMinY -= bestNy * halfPush; pa._bbMaxY -= bestNy * halfPush;
+                pb._bbMinX += bestNx * halfPush; pb._bbMaxX += bestNx * halfPush;
+                pb._bbMinY += bestNy * halfPush; pb._bbMaxY += bestNy * halfPush;
+            }
+
+            // Uniform closing-velocity damping along contact normal (no single-node velocity torque spike)
+            let avx = 0, avy = 0, bvx = 0, bvy = 0;
+            for (let i = 0; i < nodesA.length; i++) { avx += (nodesA[i].vx || 0); avy += (nodesA[i].vy || 0); }
+            for (let j = 0; j < nodesB.length; j++) { bvx += (nodesB[j].vx || 0); bvy += (nodesB[j].vy || 0); }
+            const invA = 1 / nodesA.length;
+            const invB = 1 / nodesB.length;
+            const closing = ((bvx * invB) - (avx * invA)) * bestNx + ((bvy * invB) - (avy * invA)) * bestNy;
+            if (closing < 0) {
+                const dv = closing * 0.12;
+                if (lockA) {
+                    const dv2 = dv * 2;
+                    for (let j = 0; j < nodesB.length; j++) {
+                        nodesB[j].vx = (nodesB[j].vx || 0) - dv2 * bestNx;
+                        nodesB[j].vy = (nodesB[j].vy || 0) - dv2 * bestNy;
+                    }
+                } else if (lockB) {
+                    const dv2 = dv * 2;
+                    for (let i = 0; i < nodesA.length; i++) {
+                        nodesA[i].vx = (nodesA[i].vx || 0) + dv2 * bestNx;
+                        nodesA[i].vy = (nodesA[i].vy || 0) + dv2 * bestNy;
+                    }
+                } else {
+                    for (let i = 0; i < nodesA.length; i++) {
+                        nodesA[i].vx = (nodesA[i].vx || 0) + dv * bestNx;
+                        nodesA[i].vy = (nodesA[i].vy || 0) + dv * bestNy;
+                    }
+                    for (let j = 0; j < nodesB.length; j++) {
+                        nodesB[j].vx = (nodesB[j].vx || 0) - dv * bestNx;
+                        nodesB[j].vy = (nodesB[j].vy || 0) - dv * bestNy;
+                    }
+                }
+            }
+            if (!lockA) pa._hadPieceSep = true;
+            if (!lockB) pb._hadPieceSep = true;
         }
     }
 

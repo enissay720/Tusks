@@ -161,6 +161,10 @@ if (typeof window !== 'undefined') {
     window._rayIntersectOBB = rayIntersectOBB;
     window.rayIntersectSegment = rayIntersectSegment;
     window._rayIntersectSegment = rayIntersectSegment;
+    window.darkenHexColor = darkenHexColor;
+    window.adjustHexColor = adjustHexColor;
+    window.mixHexColor = mixHexColor;
+    window.catmullRom = catmullRom;
 }
 function hexToRgb(hex) {
     if (typeof hex !== 'string' || !hex.startsWith('#')) return { r: 128, g: 128, b: 128 };
@@ -308,6 +312,33 @@ function darkenHexColor(hex, factor) {
     return (r << 16) | (g << 8) | b;
 }
 
+function adjustHexColor(hex, factor) {
+    const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 0xff) * factor)));
+    const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 0xff) * factor)));
+    const b = Math.min(255, Math.max(0, Math.round((hex & 0xff) * factor)));
+    return (r << 16) | (g << 8) | b;
+}
+
+function mixHexColor(aHex, bHex, t) {
+    const ar = (aHex >> 16) & 0xff, ag = (aHex >> 8) & 0xff, ab = aHex & 0xff;
+    const br = (bHex >> 16) & 0xff, bg = (bHex >> 8) & 0xff, bb = bHex & 0xff;
+    const r = Math.min(255, Math.max(0, Math.round(ar + (br - ar) * t)));
+    const g = Math.min(255, Math.max(0, Math.round(ag + (bg - ag) * t)));
+    const b = Math.min(255, Math.max(0, Math.round(ab + (bb - ab) * t)));
+    return (r << 16) | (g << 8) | b;
+}
+
+function catmullRom(p0, p1, p2, p3, u) {
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return 0.5 * (
+        (2 * p1) +
+        (-p0 + p2) * u +
+        (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
+        (-p0 + 3 * p1 - 3 * p2 + p3) * u3
+    );
+}
+
 function computeFloorDepthVisuals(floorDepth, out) {
     const dst = out || _floorDepthVisualsScratch;
     const fd = clampFloorDepth(floorDepth);
@@ -447,6 +478,10 @@ if (typeof globalThis !== 'undefined') {
     globalThis._rayIntersectOBB = rayIntersectOBB;
     globalThis.rayIntersectSegment = rayIntersectSegment;
     globalThis._rayIntersectSegment = rayIntersectSegment;
+    globalThis.darkenHexColor = darkenHexColor;
+    globalThis.adjustHexColor = adjustHexColor;
+    globalThis.mixHexColor = mixHexColor;
+    globalThis.catmullRom = catmullRom;
     globalThis.isCircularArenaMode = isCircularArenaMode;
     globalThis.getCircularArenaBounds = getCircularArenaBounds;
     globalThis.clampPointToCircularArena = clampPointToCircularArena;

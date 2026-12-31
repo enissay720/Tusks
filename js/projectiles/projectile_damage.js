@@ -1,82 +1,5 @@
-// Projectile Ray Intersection, Corpse Spawning & Damage Application
-// --- Raycasting Math Helpers for Reticle Clamping (Zero Allocation) ---
-
-function _rayIntersectCircle(x0, y0, dirX, dirY, cx, cy, r) {
-    const vx = cx - x0;
-    const vy = cy - y0;
-    const tProj = vx * dirX + vy * dirY;
-    if (tProj < -r) return -1;
-    const dPerpSq = (vx * vx + vy * vy) - (tProj * tProj);
-    const rSq = r * r;
-    if (dPerpSq > rSq) return -1;
-    const dHalf = Math.sqrt(Math.max(0, rSq - dPerpSq));
-    const t1 = tProj - dHalf;
-    if (t1 > 0) return t1;
-    const t2 = tProj + dHalf;
-    if (t2 > 0) return 0;
-    return -1;
-}
-
-function _rayIntersectOBB(x0, y0, dirX, dirY, bx, by, bAngle, w, h) {
-    const cos = Math.cos(-bAngle);
-    const sin = Math.sin(-bAngle);
-    const dx = x0 - bx;
-    const dy = y0 - by;
-    const lx = dx * cos - dy * sin;
-    const ly = dx * sin + dy * cos;
-    const ldirX = dirX * cos - dirY * sin;
-    const ldirY = dirX * sin + dirY * cos;
-
-    const halfW = w * 0.5;
-    const halfH = h * 0.5;
-
-    let tMin = -Infinity;
-    let tMax = Infinity;
-
-    if (Math.abs(ldirX) > 1e-6) {
-        let t1 = (-halfW - lx) / ldirX;
-        let t2 = (halfW - lx) / ldirX;
-        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-        if (t1 > tMin) tMin = t1;
-        if (t2 < tMax) tMax = t2;
-        if (tMin > tMax) return -1;
-    } else {
-        if (lx < -halfW || lx > halfW) return -1;
-    }
-
-    if (Math.abs(ldirY) > 1e-6) {
-        let t1 = (-halfH - ly) / ldirY;
-        let t2 = (halfH - ly) / ldirY;
-        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-        if (t1 > tMin) tMin = t1;
-        if (t2 < tMax) tMax = t2;
-        if (tMin > tMax) return -1;
-    } else {
-        if (ly < -halfH || ly > halfH) return -1;
-    }
-
-    if (tMax < 0) return -1;
-    if (tMin > 0) return tMin;
-    return 0;
-}
-
-function _rayIntersectSegment(x0, y0, dirX, dirY, ax, ay, bx, by) {
-    const ex = bx - ax;
-    const ey = by - ay;
-    const det = dirX * ey - dirY * ex;
-    if (Math.abs(det) < 1e-6) return -1;
-
-    const wx = ax - x0;
-    const wy = ay - y0;
-
-    const t = (wx * ey - wy * ex) / det;
-    const s = (wx * dirY - wy * dirX) / det;
-
-    if (t >= 0 && s >= 0 && s <= 1.0) {
-        return t;
-    }
-    return -1;
-}
+// Projectile Corpse Spawning & Damage Application
+// Ray intersection helpers (_rayIntersectCircle / _rayIntersectOBB / _rayIntersectSegment) live in js/math.js.
 
 // --- Shared Corpse Ragdoll & XP Spawning Helpers ---
 
@@ -101,10 +24,12 @@ function _spawnImmediateLethalXpOrbs(hTipX, hTipY, angle, victimVx, victimVy, to
 }
 
 function _spawnWhaleCorpsePieces(victim, harpoonAngle, frontNodes, backNodes, cutIndex, totalNodes, hadTailBeforeCut, totalDeathXp, headXp, tailXp, isHeadshot = false) {
-    const headHasFins = isHeadshot ? true : (cutIndex > 2);
-    const tailHasFins = isHeadshot ? false : (cutIndex <= 2);
-    const headFinNodeIdx = 2;
-    const tailFinNodeIdx = Math.max(0, 2 - cutIndex);
+    const finIdx = (typeof finSegmentIndex !== 'undefined') ? Math.max(0, Math.round(finSegmentIndex)) : 2;
+    const headLen = frontNodes.length;
+    const headHasFins = finIdx >= 0 && finIdx < headLen;
+    const tailHasFins = !isHeadshot && backNodes.length > 0 && finIdx >= headLen && (finIdx - headLen) < backNodes.length;
+    const headFinNodeIdx = headHasFins ? finIdx : -1;
+    const tailFinNodeIdx = tailHasFins ? (finIdx - headLen) : -1;
 
     const SeveredPartClass = (typeof SeveredPart !== 'undefined') ? SeveredPart : (typeof global !== 'undefined' ? global.SeveredPart : null);
     if (!SeveredPartClass || typeof ragdollPieces === 'undefined' || !Array.isArray(ragdollPieces)) return null;
@@ -151,7 +76,6 @@ function _spawnWhaleCorpsePieces(victim, harpoonAngle, frontNodes, backNodes, cu
     headPart.ownerWhale = victim;
     headPart.isHeadshot = Boolean(isHeadshot);
     if (isHeadshot) {
-        headPart.hasFins = true;
         headPart.hasHead = true;
     }
     headPart.wasInjured = wasWhaleInjuredBeforeFatalCut;

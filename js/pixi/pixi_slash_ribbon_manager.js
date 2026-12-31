@@ -22,16 +22,7 @@
         return defaultHex;
     };
 
-    function _catmull(p0, p1, p2, p3, u) {
-        const u2 = u * u;
-        const u3 = u2 * u;
-        return 0.5 * (
-            (2 * p1) +
-            (-p0 + p2) * u +
-            (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
-            (-p0 + 3 * p1 - 3 * p2 + p3) * u3
-        );
-    }
+    const _catmull = PixiUtils.catmullRom;
 
     class PixiSlashRibbonManager {
         constructor(fxLayer, slashGraphics = null) {

@@ -687,10 +687,7 @@ function parseColorToNumber(c, fallback = 0xffffff) {
 }
 
 function adjustColor(num, factor) {
-    const r = Math.min(255, Math.max(0, Math.round(((num >> 16) & 0xff) * factor)));
-    const g = Math.min(255, Math.max(0, Math.round(((num >> 8) & 0xff) * factor)));
-    const b = Math.min(255, Math.max(0, Math.round((num & 0xff) * factor)));
-    return (r << 16) | (g << 8) | b;
+    return adjustHexColor(num, factor);
 }
 
 /**

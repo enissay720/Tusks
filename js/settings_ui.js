@@ -23,7 +23,7 @@
         return `<label class="${lc}"><span${sa}>${label}</span><input type="checkbox" ${inputAttrs}></label>`;
     }
 
-    function renderSettingsTabsHtml() {
+    function _renderTabPhysics() {
         return `<!-- Tab 1: Physics & Cheats -->
 <div id="tabContentPhysics" class="space-y-3.5">
 <div class="bg-blue-50/70 p-2.5 rounded-xl border border-blue-200 space-y-2">
@@ -171,8 +171,10 @@ ${_r("Reverse Dash Angle", "valFinRetractAngle", "135°", "id=\"slFinRetractAngl
 </div>
 </div>
 </details>
-</div>
-<!-- Tab 2: Ragdolls -->
+</div>`;
+    }
+    function _renderTabRagdolls() {
+        return `<!-- Tab 2: Ragdolls -->
 <div id="tabContentRagdolls" class="space-y-3.5 hidden">
 <div class="bg-rose-50/75 p-3 rounded-xl border border-rose-200 space-y-2.5">
 <div class="flex items-center justify-between border-b border-rose-200/80 pb-2">
@@ -212,7 +214,46 @@ ${_c("Robowhales", "id=\"cbGibsRobos\" checked class=\"w-3.5 h-3.5 accent-rose-6
 </div>
 ${_ds("Advanced: Ragdoll Spine Solver")}
 <div class="mt-3 pt-2.5 border-t border-slate-200 space-y-2">
-${_r("Constraint Solver Passes", "valAdvRagIters", "3 Passes</span></div>\n                        <input type=\"range\" id=\"slAdvRagIters\" min=\"1\" max=\"8\" step=\"1\" value=\"3\" class=\"w-full cursor-pointer\">\n                        <span class=\"text-[10px] text-gray-500 font-normal block mt-0.5\">Higher passes make severed ragdoll spines stiffer on impact</span>\n                    </div>\n                </div>\n            </details>\n        </div>\n\n        <!-- Tab 3: Particles & Shadows -->\n        <div id=\"tabContentParticles\" class=\"space-y-3.5 hidden\">\n            <!-- Dynamic Shadows & Lighting Card -->\n            <div class=\"bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2.5\">\n                <span class=\"text-[10px] font-black uppercase tracking-wider text-indigo-950 block\">Dynamic Shadows & Angler Lighting</span>\n                <div class=\"flex items-center justify-between\">\n                    <div>\n                        <span class=\"font-bold text-gray-900 block text-xs\">Dynamic Elevation Shadows</span>\n                        <span class=\"text-[10px] text-gray-500 font-normal\">Drop shadows with Z-height breach on dash</span>\n                    </div>\n                    <input type=\"checkbox\" id=\"cbDynamicShadows\" data-config=\"dynamicShadowsEnabled\" checked class=\"w-4 h-4 accent-indigo-600 rounded cursor-pointer\">\n                </div>\n                <div class=\"flex items-center justify-between pt-1 border-t border-indigo-200/60\">\n                    <div>\n                        <span class=\"font-bold text-gray-900 block text-xs\">Angler Bulb Light Bloom</span>\n                        <span class=\"text-[10px] text-gray-500 font-normal\">Soft radial color glow around active bulbs</span>\n                    </div>\n                    <input type=\"checkbox\" id=\"cbPointLightBloom\" data-config=\"pointLightBloomEnabled\" checked class=\"w-4 h-4 accent-indigo-600 rounded cursor-pointer\">\n                </div>\n                <div class=\"flex items-center justify-between pt-1 border-t border-indigo-200/60\">\n                    <div>\n                        <span class=\"font-bold text-gray-900 block text-xs\">Angler Light Cast Shadows</span>\n                        <span class=\"text-[10px] text-gray-500 font-normal\">Cast directional shadow hulls behind obstacles</span>\n                    </div>\n                    <input type=\"checkbox\" id=\"cbPointLightShadows\" data-config=\"dynamicPointLightShadowsEnabled\" checked class=\"w-4 h-4 accent-indigo-600 rounded cursor-pointer\">\n                </div>\n                <div class=\"grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60\">\n                    <div>\n                        <div class=\"flex justify-between mb-0.5\"><span class=\"text-gray-700\">Ground Shadow Opacity</span><span id=\"valShadowOpacity\" class=\"text-indigo-600 font-mono\">22%", "id=\"slShadowOpacity\" data-config=\"globalShadowOpacity\" min=\"0.05\" max=\"0.50\" step=\"0.01\" value=\"0.22\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5")}
+<div><div class="flex justify-between mb-0.5"><span class="text-gray-700">Constraint Solver Passes</span><span id="valAdvRagIters" class="text-blue-600 font-mono">3 Passes</span></div>
+                        <input type="range" id="slAdvRagIters" min="1" max="8" step="1" value="3" class="w-full cursor-pointer">
+                        <span class="text-[10px] text-gray-500 font-normal block mt-0.5">Higher passes make severed ragdoll spines stiffer on impact</span>
+                    </div>
+                </div>
+            </details>
+        </div>
+`;
+    }
+
+    function _renderTabParticles() {
+        return `        <!-- Tab 3: Particles & Shadows -->
+        <div id="tabContentParticles" class="space-y-3.5 hidden">
+            <!-- Dynamic Shadows & Lighting Card -->
+            <div class="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2.5">
+                <span class="text-[10px] font-black uppercase tracking-wider text-indigo-950 block">Dynamic Shadows & Angler Lighting</span>
+                <div class="flex items-center justify-between">
+                    <div>
+                        <span class="font-bold text-gray-900 block text-xs">Dynamic Elevation Shadows</span>
+                        <span class="text-[10px] text-gray-500 font-normal">Drop shadows with Z-height breach on dash</span>
+                    </div>
+                    <input type="checkbox" id="cbDynamicShadows" data-config="dynamicShadowsEnabled" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                </div>
+                <div class="flex items-center justify-between pt-1 border-t border-indigo-200/60">
+                    <div>
+                        <span class="font-bold text-gray-900 block text-xs">Angler Bulb Light Bloom</span>
+                        <span class="text-[10px] text-gray-500 font-normal">Soft radial color glow around active bulbs</span>
+                    </div>
+                    <input type="checkbox" id="cbPointLightBloom" data-config="pointLightBloomEnabled" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                </div>
+                <div class="flex items-center justify-between pt-1 border-t border-indigo-200/60">
+                    <div>
+                        <span class="font-bold text-gray-900 block text-xs">Angler Light Cast Shadows</span>
+                        <span class="text-[10px] text-gray-500 font-normal">Cast directional shadow hulls behind obstacles</span>
+                    </div>
+                    <input type="checkbox" id="cbPointLightShadows" data-config="dynamicPointLightShadowsEnabled" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60">
+                    <div>
+                        <div class="flex justify-between mb-0.5"><span class="text-gray-700">Ground Shadow Opacity</span><span id="valShadowOpacity" class="text-indigo-600 font-mono">22%</span></div><input type="range" id="slShadowOpacity" data-config="globalShadowOpacity" min="0.05" max="0.50" step="0.01" value="0.22" class="w-full cursor-pointer accent-indigo-600"></div>
 ${_r("Point Light Radius", "valLightRadius", "650px", "id=\"slLightRadius\" data-config=\"pointLightRadius\" min=\"300\" max=\"1000\" step=\"25\" value=\"650\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5", "", "text-indigo-600 font-mono")}
 </div>
 </div>
@@ -456,8 +497,11 @@ ${_c("Sharp Turn", "id=\"cbSiltSharpTurn\" data-config=\"siltTriggerSharpTurn\" 
 ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdollFloor\" checked class=\"w-3.5 h-3.5 accent-amber-600 rounded cursor-pointer\"", "flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-amber-200 cursor-pointer", "class=\"font-bold text-gray-800 text-[11px]\"")}
 </div>
 </div>
-</div>
-<!-- Tab 4: Multi-Spawn Tab -->
+</div>`;
+    }
+
+    function _renderTabSpawn() {
+        return `<!-- Tab 4: Multi-Spawn Tab -->
 <div id="tabContentSpawn" class="space-y-3.5 hidden">
 <div class="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 space-y-2.5">
 <div>
@@ -536,9 +580,9 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <option value="sword">Sword (75% whale length, +10% turn bonus, lethal unarmored impale)</option>
 <option value="axe">Axe (66% whale length, top-heavy bash/slice, slight turn/mobility penalty)</option>
 <option value="mace">Mace / Flail (70% chain length, 7 links (in-house Matter.js physics), immense knockback &amp; shield bypass)</option>
-<option value="trident">Trident (Throwable grabbable projectile; high-force throw may penetrate armor)</option>
-<option value="javelin">Javelin (Throwable grabbable projectile; high-force throw may penetrate armor)</option>
-<option value="shield">Shield (60% whale length, stamina-backed block, ink deflection, bash disarm &amp; 120ms parry)</option>
+<option value="trident">Trident (Throwable grabbable projectile; velocity damage, armor pen, multi-pierce &amp; stick)</option>
+<option value="ruby_wand">Ruby Wand (2-shot magical wand; 250ms wind-up bolt applies 15s inLove charm)</option>
+<option value="shield">Shield (60% whale length, stamina-backed block, ink deflection &amp; bash disarm)</option>
 <option value="armor_clump">Armor Clump (Equips 0-100 HP forged armor onto every body segment and both flippers)</option>
 </select>
 </div>
@@ -546,12 +590,34 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <span>Spawn Selected Item</span>
 </button>
 </div>
-</div>
-<!-- Tab 5: Combat & Precision Slicing (Clean Unified) -->
+</div>`;
+    }
+    function _renderTabCombat() {
+        return `<!-- Tab 5: Combat & Precision Slicing (Clean Unified) -->
 <div id="tabContentCombat" class="space-y-3.5 hidden">
 <div class="bg-rose-50/70 p-3 rounded-xl border border-rose-200 space-y-2.5">
 <span class="text-[10px] font-black uppercase tracking-wider text-rose-950 block">Combat & Respawn Thresholds</span>
-${_r("Respawn Camera Delay", "valRespawnTime", "1.0s</span>\n                    </div>\n                    <input type=\"range\" id=\"slRespawnTime\" min=\"0.2\" max=\"5.0\" step=\"0.1\" value=\"1.0\" class=\"w-full cursor-pointer accent-rose-600\">\n                    <span class=\"text-[10px] text-gray-500 font-normal block mt-0.5\">Duration of severed-head POV before auto-respawn</span>\n                </div>\n                <div class=\"pt-2 border-t border-rose-200/60\">\n                    <div class=\"flex justify-between mb-1\">\n                        <span class=\"text-gray-800\">Speed Required for Slice</span>\n                        <span id=\"valSliceSpeed\" class=\"text-rose-600 font-mono font-bold\">220</span>\n                    </div>\n                    <input type=\"range\" id=\"slSliceSpeed\" min=\"50\" max=\"450\" step=\"10\" value=\"220\" class=\"w-full cursor-pointer accent-rose-600\">\n                    <span class=\"text-[10px] text-gray-500 font-normal block mt-0.5\">Minimum speed needed to slice when not actively dashing</span>\n                </div>\n            </div>\n\n            <!-- Precision Slicing, Dynamic Slow & Cut Drag -->\n            <div class=\"bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-2.5\" id=\"v142CombatBox\">\n                <span class=\"text-[10px] font-black uppercase tracking-wider text-amber-950 block\">Precision Slicing & Integrity</span>\n                <div class=\"grid grid-cols-2 gap-2\">\n                    <div>\n                        <div class=\"flex justify-between mb-0.5\"><span class=\"text-gray-800\">Min Slice Angle</span><span id=\"valAdvSliceAngle\" class=\"text-amber-700 font-mono font-bold\">25°", "id=\"slAdvSliceAngle\" min=\"0\" max=\"60\" step=\"1\" value=\"25\" class=\"w-full cursor-pointer accent-amber-600\"", "", "class=\"text-gray-800\"", "text-rose-600 font-mono font-bold")}
+<div><div class="flex justify-between mb-1"><span class="text-gray-800">Respawn Camera Delay</span><span id="valRespawnTime" class="text-rose-600 font-mono font-bold">1.0s</span>
+                    </div>
+                    <input type="range" id="slRespawnTime" min="0.2" max="5.0" step="0.1" value="1.0" class="w-full cursor-pointer accent-rose-600">
+                    <span class="text-[10px] text-gray-500 font-normal block mt-0.5">Duration of severed-head POV before auto-respawn</span>
+                </div>
+                <div class="pt-2 border-t border-rose-200/60">
+                    <div class="flex justify-between mb-1">
+                        <span class="text-gray-800">Speed Required for Slice</span>
+                        <span id="valSliceSpeed" class="text-rose-600 font-mono font-bold">220</span>
+                    </div>
+                    <input type="range" id="slSliceSpeed" min="50" max="450" step="10" value="220" class="w-full cursor-pointer accent-rose-600">
+                    <span class="text-[10px] text-gray-500 font-normal block mt-0.5">Minimum speed needed to slice when not actively dashing</span>
+                </div>
+            </div>
+
+            <!-- Precision Slicing, Dynamic Slow & Cut Drag -->
+            <div class="bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-2.5" id="v142CombatBox">
+                <span class="text-[10px] font-black uppercase tracking-wider text-amber-950 block">Precision Slicing & Integrity</span>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <div class="flex justify-between mb-0.5"><span class="text-gray-800">Min Slice Angle</span><span id="valAdvSliceAngle" class="text-amber-700 font-mono font-bold">25°</span></div><input type="range" id="slAdvSliceAngle" min="0" max="60" step="1" value="25" class="w-full cursor-pointer accent-amber-600"></div>
 ${_r("Slow / Missing Seg", "valAdvSlowSeg", "7%", "id=\"slAdvSlowSeg\" min=\"0.01\" max=\"0.20\" step=\"0.01\" value=\"0.07\" class=\"w-full cursor-pointer accent-amber-600\"", "flex justify-between mb-0.5", "class=\"text-gray-800\"", "text-amber-700 font-mono font-bold")}
 </div>
 <div class="grid grid-cols-2 gap-2">
@@ -618,7 +684,50 @@ ${_c("Enabled", "id=\"cbDensitySystem\" data-config=\"densitySystemEnabled\" che
 </div>
 <p class="text-[10px] text-indigo-700/80 leading-tight">Larger & multi-segment narwhals gain physical density: resisting dazes, shrugging off knockback, and launching lighter whales with crushing impact.</p>
 <div class="grid grid-cols-2 gap-2">
-${_r("Knockback Transfer", "valDensityKnockback", "1.0x</span>\n                        </div>\n                        <input type=\"range\" id=\"slDensityKnockback\" data-config=\"densityKnockbackMulti\" min=\"0.2\" max=\"3.0\" step=\"0.1\" value=\"1.0\" class=\"w-full cursor-pointer accent-indigo-600\">\n                        <span class=\"text-[9.5px] text-gray-500 block\">Heavier whales inflict more recoil velocity</span>\n                    </div>\n                    <div>\n                        <div class=\"flex justify-between mb-0.5\">\n                            <span class=\"text-gray-800 text-[11px] font-medium\">Base Daze Threshold</span>\n                            <span id=\"valDensityThreshold\" class=\"text-indigo-700 font-mono font-bold text-xs\">160</span>\n                        </div>\n                        <input type=\"range\" id=\"slDensityThreshold\" data-config=\"densityDazeBaseThreshold\" min=\"50\" max=\"450\" step=\"10\" value=\"160\" class=\"w-full cursor-pointer accent-indigo-600\">\n                        <span class=\"text-[9.5px] text-gray-500 block\">Min shock needed to stun; scales with density</span>\n                    </div>\n                </div>\n\n                <div class=\"grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60\">\n                    <div>\n                        <div class=\"flex justify-between mb-0.5\">\n                            <span class=\"text-gray-800 text-[11px] font-medium\">Daze Time Reduction</span>\n                            <span id=\"valDensityDazeReduc\" class=\"text-indigo-700 font-mono font-bold text-xs\">1.0x</span>\n                        </div>\n                        <input type=\"range\" id=\"slDensityDazeReduc\" data-config=\"densityDazeDurationMulti\" min=\"0.0\" max=\"2.5\" step=\"0.1\" value=\"1.0\" class=\"w-full cursor-pointer accent-indigo-600\">\n                        <span class=\"text-[9.5px] text-gray-500 block\">How quickly dense whales recover from stuns</span>\n                    </div>\n                    <div>\n                        <div class=\"flex justify-between mb-0.5\">\n                            <span class=\"text-gray-800 text-[11px] font-medium\">Segment Weight %</span>\n                            <span id=\"valDensitySegWeight\" class=\"text-indigo-700 font-mono font-bold text-xs\">65%</span>\n                        </div>\n                        <input type=\"range\" id=\"slDensitySegWeight\" data-config=\"densitySegmentWeight\" min=\"0.1\" max=\"1.0\" step=\"0.05\" value=\"0.65\" class=\"w-full cursor-pointer accent-indigo-600\">\n                        <span class=\"text-[9.5px] text-gray-500 block\">Contribution of body segments to density</span>\n                    </div>\n                </div>\n            </div>\n\n\n            <!-- Faction Mobility & Archetype Modifiers -->\n            <div class=\"bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2.5\">\n                <span class=\"text-[10px] font-black uppercase tracking-wider text-indigo-950 block\">Faction Mobility & Archetype Modifiers</span>\n                \n                <!-- Organic Faction -->\n                <div class=\"grid grid-cols-2 gap-2\">\n                    <div>\n                        <div class=\"flex justify-between mb-0.5\"><span class=\"text-gray-700 text-[10px]\">Organic Turn Speed</span><span id=\"valOrganicTurnSpeed\" class=\"text-indigo-700 font-mono text-[10px]\">0.95x", "id=\"slOrganicTurnSpeed\" data-config=\"organicTurnSpeedMulti\" min=\"0.50\" max=\"1.50\" step=\"0.05\" value=\"0.95\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5", "class=\"text-gray-800 text-[11px] font-medium\"", "text-indigo-700 font-mono font-bold text-xs")}
+<div><div class="flex justify-between mb-0.5"><span class="text-gray-800 text-[11px] font-medium">Knockback Transfer</span><span id="valDensityKnockback" class="text-indigo-700 font-mono font-bold text-xs">1.0x</span>
+                        </div>
+                        <input type="range" id="slDensityKnockback" data-config="densityKnockbackMulti" min="0.2" max="3.0" step="0.1" value="1.0" class="w-full cursor-pointer accent-indigo-600">
+                        <span class="text-[9.5px] text-gray-500 block">Heavier whales inflict more recoil velocity</span>
+                    </div>
+                    <div>
+                        <div class="flex justify-between mb-0.5">
+                            <span class="text-gray-800 text-[11px] font-medium">Base Daze Threshold</span>
+                            <span id="valDensityThreshold" class="text-indigo-700 font-mono font-bold text-xs">160</span>
+                        </div>
+                        <input type="range" id="slDensityThreshold" data-config="densityDazeBaseThreshold" min="50" max="450" step="10" value="160" class="w-full cursor-pointer accent-indigo-600">
+                        <span class="text-[9.5px] text-gray-500 block">Min shock needed to stun; scales with density</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60">
+                    <div>
+                        <div class="flex justify-between mb-0.5">
+                            <span class="text-gray-800 text-[11px] font-medium">Daze Time Reduction</span>
+                            <span id="valDensityDazeReduc" class="text-indigo-700 font-mono font-bold text-xs">1.0x</span>
+                        </div>
+                        <input type="range" id="slDensityDazeReduc" data-config="densityDazeDurationMulti" min="0.0" max="2.5" step="0.1" value="1.0" class="w-full cursor-pointer accent-indigo-600">
+                        <span class="text-[9.5px] text-gray-500 block">How quickly dense whales recover from stuns</span>
+                    </div>
+                    <div>
+                        <div class="flex justify-between mb-0.5">
+                            <span class="text-gray-800 text-[11px] font-medium">Segment Weight %</span>
+                            <span id="valDensitySegWeight" class="text-indigo-700 font-mono font-bold text-xs">65%</span>
+                        </div>
+                        <input type="range" id="slDensitySegWeight" data-config="densitySegmentWeight" min="0.1" max="1.0" step="0.05" value="0.65" class="w-full cursor-pointer accent-indigo-600">
+                        <span class="text-[9.5px] text-gray-500 block">Contribution of body segments to density</span>
+                    </div>
+                </div>
+            </div>
+
+
+            <!-- Faction Mobility & Archetype Modifiers -->
+            <div class="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2.5">
+                <span class="text-[10px] font-black uppercase tracking-wider text-indigo-950 block">Faction Mobility & Archetype Modifiers</span>
+                
+                <!-- Organic Faction -->
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <div class="flex justify-between mb-0.5"><span class="text-gray-700 text-[10px]">Organic Turn Speed</span><span id="valOrganicTurnSpeed" class="text-indigo-700 font-mono text-[10px]">0.95x</span></div><input type="range" id="slOrganicTurnSpeed" data-config="organicTurnSpeedMulti" min="0.50" max="1.50" step="0.05" value="0.95" class="w-full cursor-pointer accent-indigo-600"></div>
 ${_r("Organic Accel", "valOrganicAccel", "0.95x", "id=\"slOrganicAccel\" data-config=\"organicAccelMulti\" min=\"0.50\" max=\"1.50\" step=\"0.05\" value=\"0.95\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5", "class=\"text-gray-700 text-[10px]\"", "text-indigo-700 font-mono text-[10px]")}
 </div>
 <div class="grid grid-cols-2 gap-2">
@@ -704,8 +813,10 @@ ${_r("3rd Dash Lv", "valAdvCharge3Lv", "Lv 20", "id=\"slAdvCharge3Lv\" min=\"2\"
 </div>
 </div>
 </details>
-</div>
-<!-- Tab 6: Cosmetics Tab -->
+</div>`;
+    }
+    function _renderTabCosmetics() {
+        return `<!-- Tab 6: Cosmetics Tab -->
 <div id="tabContentCosmetics" class="space-y-3.5 hidden">
 <!-- Player Model Chassis / Race Selector -->
 <div class="bg-indigo-50/75 p-3 rounded-xl border border-indigo-200 space-y-2">
@@ -762,8 +873,10 @@ ${_c("Invisible to NPCs (AI Bots Ignore Player)", "id=\"cbInvisibleToNpc\" class
 ${_r("Invisibility Translucency", "valInvisibleToNpcAlpha", "50%", "id=\"slInvisibleToNpcAlpha\" min=\"0\" max=\"100\" step=\"5\" value=\"50\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5 text-xs", "", "text-indigo-600 font-mono")}
 </div>
 </div>
-</div>
-<!-- Tab 7: Modes Tab (Consolidated Game Mode Rules) -->
+</div>`;
+    }
+    function _renderTabModes() {
+        return `<!-- Tab 7: Modes Tab (Consolidated Game Mode Rules) -->
 <div id="tabContentModes" class="space-y-3.5 hidden">
 <!-- Mode Selector Card (Locked to Active Mode Options) -->
 <div class="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2.5">
@@ -882,8 +995,10 @@ ${_r("Slow Respawn (> Threshold)", "valZombieSlowRespawn", "5.0s", "id=\"slZombi
 <span class="text-[11px] font-black uppercase tracking-wider text-sky-900 block">Team Deathmatch Configuration</span>
 <p class="text-[10px] text-gray-600 font-normal">Team 1 (Blue) vs. Team 2 (Red). Reinforcements are disabled in this mode.</p>
 </div>
-</div>
-<!-- Tab 8: Dedicated Sound & SFX Configurations -->
+</div>`;
+    }
+    function _renderTabSound() {
+        return `<!-- Tab 8: Dedicated Sound & SFX Configurations -->
 <div id="tabContentSound" class="space-y-3.5 hidden">
 <!-- 1. Ambient Ocean Soundscape -->
 <div class="bg-cyan-50/70 p-3 rounded-xl border border-cyan-200 space-y-2.5">
@@ -984,8 +1099,10 @@ ${_c("Death Croak (Vent)", "id=\"cbRoboVocalDeath\" data-config=\"roboVocalDeath
 ${_r("Dodgeball SFX Volume", "valDodgeballSfxVolume", "90%", "id=\"slDodgeballSfxVolume\" data-config=\"dodgeballSfxVolume\" min=\"0\" max=\"1.5\" step=\"0.05\" value=\"0.90\" class=\"w-full cursor-pointer accent-orange-600\"", "flex justify-between font-semibold text-gray-700 mb-0.5", "", "font-mono text-orange-700")}
 </div>
 </div>
-</div>
-<!-- Tab 9: FX & Shaders (pixi-viewport, pixi-filters, pixi-particles, pixi-cull, GSAP) -->
+</div>`;
+    }
+    function _renderTabFxShaders() {
+        return `<!-- Tab 9: FX & Shaders (pixi-viewport, pixi-filters, pixi-particles, pixi-cull, GSAP) -->
 <div id="tabContentFxShaders" class="space-y-3.5 hidden">
 <!-- 1. Camera & Viewport Parameters Card (pixi-viewport & GSAP) -->
 <div class="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2.5">
@@ -994,7 +1111,16 @@ ${_r("Dodgeball SFX Volume", "valDodgeballSfxVolume", "90%", "id=\"slDodgeballSf
 <span class="text-[10px] text-indigo-700 font-normal">Tracking lag delay, velocity lookahead, dynamic speed zoom &amp; impact screen shake</span>
 </div>
 <div class="space-y-2">
-${_r("Camera Tracking Lag (Follow Speed)", "valCameraFollowSpeed", "6.5</span>\n                        </div>\n                        <input type=\"range\" id=\"slCameraFollowSpeed\" data-config=\"cameraFollowSpeed\" min=\"2.0\" max=\"18.0\" step=\"0.1\" value=\"6.5\" class=\"w-full cursor-pointer accent-indigo-600\">\n                        <span class=\"text-[9px] text-gray-400 block -mt-0.5\">Lower = more pronounced trailing lag; Higher = tighter snap</span>\n                    </div>\n                    <div class=\"grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60\">\n                        <div>\n                            <div class=\"flex justify-between mb-0.5\">\n                                <span class=\"text-gray-700 text-[10px]\">Lookahead Lead</span>\n                                <span id=\"valCameraLookahead\" class=\"text-indigo-600 font-mono text-[10px]\">0.00s", "id=\"slCameraLookahead\" data-config=\"cameraLookahead\" min=\"0.0\" max=\"1.5\" step=\"0.05\" value=\"0.0\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5", "class=\"text-gray-700 text-[10px]\"", "text-indigo-600 font-mono text-[10px] font-bold")}
+<div><div class="flex justify-between mb-0.5"><span class="text-gray-700 text-[10px]">Camera Tracking Lag (Follow Speed)</span><span id="valCameraFollowSpeed" class="text-indigo-600 font-mono text-[10px] font-bold">6.5</span>
+                        </div>
+                        <input type="range" id="slCameraFollowSpeed" data-config="cameraFollowSpeed" min="2.0" max="18.0" step="0.1" value="6.5" class="w-full cursor-pointer accent-indigo-600">
+                        <span class="text-[9px] text-gray-400 block -mt-0.5">Lower = more pronounced trailing lag; Higher = tighter snap</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60">
+                        <div>
+                            <div class="flex justify-between mb-0.5">
+                                <span class="text-gray-700 text-[10px]">Lookahead Lead</span>
+                                <span id="valCameraLookahead" class="text-indigo-600 font-mono text-[10px]">0.00s</span></div><input type="range" id="slCameraLookahead" data-config="cameraLookahead" min="0.0" max="1.5" step="0.05" value="0.0" class="w-full cursor-pointer accent-indigo-600"></div>
 ${_r("Death Cam Speed", "valCameraDeadFollowSpeed", "14.4", "id=\"slCameraDeadFollowSpeed\" data-config=\"cameraDeadFollowSpeed\" min=\"4.0\" max=\"25.0\" step=\"0.5\" value=\"14.4\" class=\"w-full cursor-pointer accent-indigo-600\"", "flex justify-between mb-0.5", "class=\"text-gray-700 text-[10px]\"", "text-indigo-600 font-mono text-[10px]")}
 </div>
 <div class="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60">
@@ -1106,8 +1232,10 @@ ${_c("Electric Spark Arcs", "id=\"cbElectricSparksEnabled\" data-config=\"electr
 </div>
 </div>
 </div>
-</div>
-<!-- Tab 10: Performance & Frame Rate Cap -->
+</div>`;
+    }
+    function _renderTabPerformance() {
+        return `<!-- Tab 10: Performance & Frame Rate Cap -->
 <div id="tabContentPerformance" class="space-y-3.5 hidden">
 <div class="stone-card p-3 space-y-2.5">
 <div>
@@ -1154,8 +1282,10 @@ ${_c("Electric Spark Arcs", "id=\"cbElectricSparksEnabled\" data-config=\"electr
 <p class="text-[10.5px] stone-muted leading-snug">Velocity drag, particle decay, emitter rates, and spine kinematics are time-normalized against <code>dt</code>, with automatic physics substepping below 60 Hz so 30 FPS feels identical to 120+ FPS.</p>
 <p class="text-[10.5px] stone-muted leading-snug">Render backbuffer stays locked at 1.0x resolution with single-pass loop pacing (Pixi ticker disabled) for consistent low-latency frames.</p>
 </div>
-</div>
-<!-- Tab 11: Movement (Advanced Controls, Mouse Cursor, WASD Smoothing & Controller) -->
+</div>`;
+    }
+    function _renderTabMovement() {
+        return `<!-- Tab 11: Movement (Advanced Controls, Mouse Cursor, WASD Smoothing & Controller) -->
 <div id="tabContentMovement" class="space-y-3.5 hidden">
 <div class="bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200 space-y-2">
 <div class="flex items-center justify-between gap-2">
@@ -1205,6 +1335,10 @@ ${_c("Left Stick Direction Arrow", "id=\"cbLeftStickArrow\" data-config=\"leftSt
 </div>
 </div>
 </div>`;
+    }
+
+    function renderSettingsTabsHtml() {
+        return [_renderTabPhysics(), _renderTabRagdolls(), _renderTabParticles(), _renderTabSpawn(), _renderTabCombat(), _renderTabCosmetics(), _renderTabModes(), _renderTabSound(), _renderTabFxShaders(), _renderTabPerformance(), _renderTabMovement()].join('\n');
     }
 
     function mountSettingsTabsUI() {

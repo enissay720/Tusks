@@ -112,6 +112,7 @@ class HarpoonProjectile extends Projectile {
         this.elevation = 1.0;
         this.isDropping = false;
         this.dropProgress = 0.0;
+        this._dropStartElev = 1.0;
         this.hasHitFloor = false;
         this.flightBubbleAccum = 0.0;
 
@@ -146,7 +147,7 @@ class HarpoonProjectile extends Projectile {
         this.x = snout.x;
         this.y = snout.y;
         let fireAngle = this.shooter.angle;
-        if (this.shooter.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode()) {
+        if (this.shooter.isPlayer) {
             const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
             if (inp && (inp.aimMag || 0) > 0.001 && Number.isFinite(inp.aimAngle)) {
                 fireAngle = inp.aimAngle;
@@ -174,6 +175,7 @@ class HarpoonProjectile extends Projectile {
         this.elevation = 1.0;
         this.isDropping = false;
         this.dropProgress = 0.0;
+        this._dropStartElev = 1.0;
         this.hasHitFloor = false;
         this.flightBubbleAccum = 0.0;
 
@@ -292,6 +294,7 @@ class HarpoonProjectile extends Projectile {
         this.elevation = 1.0;
         this.isDropping = false;
         this.dropProgress = 0.0;
+        this._dropStartElev = 1.0;
         this.hasHitFloor = false;
         this.flightBubbleAccum = 0.0;
         this.reticleExpandTimer = 0.0;
@@ -385,6 +388,7 @@ class HarpoonProjectile extends Projectile {
         this.hasStruckTusk = true;
 
         // Falling down illusion: ricocheting harpoon left unanchored sinks to the seabed floor!
+        this._dropStartElev = Math.max(0.0, Math.min(1.0, Number.isFinite(this.elevation) ? this.elevation : 1.0));
         this.isDropping = true;
         this.dropProgress = 0.0;
         this.hasHitFloor = false;
@@ -536,6 +540,7 @@ class HarpoonProjectile extends Projectile {
                 this.vy = 0;
 
                 // Give the illusion that it is dropping to the seabed floor!
+                this._dropStartElev = Math.max(0.0, Math.min(1.0, Number.isFinite(this.elevation) ? this.elevation : 1.0));
                 this.isDropping = true;
                 this.dropProgress = 0.0;
                 this.hasHitFloor = false;
@@ -552,6 +557,7 @@ class HarpoonProjectile extends Projectile {
                 this.state = 'UNANCHORED';
                 this.isUnanchored = true;
                 this.isAnchored = false;
+                this._dropStartElev = Math.max(0.0, Math.min(1.0, Number.isFinite(this.elevation) ? this.elevation : 1.0));
                 this.isDropping = true;
                 this.dropProgress = 0.0;
                 this.hasHitFloor = false;
@@ -748,6 +754,10 @@ class HarpoonProjectile extends Projectile {
                 this.vy = 0;
                 this.angularVel = 0;
                 if (!this.hasHitFloor) {
+                    if (!this.isDropping) {
+                        this._dropStartElev = Math.max(0.0, Math.min(1.0, Number.isFinite(this.elevation) ? this.elevation : 1.0));
+                        this.dropProgress = 0.0;
+                    }
                     this.isDropping = true;
                 }
             }
@@ -847,7 +857,10 @@ class HarpoonProjectile extends Projectile {
         // Dropping illusion & seabed floor contact silt FX
         if (this.isDropping) {
             this.dropProgress = Math.min(1.0, this.dropProgress + dt / 0.65);
-            this.elevation = 1.0 - Math.pow(this.dropProgress, 1.4);
+            const u = Math.pow(this.dropProgress, 1.2);
+            const rem = 1.0 - (u * u * (3.0 - 2.0 * u));
+            const startE = (typeof this._dropStartElev === 'number' && Number.isFinite(this._dropStartElev)) ? this._dropStartElev : 1.0;
+            this.elevation = Math.max(0.0, startE * rem);
             if (this.dropProgress >= 1.0 && !this.hasHitFloor) {
                 this.hasHitFloor = true;
                 this.elevation = 0.0;

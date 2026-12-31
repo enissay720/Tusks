@@ -672,7 +672,7 @@ function getDodgeballReticleState(camera, ballOrWhale, optViewWidth, optViewHeig
     const startY = tusk ? tusk.tipY : (shooter.y + Math.sin(shooter.angle) * (shooter.baseWidth || 28));
 
     const _advInp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
-    const _isAdvMode = Boolean(typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode() && _advInp);
+    const _isAdvMode = Boolean(_advInp);
     const _useAdvStickAim = Boolean(_isAdvMode && (_advInp.aimMag || 0) > 0.001);
     const _isAdvGamepad = Boolean(_isAdvMode && _advInp.activeDevice === 'gamepad' && _advInp.connected);
 

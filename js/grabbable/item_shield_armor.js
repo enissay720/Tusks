@@ -28,7 +28,6 @@
         SwordWeapon,
         AxeWeapon,
         TridentWeapon,
-        JavelinWeapon,
         MaceFlailWeapon
     } = _g;
 
@@ -50,9 +49,6 @@
         maxDurability: 500,
         aiMaxDurability: 500,
         raiseStaminaDrainPerSec: 6.0,   // slow stamina drain while raised
-        parryWindowSec: 0.12,           // 120 ms parry window on raise (only at 100% stamina)
-        parryGlowDurationSec: 1.0,      // 1.0 s yellow flashing glow on parry
-        parryReflectRatio: 0.80,        // 80% of incoming force reflected back to attacker
         bashDurationSec: 0.28,          // offensive shield bash duration
         bashMinStamina: 45.0,           // high stamina required to activate bash
         bashStaminaCost: 22.0,          // stamina spent when activating bash
@@ -105,8 +101,7 @@
     /**
      * Flipper-mounted Shield item (Milestone 6):
      * - Scales to 72% of the wielder's body length.
-     * - Stamina-backed blocking with 120 ms parry window (only if stamina is at 100% when raised).
-     * - 1.0 s yellow flashing glow cue on successful parry.
+     * - Stamina-backed blocking.
      * - Offensive-only Shield Bash that disarms enemy flippers and concusses on direct face hits.
      */
 
@@ -134,11 +129,6 @@
             this.mobilityMultiplier = SHIELD_CONFIG.mobilityMultiplier;
             this.swingTorque = SHIELD_CONFIG.swingTorque;
             this.raiseStaminaDrainPerSec = SHIELD_CONFIG.raiseStaminaDrainPerSec;
-            this.parryWindowSec = SHIELD_CONFIG.parryWindowSec;
-            this.parryGlowDuration = SHIELD_CONFIG.parryGlowDurationSec;
-            this.parryReflectRatio = SHIELD_CONFIG.parryReflectRatio;
-            this.parryTimer = 0.0;
-            this.parryGlowTimer = 0.0;
             this.isRaised = false;
             this._wasRaised = false;
             this.isBashing = false;
@@ -202,39 +192,14 @@
             return getShieldSegmentLine(this, outObj);
         }
 
-        onRaised(whale) {
-            const wasRaised = this._wasRaised;
+        onRaised() {
             this.isRaised = true;
             this._wasRaised = true;
-            if (!wasRaised && !this.isBashing && !this.isBroken && !this.isDead) {
-                const maxS = (whale && typeof whale.staminaMax === 'number' && whale.staminaMax > 0) ? whale.staminaMax : 200;
-                const curS = (whale && typeof whale.stamina === 'number') ? whale.stamina : maxS;
-                if (curS >= maxS - 0.01) {
-                    this.parryTimer = this.parryWindowSec;
-                } else {
-                    this.parryTimer = 0.0;
-                }
-            }
         }
 
         onLowered() {
             this.isRaised = false;
             this._wasRaised = false;
-            this.parryTimer = 0.0;
-        }
-
-        cancelParry() {
-            this.parryTimer = 0.0;
-        }
-
-        isParryActive() {
-            return Boolean(this.isRaised && !this.isBashing && !this.isBroken && !this.isDead && this.parryTimer > 0);
-        }
-
-        triggerParryGlow(duration) {
-            const dur = (typeof duration === 'number' && duration > 0) ? duration : SHIELD_CONFIG.parryGlowDurationSec;
-            this.parryGlowDuration = dur;
-            this.parryGlowTimer = Math.max(this.parryGlowTimer || 0, dur);
         }
 
         canStartBash(whale) {
@@ -248,7 +213,6 @@
         }
 
         startBash(whale) {
-            this.cancelParry();
             this.isBashing = true;
             this.bashTimer = SHIELD_CONFIG.bashDurationSec;
             for (let i = 0; i < this._bashHitRefs.length; i++) {
@@ -298,6 +262,9 @@
             this.isBroken = true;
             this.durability = 0;
             this._syncWearProfile();
+            if (typeof spawnShieldBreakDebris === 'function') {
+                spawnShieldBreakDebris(this);
+            }
             if (this.isBashing) this.endBash();
             this.onLowered();
             this._emitShatterSparks(16);
@@ -462,7 +429,6 @@
             this.onLowered();
             this.endBash();
             this._syncDurabilityForCarrier(null);
-            this.parryGlowTimer = 0.0;
             this._guardBlend = 0.0;
             this._hasPoseInit = false;
             this.handleExtension = 0.0;
@@ -557,9 +523,6 @@
 
         update(dt) {
             const safeDt = (typeof dt === 'number' && dt > 0) ? Math.min(0.05, dt) : 0.016;
-            if (this.parryGlowTimer > 0) {
-                this.parryGlowTimer = Math.max(0.0, this.parryGlowTimer - safeDt);
-            }
             if (this.bashTimer > 0) {
                 this.bashTimer = Math.max(0.0, this.bashTimer - safeDt);
                 if (this.bashTimer <= 0.0) this.isBashing = false;
@@ -583,16 +546,6 @@
                     this.isRaised = raisedNow;
                 }
                 const bashingNow = Boolean(this.isBashing || (c.isShieldBashing && (c.shieldBashTimer || 0) > 0));
-                if (bashingNow && this.parryTimer > 0) {
-                    this.cancelParry();
-                }
-                if (this.parryTimer > 0) {
-                    if (this.isRaised && !bashingNow) {
-                        this.parryTimer = Math.max(0.0, this.parryTimer - safeDt);
-                    } else {
-                        this.parryTimer = 0.0;
-                    }
-                }
 
                 this.syncScaleToWielder(c);
                 const bodyAng = this._computeBodyAngleAtFlipper(c);
@@ -734,6 +687,9 @@
             this._syncWearProfile();
             if (this.durability <= 0) {
                 this.isBroken = true;
+                if (typeof spawnArmorClumpBreakDebris === 'function') {
+                    spawnArmorClumpBreakDebris(this);
+                }
                 this._emitShatterSparks(12);
                 this.isDead = true;
                 if (typeof GameEvents !== 'undefined') {
@@ -811,8 +767,6 @@
 
     function spawnTrident(x, y) { return spawnGrabbableItem('trident', x, y); }
 
-    function spawnJavelin(x, y) { return spawnGrabbableItem('javelin', x, y); }
-
     registerGrabbableItemType({
         id: 'sword',
         label: 'Sword',
@@ -842,23 +796,15 @@
         label: 'Trident',
         category: 'trident',
         mass: WEAPON_ARCHETYPES.trident.mass,
-        description: 'Throwable grabbable projectile; high-force throw may penetrate armor',
+        description: 'Throwable grabbable projectile; velocity damage, armor pen, multi-pierce & stick',
         create: (x, y) => new TridentWeapon(x, y)
-    });
-    registerGrabbableItemType({
-        id: 'javelin',
-        label: 'Javelin',
-        category: 'javelin',
-        mass: WEAPON_ARCHETYPES.javelin.mass,
-        description: 'Throwable grabbable projectile; high-force throw may penetrate armor',
-        create: (x, y) => new JavelinWeapon(x, y)
     });
     registerGrabbableItemType({
         id: 'shield',
         label: 'Shield',
         category: 'shield',
         mass: SHIELD_CONFIG.mass,
-        description: '60% whale length, stamina-backed block, ink deflection, bash disarm & 120ms parry',
+        description: '60% whale length, stamina-backed block, ink deflection & bash disarm',
         create: (x, y) => new ShieldItem(x, y)
     });
     registerGrabbableItemType({
@@ -895,7 +841,6 @@
     root.spawnMace = spawnMace;
     root.spawnFlail = spawnFlail;
     root.spawnTrident = spawnTrident;
-    root.spawnJavelin = spawnJavelin;
 
     return {
         SHIELD_CONFIG,
@@ -909,7 +854,6 @@
         spawnAxe,
         spawnMace,
         spawnFlail,
-        spawnTrident,
-        spawnJavelin
+        spawnTrident
     };
 }));

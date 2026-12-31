@@ -175,52 +175,7 @@ function spawnBotAt(x, y, team = 0, isManual = false, forcedLevel = null, loadou
     return bot;
 }
 
-function spawnDodgeballBot(x, y, team = 1, loadoutOpts = null) {
-    const isTeam1 = (team === 1);
-    const names = isTeam1 ? FRIENDLY_NAMES : ENEMY_NAMES;
-    const name = names[Math.floor(Math.random() * names.length)];
-    const colors = isTeam1 ? FRIENDLY_BLUES : ENEMY_REDS;
-    const color = colors[Math.floor(Math.random() * colors.length)];
-
-    const bot = new Narwhal(false, x, y, name, 'DEFAULT', false, team);
-    bot.color = color;
-    bot.isDodgeballAI = true;
-    bot.aiRole = 'DODGEBALL';
-    bot.jerseyTeam = team;
-    bot.isManual = true;
-    bot.invulnTimer = advSpawnInvuln;
-
-    // Assign lowest unused jersey number 1..6 for this team
-    const used = new Set();
-    if (typeof entities !== 'undefined') {
-        for (let i = 0; i < entities.length; i++) {
-            const e = entities[i];
-            if (e && !e.isDead && (e.jerseyTeam === team || e.team === team) && e.jerseyNumber) {
-                used.add(e.jerseyNumber);
-            }
-        }
-    }
-    const startNum = isTeam1 ? 2 : 1;
-    for (let num = startNum; num <= 6; num++) {
-        if (!used.has(num)) {
-            bot.jerseyNumber = num;
-            break;
-        }
-    }
-    if (!bot.jerseyNumber) bot.jerseyNumber = 1 + Math.floor(Math.random() * 6);
-
-    const leftTeam = (typeof dodgeballLeftTeam !== 'undefined') ? dodgeballLeftTeam : 1;
-    bot.angle = (team === leftTeam) ? 0 : Math.PI;
-
-    bot.buildInitialSpine();
-    if (loadoutOpts) {
-        applyWhaleLoadout(bot, loadoutOpts);
-    }
-
-    entities.push(bot);
-    return bot;
-}
-if (typeof window !== 'undefined') window.spawnDodgeballBot = spawnDodgeballBot;
+// spawnDodgeballBot lives canonically in js/dodgeball/dodgeball_spawns.js.
 
 function spawnBot(team = 0) {
     let x, y;
@@ -298,7 +253,7 @@ function spawnZombieAtRandomSafe(level = 1) {
     return spawnZombieAt(x, y, false, level);
 }
 
-const ARENA_ARMAMENT_TYPES = ['sword', 'axe', 'mace', 'trident', 'javelin', 'shield', 'armor_clump'];
+const ARENA_ARMAMENT_TYPES = ['sword', 'axe', 'mace', 'trident', 'ruby_wand', 'shield', 'armor_clump'];
 
 function spawnArenaArmaments(totalCount = 16) {
     if (typeof currentMode !== 'undefined' && currentMode !== 'ARENA') return 0;

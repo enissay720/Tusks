@@ -223,6 +223,26 @@
             const head = piece.nodes[0] || piece;
             const dynShadows = (typeof dynamicShadowsEnabled === 'undefined' || dynamicShadowsEnabled);
 
+            if (piece.isEquipmentDebris) {
+                if (!cache.hasDrawnOnce && typeof drawEquipmentDebrisPixi === 'function') {
+                    drawEquipmentDebrisPixi(g, sg, piece);
+                    cache.hasDrawnOnce = true;
+                }
+                g.visible = true;
+                g.position.set(head.x, head.y);
+                g.rotation = piece.angle || 0;
+                g.scale.set(zScale);
+                g.alpha = pieceAlpha;
+                if (sg) {
+                    sg.visible = dynShadows;
+                    sg.position.set(head.x + shadOffX, head.y + shadOffY);
+                    sg.rotation = piece.angle || 0;
+                    sg.scale.set(shadZScale);
+                    sg.alpha = pieceShadAlpha;
+                }
+                return;
+            }
+
             if (piece.isMineralFragment) {
                 if (!cache.hasDrawnOnce) {
                     const r = head.radius || 10;
@@ -251,6 +271,92 @@
                         sg.closePath();
                         sg.endFill();
                     }
+                    cache.hasDrawnOnce = true;
+                }
+                g.visible = true;
+                g.position.set(head.x, head.y);
+                g.rotation = piece.angle || 0;
+                g.scale.set(zScale);
+                g.alpha = pieceAlpha;
+                if (sg) {
+                    sg.visible = dynShadows;
+                    sg.position.set(head.x + shadOffX, head.y + shadOffY);
+                    sg.rotation = piece.angle || 0;
+                    sg.scale.set(shadZScale);
+                    sg.alpha = pieceShadAlpha;
+                }
+                return;
+            }
+
+            if (piece.isFlipperRagdoll) {
+                if (!cache.hasDrawnOnce) {
+                    const fLen = piece.flipperLen || 32;
+                    const fW = piece.flipperWidth || 12;
+                    const curveSign = (piece.flipperSide === 'left') ? -1 : 1;
+                    const isRobo = Boolean(piece.isRobo);
+                    const isZombie = Boolean(piece.isZombie);
+                    const fillCol = isRobo ? 0x64748b : (isZombie ? 0x166534 : hexToNumber(piece.color, 0x3b82f6));
+                    const rimCol = isRobo ? 0x1e293b : (isZombie ? 0x052e16 : 0x0f172a);
+                    const drawBlade = (target, isShad) => {
+                        target.clear();
+                        target.lineStyle(isShad ? 0 : 1.45, rimCol, 1.0);
+                        target.beginFill(isShad ? 0x0f172a : fillCol, 1.0);
+                        // Swept pectoral hydrofoil blade (origin = severed socket end, tip at +fLen)
+                        target.moveTo(-fLen * 0.12, -fW * 0.44);
+                        target.quadraticCurveTo(fLen * 0.28, -fW * (0.72 + curveSign * 0.12), fLen * 0.86, curveSign * fW * 0.18);
+                        target.quadraticCurveTo(fLen * 0.96, curveSign * fW * 0.34, fLen * 0.80, curveSign * fW * 0.42);
+                        target.quadraticCurveTo(fLen * 0.26, fW * (0.64 - curveSign * 0.10), -fLen * 0.12, fW * 0.44);
+                        target.closePath();
+                        target.endFill();
+
+                        if (!isShad) {
+                            // Subtle dorsal highlight or mechanical panel seam
+                            if (isRobo) {
+                                target.lineStyle(1.0, 0x334155, 0.85);
+                                target.moveTo(fLen * 0.12, -fW * 0.38);
+                                target.lineTo(fLen * 0.18, fW * 0.34);
+                                target.moveTo(fLen * 0.42, -fW * 0.28);
+                                target.lineTo(fLen * 0.46, fW * 0.24);
+                                target.lineStyle(0);
+                                target.beginFill(0x94a3b8, 0.45);
+                                target.drawEllipse(fLen * 0.28, -fW * 0.16, fLen * 0.20, fW * 0.14);
+                                target.endFill();
+                            } else {
+                                target.lineStyle(0);
+                                target.beginFill(0xffffff, isZombie ? 0.08 : 0.16);
+                                target.drawEllipse(fLen * 0.30, -curveSign * fW * 0.14, fLen * 0.28, fW * 0.16);
+                                target.endFill();
+                            }
+
+                            // Sheared cut-stump cross-section at socket end (-fLen * 0.12)
+                            const cx = -fLen * 0.12;
+                            if (isRobo) {
+                                target.lineStyle(0);
+                                target.beginFill(0x18181b, 1.0);
+                                target.drawEllipse(cx, 0, Math.max(2.6, fW * 0.26), fW * 0.44);
+                                target.endFill();
+                                target.lineStyle(1.4, 0xef4444, 0.95);
+                                target.moveTo(cx, -fW * 0.18);
+                                target.lineTo(cx - 5.2, -fW * 0.28);
+                                target.lineStyle(1.3, 0x38bdf8, 0.95);
+                                target.moveTo(cx, fW * 0.18);
+                                target.lineTo(cx - 4.4, fW * 0.26);
+                            } else {
+                                target.lineStyle(0);
+                                target.beginFill(isZombie ? 0x450a0a : 0x7f1d1d, 1.0);
+                                target.drawEllipse(cx, 0, Math.max(2.8, fW * 0.28), fW * 0.44);
+                                target.endFill();
+                                target.beginFill(0xb91c1c, 0.95);
+                                target.drawEllipse(cx, 0, Math.max(1.8, fW * 0.18), fW * 0.28);
+                                target.endFill();
+                                target.beginFill(isZombie ? 0xd6d3d1 : 0xf1f5f9, 1.0);
+                                target.drawCircle(cx - 1.2, 0, Math.max(1.8, fW * 0.19));
+                                target.endFill();
+                            }
+                        }
+                    };
+                    drawBlade(g, false);
+                    if (sg) drawBlade(sg, true);
                     cache.hasDrawnOnce = true;
                 }
                 g.visible = true;
@@ -414,7 +520,7 @@
         }
 
         _drawHeadHud(piece, headX, headY) {
-            if (!this.hudGraphics || !piece.hasHead || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isSquidRagdoll || piece.isMineralFragment || piece.hasBurstIntoOrbs) return;
+            if (!this.hudGraphics || !piece.hasHead || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isSquidRagdoll || piece.isMineralFragment || piece.isEquipmentDebris || piece.hasBurstIntoOrbs) return;
             if (!piece.maxCharges || piece.maxCharges <= 0) return;
             const hg = this.hudGraphics;
             if (piece.isRobo) {
@@ -568,7 +674,7 @@
                 const pieceShadAlpha = sinkT.pieceShadAlpha;
                 const shadZScale = sinkT.shadZScale;
 
-                const isSimplePiece = Boolean(piece.isMineralFragment || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isSquidRagdoll);
+                const isSimplePiece = Boolean(piece.isMineralFragment || piece.isEquipmentDebris || piece.isFlipperRagdoll || piece.isFishRagdoll || piece.isCrabRagdoll || piece.isSquidRagdoll);
                 let targetDisplay = null;
 
                 if (isSimplePiece) {
@@ -757,9 +863,9 @@
             }
 
             if (piece.hasFins && !piece.isMothership && piece.nodes.length >= 2 && (typeof finsEnabled === 'undefined' || finsEnabled)) {
-                const finNodeIdx = Math.min(piece.nodes.length - 1, Math.max(0, piece.finNodeIndex !== undefined ? piece.finNodeIndex : (piece.hasHead ? 2 : 1)));
-                if (typeof drawNarwhalPectoralFins === 'function') {
-                    drawNarwhalPectoralFins(ctx, this._tempShadowNodes, piece.nodes[0].angle !== undefined ? piece.nodes[0].angle : piece.angle, piece.baseWidth, pieceShadColor, 1.48, 1.48, { isShadow: true, nodeIndex: finNodeIdx });
+                const rawFinIdx = piece.finNodeIndex !== undefined ? piece.finNodeIndex : (piece.hasHead ? ((typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2) : 1);
+                if (rawFinIdx >= 0 && rawFinIdx < piece.nodes.length && typeof drawNarwhalPectoralFins === 'function') {
+                    drawNarwhalPectoralFins(ctx, this._tempShadowNodes, piece.nodes[0].angle !== undefined ? piece.nodes[0].angle : piece.angle, piece.baseWidth, pieceShadColor, 1.48, 1.48, { isShadow: true, nodeIndex: rawFinIdx });
                 }
             }
 

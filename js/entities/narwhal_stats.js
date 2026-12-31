@@ -144,6 +144,73 @@ Narwhal.prototype.severFlipper = function(side) {
         ball.vy = (this.vy || 0) * 0.5;
         ball.hasTouchedGround = true;
     }
+    if (!wasSevered && !this.isMothership && typeof ragdollPieces !== 'undefined' && Array.isArray(ragdollPieces) && typeof SeveredPart === 'function') {
+        const sizeMulti = (typeof finSizeMultiplier !== 'undefined') ? finSizeMultiplier : 1.0;
+        const baseW = this.baseWidth || 28;
+        const finLen = Math.max(18, baseW * 1.15 * sizeMulti);
+        const finW = Math.max(8, baseW * 0.44 * sizeMulti);
+        const sideSign = (key === 'left') ? -1 : 1;
+        let sockX = this.x || 0;
+        let sockY = this.y || 0;
+        let finAng = (this.angle || 0) + sideSign * 1.65;
+        if (typeof getWhaleFlipperWorldPos === 'function') {
+            const fp = getWhaleFlipperWorldPos(this, key, { x: 0, y: 0, sockX: 0, sockY: 0, angle: 0 });
+            if (fp) {
+                sockX = (typeof fp.sockX === 'number' && Number.isFinite(fp.sockX)) ? fp.sockX : fp.x;
+                sockY = (typeof fp.sockY === 'number' && Number.isFinite(fp.sockY)) ? fp.sockY : fp.y;
+                if (typeof fp.angle === 'number' && Number.isFinite(fp.angle)) finAng = fp.angle;
+            }
+        } else if (this.nodes && this.nodes.length > 0) {
+            const fIdx = Math.min(this.nodes.length - 1, (typeof finSegmentIndex !== 'undefined') ? finSegmentIndex : 2);
+            const fn = this.nodes[fIdx];
+            sockX = fn.x;
+            sockY = fn.y;
+        }
+        const ejectSpd = 95 + Math.random() * 55;
+        const vx = (this.vx || 0) + Math.cos(finAng) * ejectSpd;
+        const vy = (this.vy || 0) + Math.sin(finAng) * ejectSpd;
+        const node = {
+            x: sockX + Math.cos(finAng) * (finLen * 0.25),
+            y: sockY + Math.sin(finAng) * (finLen * 0.25),
+            radius: Math.max(6, finW * 0.72),
+            vx,
+            vy
+        };
+        const spin = sideSign * (2.6 + Math.random() * 2.2);
+        const flipPart = new SeveredPart(
+            [node],
+            this.color || '#3b82f6',
+            { x: vx, y: vy },
+            spin,
+            false,
+            false,
+            0,
+            baseW,
+            Boolean(this.isRobo),
+            false,
+            '',
+            10.9,
+            Boolean(this.isPlayer),
+            null,
+            { isZombie: Boolean(this.isZombie), hasTusk: false, isFlipperRagdoll: true },
+            false,
+            false
+        );
+        flipPart.isFlipperRagdoll = true;
+        flipPart.flipperSide = key;
+        flipPart.flipperLen = finLen;
+        flipPart.flipperWidth = finW;
+        flipPart.x = node.x;
+        flipPart.y = node.y;
+        flipPart.angle = finAng;
+        flipPart.angularVel = spin;
+        flipPart.ownerWhale = this;
+        flipPart.team = this.team || 0;
+        if (typeof bloodDurationSetting !== 'undefined') {
+            flipPart.bleedTimer = Math.max(0.5, bloodDurationSetting * 0.65);
+        }
+        ragdollPieces.push(flipPart);
+    }
     if (!wasSevered && typeof this.triggerReflexBlink === 'function') {
         this.triggerReflexBlink(0.28);
     }
@@ -384,6 +451,9 @@ Narwhal.prototype.applySegmentArmorDamage = function(index, amount, breakMult = 
             slot.inkSlot.dissolveTimer = 0;
         }
         const nd = (this.nodes && this.nodes[index]) ? this.nodes[index] : this;
+        if (typeof spawnWornArmorBreakDebris === 'function') {
+            spawnWornArmorBreakDebris(nd.x, nd.y, this.vx || 0, this.vy || 0, nd.angle !== undefined ? nd.angle : (this.angle || 0), nd.radius || (this.baseWidth ? this.baseWidth * 0.5 : 15), index === 0 ? 'helmet' : 'segment');
+        }
         this._spawnArmorShatterSparks(nd.x, nd.y, 10);
         if (typeof sfx !== 'undefined' && sfx && typeof sfx.playMetalRipAt === 'function') {
             sfx.playMetalRipAt(nd.x, nd.y);
@@ -414,9 +484,6 @@ Narwhal.prototype.applyFlipperArmorDamage = function(side, amount, breakMult = 1
     if (shattered) {
         slot.hp = 0;
         slot.wearRatio = 1;
-        if (index === 0) {
-            this._tuskCacheValid = false;
-        }
         if (slot.inkSlot) {
             slot.inkSlot.active = false;
             slot.inkSlot.holdTimer = 0;
@@ -426,6 +493,9 @@ Narwhal.prototype.applyFlipperArmorDamage = function(side, amount, breakMult = 1
         if (typeof getWhaleFlipperWorldPos === 'function') {
             const fp = getWhaleFlipperWorldPos(this, key);
             if (fp) { fxX = fp.x; fxY = fp.y; }
+        }
+        if (typeof spawnWornArmorBreakDebris === 'function') {
+            spawnWornArmorBreakDebris(fxX, fxY, this.vx || 0, this.vy || 0, this.angle || 0, Math.max(10, (this.baseWidth || 26) * 0.45), 'flipper');
         }
         this._spawnArmorShatterSparks(fxX, fxY, 8);
         if (typeof GameEvents !== 'undefined') {

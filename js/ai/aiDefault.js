@@ -9,6 +9,18 @@ var AIDefault = {
     // Zero-allocation scratch objects for approach angle scoring & movement vectors
     _angleScoreScratch: { angle: 0, score: 0, moveX: 1, moveY: 0, alignDot: 1 },
     _angleOffsets: [0, 0.785398, -0.785398, 1.570796, -1.570796, 2.356194, -2.356194, Math.PI],
+    _validTargetsScratch: [],
+    _cmpOriginX: 0,
+    _cmpOriginY: 0,
+    _cmpDistSqToOrigin: function(a, b) {
+        var bx = AIDefault._cmpOriginX;
+        var by = AIDefault._cmpOriginY;
+        var dax = a.x - bx;
+        var day = a.y - by;
+        var dbx = b.x - bx;
+        var dby = b.y - by;
+        return (dax * dax + day * day) - (dbx * dbx + dby * dby);
+    },
     _aiEquipScratch: {
         leftWep: null,
         rightWep: null,
@@ -363,8 +375,9 @@ var AIDefault = {
             if (b1) result.push(b1);
             if (b2) result.push(b2);
         } else {
-            // General fallback for arbitrary maxCount
-            var valid = [];
+            // General fallback for arbitrary maxCount (zero-allocation scratch buffer + static comparator)
+            var valid = this._validTargetsScratch;
+            valid.length = 0;
             for (var j = 0; j < list.length; j++) {
                 var cand = list[j];
                 if (!cand || cand === bot || cand.isDead || cand.invulnTimer > 0) continue;
@@ -375,18 +388,15 @@ var AIDefault = {
                 valid.push(cand);
             }
             if (valid.length > maxCount) {
-                valid.sort(function(a, b) {
-                    var dax = a.x - bx;
-                    var day = a.y - by;
-                    var dbx = b.x - bx;
-                    var dby = b.y - by;
-                    return (dax * dax + day * day) - (dbx * dbx + dby * dby);
-                });
+                AIDefault._cmpOriginX = bx;
+                AIDefault._cmpOriginY = by;
+                valid.sort(AIDefault._cmpDistSqToOrigin);
                 valid.length = maxCount;
             }
             for (var k = 0; k < valid.length; k++) {
                 result.push(valid[k]);
             }
+            valid.length = 0;
         }
 
         if (bot) {
@@ -1648,7 +1658,7 @@ var AIDefault = {
         var rIt = rightSevered ? null : (bot.rightFlipperItem || null);
 
         var isThrown = function(it) {
-            return Boolean(it && !it.isDead && !it.isBroken && (it.isThrownWeapon || it.isTrident || it.isJavelin || it.category === 'trident' || it.category === 'javelin'));
+            return Boolean(it && !it.isDead && !it.isBroken && (it.isThrownWeapon || it.isTrident || it.category === 'trident'));
         };
         var isMelee = function(it) {
             return Boolean(it && !it.isDead && !it.isBroken && (it.isWeapon || it.category === 'weapon') && !isThrown(it));
@@ -1708,7 +1718,7 @@ var AIDefault = {
     },
 
     /**
-     * Zero-allocation incoming threat detector for shield blocking/parrying.
+     * Zero-allocation incoming threat detector for shield blocking.
      * Detects enemy lunging tusks, swinging active weapons, and incoming thrown projectiles/harpoons.
      */
     detectIncomingEquipmentThreat: function(bot, target, isInkBlind) {
@@ -1791,7 +1801,7 @@ var AIDefault = {
             }
         }
 
-        // 2. Scan incoming thrown projectiles (tridents, javelins, etc.)
+        // 2. Scan incoming thrown projectiles (tridents, etc.)
         var itemPool = (typeof grabbableItems !== 'undefined' && grabbableItems) ? grabbableItems : null;
         if (itemPool) {
             var projRange = 460;
@@ -1993,7 +2003,7 @@ var AIDefault = {
         var perpX = -dirY * bot._aiSparSide;
         var perpY = dirX * bot._aiSparSide;
 
-        // 1. Thrown weapon logic (Trident / Javelin) when no melee weapon is active in close range
+        // 1. Thrown weapon logic (Trident) when no melee weapon is active in close range
         var meleeReach = info.hasMelee ? Math.max(58, info.primaryWep.worldLength || info.primaryWep.baseWorldLength || 76) : 0;
         var wantsThrownNow = Boolean(info.hasThrown && (!info.hasMelee || d > meleeReach * 1.95));
         if (wantsThrownNow) {

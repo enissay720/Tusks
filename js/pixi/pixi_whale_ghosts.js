@@ -11,12 +11,8 @@
         if (typeof hexStr === 'string' && hexStr.charCodeAt(0) === 35 && hexStr.length === 7) return parseInt(hexStr.substring(1), 16);
         return defaultHex;
     };
-    function _normalizeAngle(a) {
-        if (typeof normalizeAngle === 'function') return normalizeAngle(a);
-        while (a > Math.PI) a -= Math.PI * 2;
-        while (a < -Math.PI) a += Math.PI * 2;
-        return a;
-    }
+    const _pu = root.PixiUtils || (typeof require === 'function' ? require('./pixi_utils') : null);
+    const _normalizeAngle = _pu.normalizeAngle;
     function attach(Cls) {
         class _GhostExt {
         /**

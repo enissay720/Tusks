@@ -45,6 +45,45 @@
         return [r, g, b];
     }
 
+    function hexNumToRgbNormalizedInto(hexNum, out) {
+        out[0] = ((hexNum >> 16) & 255) / 255;
+        out[1] = ((hexNum >> 8) & 255) / 255;
+        out[2] = (hexNum & 255) / 255;
+    }
+
+    function adjustHexColor(hexNum, factor) {
+        const r = Math.min(255, Math.max(0, Math.round(((hexNum >> 16) & 0xff) * factor)));
+        const g = Math.min(255, Math.max(0, Math.round(((hexNum >> 8) & 0xff) * factor)));
+        const b = Math.min(255, Math.max(0, Math.round((hexNum & 0xff) * factor)));
+        return (r << 16) | (g << 8) | b;
+    }
+
+    function mixHexColor(aHex, bHex, t) {
+        const ar = (aHex >> 16) & 0xff, ag = (aHex >> 8) & 0xff, ab = aHex & 0xff;
+        const br = (bHex >> 16) & 0xff, bg = (bHex >> 8) & 0xff, bb = bHex & 0xff;
+        const r = Math.min(255, Math.max(0, Math.round(ar + (br - ar) * t)));
+        const g = Math.min(255, Math.max(0, Math.round(ag + (bg - ag) * t)));
+        const b = Math.min(255, Math.max(0, Math.round(ab + (bb - ab) * t)));
+        return (r << 16) | (g << 8) | b;
+    }
+
+    function normalizeAngle(a) {
+        while (a > Math.PI) a -= Math.PI * 2;
+        while (a < -Math.PI) a += Math.PI * 2;
+        return a;
+    }
+
+    function catmullRom(p0, p1, p2, p3, u) {
+        const u2 = u * u;
+        const u3 = u2 * u;
+        return 0.5 * (
+            (2 * p1) +
+            (-p0 + p2) * u +
+            (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
+            (-p0 + 3 * p1 - 3 * p2 + p3) * u3
+        );
+    }
+
     let _activeRenderer = null;
     let _whiteFallbackTex = null;
 
@@ -276,6 +315,11 @@
     return {
         hexToNumber,
         hexToRgbNormalized,
+        hexNumToRgbNormalizedInto,
+        adjustHexColor,
+        mixHexColor,
+        normalizeAngle,
+        catmullRom,
         setRenderer,
         getRenderer,
         getFallbackWhiteTexture,

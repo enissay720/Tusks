@@ -766,7 +766,7 @@
                     continue;
                 }
 
-                const isSquidInvuln = (squid.invulnTimer > 0) || Boolean(squid.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen())));
+                const isSquidInvuln = (squid.invulnTimer > 0) || Boolean(squid.isPlayer && ((typeof cheatInvincible !== 'undefined' && cheatInvincible) || (typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)));
                 if (squid.hitGraceTimer > 0 || isSquidInvuln) {
                     if (typeof sfx !== 'undefined' && sfx && typeof sfx.playProtectionDeflectAt === 'function') {
                         sfx.playProtectionDeflectAt(tusk.tipX, tusk.tipY);

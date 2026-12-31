@@ -87,6 +87,7 @@
             this.hasRecessedProng = true;
 
             if (!this.isArmed) {
+                if (typeof this.beginFall === 'function') this.beginFall();
                 this.isArmed = true;
                 this.state = 'armed';
                 this.fuseTimer = this.fuseDuration;
@@ -418,6 +419,7 @@
 
             if (spd <= ITEM_STOP_SPEED && !this.hasRecessedProng) {
                 const groundDepth = (typeof FLOOR_DEPTH_GROUND !== 'undefined') ? FLOOR_DEPTH_GROUND : 40;
+                if (typeof this.beginFall === 'function') this.beginFall();
                 this.vx = 0;
                 this.vy = 0;
                 this.state = 'idle_world';
@@ -461,7 +463,11 @@
                 }
 
                 this.targetFloorDepth = groundDepth;
-                this._stepFloorDepth(safeDt, ITEM_DEPTH_SINK_RATE);
+                if (this._fallActive && typeof this._stepFall === 'function') {
+                    this._stepFall(safeDt);
+                } else {
+                    this._stepFloorDepth(safeDt, ITEM_DEPTH_SINK_RATE);
+                }
                 this._updateSiltFX(safeDt);
                 this.fuseTimer = Math.max(0.0, this.fuseTimer - safeDt);
                 const progress = 1.0 - (this.fuseTimer / Math.max(0.001, this.fuseDuration));

@@ -575,7 +575,7 @@ function resolveObstacleCollisions(alive, count) {
                             continue;
                         }
                         if (w.isFlail || typeof getWeaponSegmentLine !== 'function') continue;
-                        if (!w.isWeapon && w.category !== 'weapon' && w.category !== 'trident' && w.category !== 'javelin') continue;
+                        if (!w.isWeapon && w.category !== 'weapon' && w.category !== 'trident') continue;
                         if (_resolveWeaponVsStaticSolid(ent, w, obs, obsExt)) {
                             hitObstacle = true;
                         }
@@ -640,7 +640,7 @@ function resolveMineralDepositCollisions(alive, count) {
                             continue;
                         }
                         if (w.isFlail || typeof getWeaponSegmentLine !== 'function') continue;
-                        if (!w.isWeapon && w.category !== 'weapon' && w.category !== 'trident' && w.category !== 'javelin') continue;
+                        if (!w.isWeapon && w.category !== 'weapon' && w.category !== 'trident') continue;
                         _resolveWeaponVsStaticSolid(ent, w, dep, depR);
                     }
                 }

@@ -24,7 +24,6 @@
     }
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
-    function _sqFallbackNormAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
     // Natural squid species-inspired coloration palettes
     const SQUID_PALETTES = [
@@ -1924,7 +1923,7 @@
 
             const sock = this.prepareInkSiphonTransform();
             let baseAng = (opts && typeof opts.angle === 'number') ? opts.angle : sock.angle;
-            if ((!opts || typeof opts.angle !== 'number') && this.isPlayer && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode()) {
+            if ((!opts || typeof opts.angle !== 'number') && this.isPlayer) {
                 const inp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
                 if (inp && (inp.aimMag || 0) > 0.001 && Number.isFinite(inp.aimAngle)) {
                     baseAng = inp.aimAngle;
@@ -2369,7 +2368,7 @@
             const isLocomoting = Boolean(this.isPlayer || this.locomotionEnabled || this.isBoosting || this.isReorienting);
             const isBoostJetting = Boolean(this.isBoosting && !this.isReorienting);
             const sideSign = limb.mountAngle < -0.05 ? -1 : (limb.mountAngle > 0.05 ? 1 : 0);
-            const normAngle = (typeof normalizeAngle === 'function') ? normalizeAngle : _sqFallbackNormAngle;
+            const normAngle = normalizeAngle;
 
             let dynamicMountOff = 0;
             let dynamicCurlOff = 0;
@@ -2788,7 +2787,7 @@
             }
 
             const _sqInp = (this.isPlayer && typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
-            const _sqAdvMode = Boolean(this.isPlayer && _sqInp && typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
+            const _sqAdvMode = Boolean(this.isPlayer && _sqInp);
 
             let cursorAngle = (this.hasAI && !this.isPlayer && typeof this.aiMoveAngle === 'number') ? this.aiMoveAngle : this.targetAngle;
             if (_sqAdvMode) {

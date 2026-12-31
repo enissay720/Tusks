@@ -670,10 +670,6 @@
             }
         }
 
-        const isAdvMode = (typeof MovementSystem !== 'undefined' && MovementSystem && typeof MovementSystem.isAdvancedControlMode === 'function')
-            ? MovementSystem.isAdvancedControlMode()
-            : (typeof controlMode !== 'undefined' && controlMode === 'advanced');
-
         if (InputState.activeDevice === 'gamepad' && pad) {
             InputState.moveX = _lsScratch.x;
             InputState.moveY = _lsScratch.y;
@@ -696,48 +692,36 @@
             _smoothKeyY = 0;
             _smoothKeyMag = 0;
         } else {
-            if (isAdvMode) {
-                const smoothRate = (typeof wasdSmoothRate !== 'undefined') ? _cfgNum(wasdSmoothRate, WASD_SMOOTH_RATE, 1) : WASD_SMOOTH_RATE;
-                const alpha = (dt > 0) ? (1 - Math.exp(-smoothRate * dt)) : 1.0;
-                if (hasKbmMove) {
-                    const targetAngle = Math.atan2(kbmMoveY, kbmMoveX);
-                    if (_smoothKeyMag <= WASD_SNAP_EPS) {
-                        _smoothKeyAngle = targetAngle;
-                        _smoothKeyMag = 1.0;
-                    } else {
-                        _smoothKeyAngle = _lerpAngleShortest(_smoothKeyAngle, targetAngle, alpha);
-                        _smoothKeyMag += (1.0 - _smoothKeyMag) * alpha;
-                        if (_smoothKeyMag > 0.9999) _smoothKeyMag = 1.0;
-                    }
+            const smoothRate = (typeof wasdSmoothRate !== 'undefined') ? _cfgNum(wasdSmoothRate, WASD_SMOOTH_RATE, 1) : WASD_SMOOTH_RATE;
+            const alpha = (dt > 0) ? (1 - Math.exp(-smoothRate * dt)) : 1.0;
+            if (hasKbmMove) {
+                const targetAngle = Math.atan2(kbmMoveY, kbmMoveX);
+                if (_smoothKeyMag <= WASD_SNAP_EPS) {
+                    _smoothKeyAngle = targetAngle;
+                    _smoothKeyMag = 1.0;
+                } else {
+                    _smoothKeyAngle = _lerpAngleShortest(_smoothKeyAngle, targetAngle, alpha);
+                    _smoothKeyMag += (1.0 - _smoothKeyMag) * alpha;
+                    if (_smoothKeyMag > 0.9999) _smoothKeyMag = 1.0;
+                }
+                _smoothKeyX = Math.cos(_smoothKeyAngle) * _smoothKeyMag;
+                _smoothKeyY = Math.sin(_smoothKeyAngle) * _smoothKeyMag;
+            } else {
+                _smoothKeyMag *= (1 - alpha);
+                if (_smoothKeyMag < WASD_SNAP_EPS) {
+                    _smoothKeyMag = 0;
+                    _smoothKeyX = 0;
+                    _smoothKeyY = 0;
+                } else {
                     _smoothKeyX = Math.cos(_smoothKeyAngle) * _smoothKeyMag;
                     _smoothKeyY = Math.sin(_smoothKeyAngle) * _smoothKeyMag;
-                } else {
-                    _smoothKeyMag *= (1 - alpha);
-                    if (_smoothKeyMag < WASD_SNAP_EPS) {
-                        _smoothKeyMag = 0;
-                        _smoothKeyX = 0;
-                        _smoothKeyY = 0;
-                    } else {
-                        _smoothKeyX = Math.cos(_smoothKeyAngle) * _smoothKeyMag;
-                        _smoothKeyY = Math.sin(_smoothKeyAngle) * _smoothKeyMag;
-                    }
                 }
-                InputState.moveX = _smoothKeyX;
-                InputState.moveY = _smoothKeyY;
-                InputState.moveMag = _smoothKeyMag;
-                if (_smoothKeyMag > 0) {
-                    InputState.moveAngle = Math.atan2(_smoothKeyY, _smoothKeyX);
-                }
-            } else if (hasKbmMove) {
-                const len = Math.hypot(kbmMoveX, kbmMoveY);
-                InputState.moveX = kbmMoveX / len;
-                InputState.moveY = kbmMoveY / len;
-                InputState.moveMag = 1;
-                InputState.moveAngle = Math.atan2(InputState.moveY, InputState.moveX);
-            } else {
-                InputState.moveX = 0;
-                InputState.moveY = 0;
-                InputState.moveMag = 0;
+            }
+            InputState.moveX = _smoothKeyX;
+            InputState.moveY = _smoothKeyY;
+            InputState.moveMag = _smoothKeyMag;
+            if (_smoothKeyMag > 0) {
+                InputState.moveAngle = Math.atan2(_smoothKeyY, _smoothKeyX);
             }
 
             // Mouse aim fallback is resolved against entity world position by consumers when aimMag === 0
@@ -849,7 +833,7 @@
         const hasPlayer = Boolean(typeof player !== 'undefined' && player && player.isPlayer && !player.isDead);
         const _heldIsWeaponOnly = Boolean(hasPlayer && !player.heldDodgeball && (
             (player.heldWeapon && !player.heldWeapon.isDead && !player.heldWeapon.isBroken)
-            || (player.heldItem && (player.heldItem.isWeapon || player.heldItem.category === 'weapon' || player.heldItem.category === 'trident' || player.heldItem.category === 'javelin'))
+            || (player.heldItem && (player.heldItem.isWeapon || player.heldItem.category === 'weapon' || player.heldItem.category === 'trident'))
         ));
         const holdingDodgeball = Boolean(hasPlayer && (player.heldDodgeball || (player.heldItem && !_heldIsWeaponOnly)));
         if (holdingDodgeball) {

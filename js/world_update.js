@@ -34,6 +34,9 @@ function updateWorldParticlesAndEntities(dt) {
     if (typeof updateGrabbableItems === 'function') {
         updateGrabbableItems(dt);
     }
+    if (typeof updateRubyWandSystem === 'function') {
+        updateRubyWandSystem(dt);
+    }
 
     // 2. Sparks & Particles Compaction (with Pool Recycling)
     let pWrite = 0;

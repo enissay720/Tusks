@@ -2265,7 +2265,6 @@
             res.cursorSplitSpread = 0;
             res.cursorSplitCloseProgress = 0;
 
-            const isAdv = (typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode());
             const inp = (typeof InputManager !== 'undefined' && InputManager) ? InputManager.state : null;
             const p = (typeof player !== 'undefined' && player) ? player : null;
             const isBlocked = (typeof isSettingsOpen === 'function' && isSettingsOpen())
@@ -2273,7 +2272,7 @@
                 || (typeof isGameOver !== 'undefined' && isGameOver);
             const isCustomMouseBlocked = isBlocked || this._isAnyUiOverlayOpen();
 
-            if (!isAdv || !inp || !p || !p.isPlayer || p.isDead || isBlocked) {
+            if (!inp || !p || !p.isPlayer || p.isDead || isBlocked) {
                 this._ctrlCursorAlpha = 0;
                 this._ctrlArrowAlpha = 0;
                 this._ctrlCursorDarkenTimer = 0;

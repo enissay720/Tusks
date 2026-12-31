@@ -7,15 +7,15 @@
 
 (function (root, factory) {
     if (typeof define === 'function' && define.amd) {
-        define(['./pixi_utils', './pixi_ragdoll_manager', './pixi_graphics_adapter', './pixi_whale_mesh_renderer'], factory);
+        define(['./pixi_utils', './pixi_ragdoll_manager', './pixi_whale_mesh_renderer'], factory);
     } else if (typeof module === 'object' && module.exports) {
         let meshRenderer = null;
         try { meshRenderer = require('./pixi_whale_mesh_renderer'); } catch (e) {}
-        module.exports = factory(require('./pixi_utils'), require('./pixi_ragdoll_manager'), require('./pixi_graphics_adapter'), meshRenderer);
+        module.exports = factory(require('./pixi_utils'), require('./pixi_ragdoll_manager'), meshRenderer);
     } else {
-        root.PixiEntityManager = factory(root.PixiUtils, root.PixiRagdollManager, root.PixiGraphicsAdapter, root.PixiWhaleMeshRenderer);
+        root.PixiEntityManager = factory(root.PixiUtils, root.PixiRagdollManager, root.PixiWhaleMeshRenderer);
     }
-}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PixiRagdollManager, PixiGraphicsAdapter, PixiWhaleMeshRenderer) {
+}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PixiRagdollManager, PixiWhaleMeshRenderer) {
     const hexToNumber = (PixiUtils && PixiUtils.hexToNumber) ? PixiUtils.hexToNumber : function (hexStr, defaultHex = 0xffffff) {
         if (!hexStr) return defaultHex;
         if (typeof hexStr === 'number') return hexStr;
@@ -293,7 +293,6 @@
             this.ragdollManager = RagdollClass ? new RagdollClass(ragdollLayer, shadowLayer, dpr, this.meshRenderer) : null;
             this.nativeMeshWhalesRendered = 0;
             this.canvasCropWhalesRendered = 0;
-            this.PixiGraphicsAdapter = PixiGraphicsAdapter || (typeof root !== 'undefined' && root.PixiGraphicsAdapter) || (typeof window !== 'undefined' && window.PixiGraphicsAdapter);
 
             this.hudGraphics = null;
             this._ownedHudGraphics = null;
@@ -822,7 +821,7 @@
                         if (ent.isPlayer && typeof invisibleToNpcEnabled !== 'undefined' && invisibleToNpcEnabled) {
                             sqAlpha *= (typeof invisibleToNpcAlpha !== 'undefined' ? invisibleToNpcAlpha : 0.50);
                         }
-                        const isMenuInvuln = Boolean(ent.isPlayer && typeof isSettingsOpen === 'function' && isSettingsOpen());
+                        const isMenuInvuln = Boolean(ent.isPlayer && ((typeof isSettingsOpen === 'function' && isSettingsOpen()) || (typeof isPlacementMode !== 'undefined' && isPlacementMode)));
                         const isInvulnFlash = ((ent.invulnTimer > 0) || (ent.isPlayer && typeof cheatInvincible !== 'undefined' && cheatInvincible) || isMenuInvuln || (ent.hitGraceTimer > 0)) && flash333i;
                         if (isInvulnFlash) sqAlpha *= 0.55;
                         SquidRendererCls.drawSquidEntity(cache.squidGraphics, ent, total3DScale, finalShadX, finalShadY, shadAlpha, sqAlpha);
@@ -914,545 +913,7 @@
                 }
 
                 // 3. Foreground HUD Elements (Fuel Tank / Ink Tank, Dodgeball Force Bar & Hollow Conduit, Health Bars, Stars) - Zero Floor Shadow
-                if (this.hudGraphics || useHudSprites) {
-                    // Robo Fuel Tank or Squid Ink Tank (Dash squares removed)
-                    if (!ent.isMothership && ent.maxCharges) {
-                        if (ent.isRobo) {
-                            if (ent.tankFade === undefined) ent.tankFade = 1.0;
-                            if (ent.tankFade > 0.001) {
-                                const baseAlpha = 0.90 * ent.tankFade;
-                                const ratio = Math.max(0, Math.min(1.0, (typeof ent.fuel === 'number' ? ent.fuel : (ent.chargeMeter / ent.maxCharges) * (ent.maxFuel || 70)) / (ent.maxFuel || 70)));
-
-                                const posX = ent.x + 36;
-                                const tankW = 14;
-                                const tankH = 50;
-                                const startY = ent.y - tankH / 2;
-                                const capH = 6;
-                                const capW = tankW + 5;
-                                const chamberH = tankH - capH * 2;
-
-                                const isLockout = Boolean(ent.boostLockoutTimer > 0);
-                                let fuelCol;
-                                const renderRatio = ratio;
-                                if (isLockout) {
-                                    const flashElapsed = 2.0 - ent.boostLockoutTimer;
-                                    const flashCycle = Math.sin(flashElapsed * Math.PI * 2 * 3.0);
-                                    fuelCol = (flashCycle > 0) ? 0xef4444 : 0xfacc15;
-                                } else if (ratio > 0.25) {
-                                    fuelCol = ent.isBoosting ? 0xfbbf24 : 0xf97316;
-                                } else {
-                                    fuelCol = 0xef4444;
-                                }
-
-                                if (useHudSprites) {
-                                    const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.tankChamberBg);
-                                    if (spBg) {
-                                        spBg.anchor.set(5 / 24, 3 / 56);
-                                        spBg.position.set(posX, startY);
-                                        spBg.scale.set(0.5, 0.5);
-                                        spBg.alpha = baseAlpha;
-                                    }
-                                    if (renderRatio > 0.001) {
-                                        const innerW = tankW - 3;
-                                        const innerH = (chamberH - 2) * renderRatio;
-                                        const fuelY = startY + tankH - capH - 1 - innerH;
-                                        const spFuel = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                        if (spFuel) {
-                                            spFuel.anchor.set(0, 0);
-                                            spFuel.position.set(posX + 1.5, fuelY);
-                                            spFuel.scale.set(innerW * 0.25, innerH * 0.25);
-                                            spFuel.tint = fuelCol;
-                                            spFuel.alpha = baseAlpha * 0.95;
-                                        }
-                                    }
-                                    const spOv = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.tankOverlay);
-                                    if (spOv) {
-                                        spOv.anchor.set(5 / 24, 3 / 56);
-                                        spOv.position.set(posX, startY);
-                                        spOv.scale.set(0.5, 0.5);
-                                        spOv.alpha = baseAlpha;
-                                    }
-                                } else {
-                                    // 1. Glass Canister Cylinder Chamber (Always Upright)
-                                    this.hudGraphics.lineStyle(1.5, 0x090d16, baseAlpha);
-                                    this.hudGraphics.beginFill(0x0f172a, baseAlpha * 0.75);
-                                    if (typeof this.hudGraphics.drawRoundedRect === 'function') {
-                                        this.hudGraphics.drawRoundedRect(posX, startY + capH, tankW, chamberH, 2.0);
-                                    } else {
-                                        this.hudGraphics.drawRect(posX, startY + capH, tankW, chamberH);
-                                    }
-                                    this.hudGraphics.endFill();
-
-                                    // 2. Liquid Plasma Fuel Fluid inside (Always Upright, fills from bottom up, no bounce)
-                                    if (renderRatio > 0.001) {
-                                        const innerW = tankW - 3;
-                                        const innerH = (chamberH - 2) * renderRatio;
-                                        const fuelY = startY + tankH - capH - 1 - innerH;
-
-                                        this.hudGraphics.lineStyle(0);
-                                        this.hudGraphics.beginFill(fuelCol, baseAlpha * 0.95);
-                                        if (typeof this.hudGraphics.drawRoundedRect === 'function') {
-                                            this.hudGraphics.drawRoundedRect(posX + 1.5, fuelY, innerW, innerH, 1.5);
-                                        } else {
-                                            this.hudGraphics.drawRect(posX + 1.5, fuelY, innerW, innerH);
-                                        }
-                                        this.hudGraphics.endFill();
-                                    }
-
-                                    // 3. Top and Bottom Metallic Hardware Caps (Always Upright)
-                                    this.hudGraphics.lineStyle(1.4, 0x090d16, baseAlpha);
-                                    this.hudGraphics.beginFill(0x1e293b, baseAlpha);
-                                    if (typeof this.hudGraphics.drawRoundedRect === 'function') {
-                                        this.hudGraphics.drawRoundedRect(posX - 2.5, startY, capW, capH, 2.5);
-                                        this.hudGraphics.drawRoundedRect(posX - 2.5, startY + tankH - capH, capW, capH, 2.5);
-                                    } else {
-                                        this.hudGraphics.drawRect(posX - 2.5, startY, capW, capH);
-                                        this.hudGraphics.drawRect(posX - 2.5, startY + tankH - capH, capW, capH);
-                                    }
-                                    this.hudGraphics.endFill();
-
-                                    // Top cap metallic highlight lip
-                                    this.hudGraphics.lineStyle(1.0, 0x334155, baseAlpha);
-                                    this.hudGraphics.moveTo(posX - 0.5, startY + 1.2);
-                                    this.hudGraphics.lineTo(posX + capW - 4.5, startY + 1.2);
-
-                                    // 5. Measurement tick marks on left wall (Always Upright)
-                                    this.hudGraphics.lineStyle(1.1, 0xfdba74, baseAlpha * 0.85);
-                                    for (let t = 1; t <= 3; t++) {
-                                        const tickY = startY + capH + chamberH * (t / 4);
-                                        this.hudGraphics.moveTo(posX + 1.2, tickY);
-                                        this.hudGraphics.lineTo(posX + 4.8, tickY);
-                                    }
-
-                                    // 6. Specular reflection highlight on right glass edge (Always Upright)
-                                    this.hudGraphics.lineStyle(1.0, 0xffffff, baseAlpha * 0.40);
-                                    this.hudGraphics.moveTo(posX + tankW - 2.5, startY + capH + 3);
-                                    this.hudGraphics.lineTo(posX + tankW - 2.5, startY + tankH - capH - 3);
-                                }
-                            }
-                        } else if (ent.isSquid) {
-                            // Dual Squid HUD gauges on the right side:
-                            // Repurposed Battery Ink Bar at ent.x + 36; Dashing/Boost Bar to the right of Ink Bar
-                            // (smoothly docking to ent.x + 36 when the Ink Bar is hidden and Dashing Bar is alone).
-                            const inkFade = (typeof ent.inkBarFade === 'number') ? ent.inkBarFade : 1.0;
-                            const isInkBarVisible = !ent.isDead && (inkFade > 0.001);
-                            const inkShiftRaw = isInkBarVisible ? Math.min(1.0, inkFade / 0.15) : 0.0;
-                            const inkShift = inkShiftRaw * inkShiftRaw * (3.0 - 2.0 * inkShiftRaw);
-                            const inkSlotX = ent.x + 36;
-                            const dashBarGap = 6;
-
-                            if (ent.tankFade === undefined) ent.tankFade = 1.0;
-                            if (ent.tankFade > 0.001) {
-                                const baseAlpha = 0.90 * ent.tankFade;
-                                const maxF = ent.maxFuel || 112;
-                                const curF = (typeof ent.fuel === 'number') ? ent.fuel : ((ent.chargeMeter / ent.maxCharges) * maxF);
-                                const ratio = Math.max(0, Math.min(1.0, curF / maxF));
-
-                                const barW = 6;
-                                const barH = 44;
-                                const posX = inkSlotX + (_INK_TANK_W + dashBarGap) * inkShift;
-                                const startY = ent.y - barH / 2;
-
-                                let fillCol = 0xffffff;
-                                let strokeCol = 0x111111;
-                                let emptyCol = 0x4b5563;
-                                if (ent.team === 1 && !ent.isPlayer) {
-                                    fillCol = 0x38bdf8; strokeCol = 0x0369a1; emptyCol = 0x1e293b;
-                                } else if (ent.team === 2) {
-                                    fillCol = 0xef4444; strokeCol = 0x991b1b; emptyCol = 0x1e293b;
-                                }
-
-                                let activeFillCol = fillCol;
-                                if (ratio < 0.999 && !ent.isBoosting && fillCol === 0xffffff) {
-                                    const gVal = Math.round(160 + (255 - 160) * ratio);
-                                    activeFillCol = (gVal << 16) | (gVal << 8) | gVal;
-                                }
-
-                                const fillH = barH * ratio;
-                                const emptyH = barH - fillH;
-                                const showThresholdLine = (ratio < 0.999);
-                                const resumeRatio = (typeof ent.boostResumeRatio === 'number') ? ent.boostResumeRatio : 0.35;
-                                const lineY = startY + barH * (1.0 - resumeRatio);
-                                const lineCol = (ratio < resumeRatio) ? 0xf8fafc : 0x1e293b;
-
-                                if (useHudSprites) {
-                                    if (emptyH > 0.01) {
-                                        const spEmpty = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                        if (spEmpty) {
-                                            spEmpty.anchor.set(0, 0);
-                                            spEmpty.position.set(posX, startY);
-                                            spEmpty.scale.set(barW * 0.25, emptyH * 0.25);
-                                            spEmpty.tint = emptyCol;
-                                            spEmpty.alpha = baseAlpha * 0.38;
-                                        }
-                                    }
-                                    if (fillH > 0.01) {
-                                        const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                        if (spFill) {
-                                            spFill.anchor.set(0, 0);
-                                            spFill.position.set(posX, startY + emptyH);
-                                            spFill.scale.set(barW * 0.25, fillH * 0.25);
-                                            spFill.tint = activeFillCol;
-                                            spFill.alpha = baseAlpha;
-                                        }
-                                    }
-                                    const spFrm = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.squidEnergyFrame);
-                                    if (spFrm) {
-                                        spFrm.anchor.set(2 / 10, 2 / 48);
-                                        spFrm.position.set(posX, startY);
-                                        spFrm.scale.set(0.5, 0.5);
-                                        spFrm.tint = strokeCol;
-                                        spFrm.alpha = baseAlpha;
-                                    }
-                                    if (showThresholdLine) {
-                                        const spLine = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                        if (spLine) {
-                                            spLine.anchor.set(0, 0.5);
-                                            spLine.position.set(posX, lineY);
-                                            spLine.scale.set(barW * 0.25, 1.0 * 0.25);
-                                            spLine.tint = lineCol;
-                                            spLine.alpha = baseAlpha;
-                                        }
-                                    }
-                                } else {
-                                    if (emptyH > 0.01) {
-                                        this.hudGraphics.lineStyle(0);
-                                        this.hudGraphics.beginFill(emptyCol, baseAlpha * 0.38);
-                                        this.hudGraphics.drawRect(posX, startY, barW, emptyH);
-                                        this.hudGraphics.endFill();
-                                    }
-                                    if (fillH > 0.01) {
-                                        this.hudGraphics.lineStyle(0);
-                                        this.hudGraphics.beginFill(activeFillCol, baseAlpha);
-                                        this.hudGraphics.drawRect(posX, startY + emptyH, barW, fillH);
-                                        this.hudGraphics.endFill();
-                                    }
-                                    this.hudGraphics.lineStyle(2.0, strokeCol, baseAlpha);
-                                    this.hudGraphics.drawRect(posX, startY, barW, barH);
-                                    if (showThresholdLine) {
-                                        this.hudGraphics.lineStyle(1.0, lineCol, baseAlpha);
-                                        this.hudGraphics.moveTo(posX, lineY);
-                                        this.hudGraphics.lineTo(posX + barW, lineY);
-                                    }
-                                }
-                            }
-
-                            // Repurposed Ink Tank Bar on the RIGHT side of the Squid (WebGL purply-black fluid shader + vector fallback)
-                            if (!ent.isDead) {
-                                const canShaderInk = Boolean(useHudSprites && this.dbHudContainer && hudTex && hudTex.inkTankBg && hudTex.inkTankFrame && this._ensureInkTankShaderResources());
-                                if (canShaderInk) {
-                                    if (inkFade > 0.001) {
-                                        if (!cache.inkGroup) {
-                                            const inkGroup = new PIXI.Container();
-                                            const inkBgSprite = new PIXI.Sprite(hudTex.inkTankBg);
-                                            inkBgSprite.position.set(-_INK_TANK_TEX_PAD_X, -_INK_TANK_TEX_PAD_Y);
-                                            inkBgSprite.scale.set(0.5, 0.5);
-                                            const inkShader = new PIXI.Shader(this._inkTankProgram, {
-                                                uInk: 1.0,
-                                                uTime: 0.0,
-                                                uPhase: 0.0,
-                                                uAlpha: 0.85,
-                                                uRecharging: 0.0,
-                                                uPriming: 0.0,
-                                                uSpraying: 0.0,
-                                                uSize: new Float32Array([_INK_TANK_W, _INK_TANK_H])
-                                            });
-                                            const inkFluidMesh = new PIXI.Mesh(this._inkTankGeom, inkShader, null, PIXI.DRAW_MODES ? PIXI.DRAW_MODES.TRIANGLES : 4);
-                                            const inkFrameSprite = new PIXI.Sprite(hudTex.inkTankFrame);
-                                            inkFrameSprite.position.set(-_INK_TANK_TEX_PAD_X, -_INK_TANK_TEX_PAD_Y);
-                                            inkFrameSprite.scale.set(0.5, 0.5);
-                                            inkGroup.addChild(inkBgSprite, inkFluidMesh, inkFrameSprite);
-                                            this.dbHudContainer.addChild(inkGroup);
-                                            cache.inkGroup = inkGroup;
-                                            cache.inkBgSprite = inkBgSprite;
-                                            cache.inkFluidMesh = inkFluidMesh;
-                                            cache.inkFrameSprite = inkFrameSprite;
-                                        }
-                                        const clampedInkFade = Math.max(0, Math.min(1.0, inkFade));
-                                        const barAlpha = clampedInkFade * 0.90;
-                                        const inkAlpha = clampedInkFade * 0.85;
-                                        const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
-                                        const effMaxInk = (typeof ent.getEffectiveMaxInk === 'function') ? ent.getEffectiveMaxInk() : maxInk;
-                                        const effMaxRatio = Math.max(0.01, Math.min(1.0, effMaxInk / maxInk));
-                                        const rawInkRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
-                                        const inkRatio = (typeof ent._inkDisplayRatio === 'number') ? Math.max(0, Math.min(1.0, ent._inkDisplayRatio)) : rawInkRatio;
-                                        const tankX = inkSlotX;
-                                        const tankY = ent.y - _INK_TANK_H * 0.5;
-                                        cache.inkGroup.position.set(tankX, tankY);
-                                        cache.inkGroup.visible = true;
-                                        cache.inkBgSprite.alpha = barAlpha;
-                                        cache.inkFrameSprite.alpha = barAlpha;
-                                        const iu = cache.inkFluidMesh.shader.uniforms;
-                                        iu.uInk = inkRatio;
-                                        iu.uTime = gaugeTime;
-                                        iu.uPhase = (typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : ((gaugeTime * 1.45) % 1.0);
-                                        iu.uAlpha = inkAlpha;
-                                        iu.uRecharging = (ent.inkState === 'IDLE' && rawInkRatio < effMaxRatio - 0.001) ? 1.0 : 0.0;
-                                        iu.uPriming = (ent.inkState === 'PRIMING') ? 1.0 : 0.0;
-                                        iu.uSpraying = (ent.inkState === 'SPRAYING') ? 1.0 : 0.0;
-                                        if (this.hudGraphics) {
-                                            const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
-                                            if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkHoseHUD === 'function') {
-                                                if (SquidRendererCls.drawSquidInkHoseHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
-                                                    this._hasVectorHudContent = true;
-                                                }
-                                            }
-                                            if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkTankCracksHUD === 'function') {
-                                                if (SquidRendererCls.drawSquidInkTankCracksHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
-                                                    this._hasVectorHudContent = true;
-                                                }
-                                            }
-                                        }
-                                    } else if (cache.inkGroup) {
-                                        cache.inkGroup.visible = false;
-                                    }
-                                } else {
-                                    if (cache.inkGroup) cache.inkGroup.visible = false;
-                                    if (this.hudGraphics) {
-                                        const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
-                                        if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkBarHUD === 'function') {
-                                            const inkDrawn = SquidRendererCls.drawSquidInkBarHUD(this.hudGraphics, ent, inkSlotX, ent.y - _INK_TANK_H * 0.5, _INK_TANK_W, _INK_TANK_H);
-                                            if (inkDrawn) this._hasVectorHudContent = true;
-                                        }
-                                    }
-                                }
-                            } else if (cache.inkGroup) {
-                                cache.inkGroup.visible = false;
-                            }
-                        } else {
-                            if (cache.inkGroup) cache.inkGroup.visible = false;
-                        }
-
-                        // Dodgeball Energy Gauge (Horizontal XP-styled blended Green->Yellow->Red bar above ball)
-                        this._syncDodgeballGaugeForCache(cache, ent, hudTex, useHudSprites, gaugeTime);
-                    }
-
-                    // Universal Shared Stamina Bar Readout (0-staminaMax) below non-mothership whales
-                    if (!ent.isMothership && !ent.isSquid && typeof ent.stamina === 'number') {
-                        const maxStam = (typeof ent.staminaMax === 'number' && ent.staminaMax > 0) ? ent.staminaMax : 200;
-                        const stamRatio = Math.max(0, Math.min(1.0, ent.stamina / maxStam));
-                        const isExhausted = Boolean(ent.isStaminaExhausted);
-                        const isNearMissFlash = Boolean(ent.nearMissFlashTimer > 0 && flash333);
-                        const sBarW = 46;
-                        const sBarH = 4;
-                        const sBarX = ent.x - sBarW * 0.5;
-                        const sBarY = ent.y + (ent.baseWidth || 28) + 12;
-                        const threshPct = Math.max(0, Math.min(1.0, ((typeof ent.staminaExhaustionThreshold === 'number' ? ent.staminaExhaustionThreshold : 15) / maxStam)));
-                        const threshX = sBarX + sBarW * threshPct;
-                        let sFillCol = 0xfef08a; // soft amber-yellow matching stamina motif
-                        if (isNearMissFlash) {
-                            sFillCol = 0xfacc15;
-                        } else if (isExhausted) {
-                            const exPulse = flash166;
-                            sFillCol = exPulse ? 0xef4444 : 0xf59e0b;
-                        } else if (stamRatio >= 0.999) {
-                            sFillCol = 0xe2e8f0;
-                        } else if (ent.team === 2) {
-                            sFillCol = 0xfca5a5;
-                        } else if (ent.team === 1 && !ent.isPlayer) {
-                            sFillCol = 0x7dd3fc;
-                        }
-                        const sAlpha = (stamRatio >= 0.999 && !isExhausted && !isNearMissFlash) ? 0.50 : 0.92;
-                        if (useHudSprites) {
-                            const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                            if (spBg) {
-                                spBg.anchor.set(0, 0);
-                                spBg.position.set(sBarX - 1, sBarY - 1);
-                                spBg.scale.set((sBarW + 2) * 0.25, (sBarH + 2) * 0.25);
-                                spBg.tint = 0x0f172a;
-                                spBg.alpha = sAlpha * 0.9;
-                            }
-                            if (stamRatio > 0.005) {
-                                const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                if (spFill) {
-                                    spFill.anchor.set(0, 0);
-                                    spFill.position.set(sBarX, sBarY);
-                                    spFill.scale.set((sBarW * stamRatio) * 0.25, sBarH * 0.25);
-                                    spFill.tint = sFillCol;
-                                    spFill.alpha = sAlpha;
-                                }
-                            }
-                            if (stamRatio < 0.999 || isExhausted) {
-                                const spThresh = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                if (spThresh) {
-                                    spThresh.anchor.set(0.5, 0);
-                                    spThresh.position.set(threshX, sBarY);
-                                    spThresh.scale.set(0.25, sBarH * 0.25);
-                                    spThresh.tint = isExhausted ? 0xf8fafc : 0x1e293b;
-                                    spThresh.alpha = sAlpha;
-                                }
-                            }
-                        } else if (this.hudGraphics) {
-                            this.hudGraphics.lineStyle(0);
-                            this.hudGraphics.beginFill(0x0f172a, sAlpha * 0.9);
-                            this.hudGraphics.drawRect(sBarX - 1, sBarY - 1, sBarW + 2, sBarH + 2);
-                            this.hudGraphics.endFill();
-                            if (stamRatio > 0.005) {
-                                this.hudGraphics.beginFill(sFillCol, sAlpha);
-                                this.hudGraphics.drawRect(sBarX, sBarY, sBarW * stamRatio, sBarH);
-                                this.hudGraphics.endFill();
-                            }
-                            if (stamRatio < 0.999 || isExhausted) {
-                                this.hudGraphics.lineStyle(1.0, isExhausted ? 0xf8fafc : 0x1e293b, sAlpha);
-                                this.hudGraphics.moveTo(threshX, sBarY);
-                                this.hudGraphics.lineTo(threshX, sBarY + sBarH);
-                            }
-                        }
-                    }
-
-                    // Health Bars
-                    if (ent.maxHealth > 1) {
-                        const barW = 54;
-                        const barH = 6;
-                        const barX = ent.x - barW / 2;
-                        const barY = ent.y - (ent.baseWidth || 28) - 28;
-                        const hpRatio = Math.max(0, ent.health / ent.maxHealth);
-                        if (useHudSprites) {
-                            const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.healthBg);
-                            if (spBg) {
-                                spBg.anchor.set(3 / 60, 3 / 12);
-                                spBg.position.set(barX, barY);
-                                spBg.scale.set(0.5, 0.5);
-                            }
-                            if (hpRatio > 0.001) {
-                                const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                if (spFill) {
-                                    spFill.anchor.set(0, 0);
-                                    spFill.position.set(barX, barY);
-                                    spFill.scale.set((barW * hpRatio) * 0.25, barH * 0.25);
-                                    spFill.tint = 0xef4444;
-                                }
-                            }
-                            for (let s = 1; s < ent.maxHealth; s++) {
-                                const spDiv = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                if (spDiv) {
-                                    spDiv.anchor.set(0.5, 0);
-                                    spDiv.position.set(barX + (barW * (s / ent.maxHealth)), barY);
-                                    spDiv.scale.set(0.25, barH * 0.25);
-                                    spDiv.tint = 0x000000;
-                                    spDiv.alpha = 0.45;
-                                }
-                            }
-                        } else {
-                            this.hudGraphics.lineStyle(1.0, 0xffffff, 1.0);
-                            this.hudGraphics.beginFill(0x000000, 0.75);
-                            this.hudGraphics.drawRect(barX - 1, barY - 1, barW + 2, barH + 2);
-                            this.hudGraphics.endFill();
-                            this.hudGraphics.lineStyle(0);
-                            this.hudGraphics.beginFill(0xef4444, 1.0);
-                            this.hudGraphics.drawRect(barX, barY, barW * hpRatio, barH);
-                            this.hudGraphics.endFill();
-                            this.hudGraphics.lineStyle(1.0, 0x000000, 0.45);
-                            for (let s = 1; s < ent.maxHealth; s++) {
-                                const divX = barX + (barW * (s / ent.maxHealth));
-                                this.hudGraphics.moveTo(divX, barY);
-                                this.hudGraphics.lineTo(divX, barY + barH);
-                            }
-                        }
-                    }
-
-                    // Reinforcement Despawn Bar
-                    if (ent.isReinforcementAI && ent.despawnTimer !== null) {
-                        const tBarW = 46;
-                        const tBarH = 4;
-                        const tBarX = ent.x - tBarW / 2;
-                        const tBarY = ent.y - (ent.baseWidth || 28) - 10;
-                        const ratio = Math.max(0, ent.despawnTimer / (ent.maxDespawnTimer || 30.0));
-                        const fillCol = ratio > 0.25 ? 0x38bdf8 : 0xf43f5e;
-                        if (useHudSprites) {
-                            const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                            if (spBg) {
-                                spBg.anchor.set(0, 0);
-                                spBg.position.set(tBarX - 1, tBarY - 1);
-                                spBg.scale.set((tBarW + 2) * 0.25, (tBarH + 2) * 0.25);
-                                spBg.tint = 0x0f172a;
-                                spBg.alpha = 0.65;
-                            }
-                            if (ratio > 0.001) {
-                                const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
-                                if (spFill) {
-                                    spFill.anchor.set(0, 0);
-                                    spFill.position.set(tBarX, tBarY);
-                                    spFill.scale.set((tBarW * ratio) * 0.25, tBarH * 0.25);
-                                    spFill.tint = fillCol;
-                                }
-                            }
-                        } else {
-                            this.hudGraphics.lineStyle(0);
-                            this.hudGraphics.beginFill(0x0f172a, 0.65);
-                            this.hudGraphics.drawRect(tBarX - 1, tBarY - 1, tBarW + 2, tBarH + 2);
-                            this.hudGraphics.endFill();
-                            this.hudGraphics.beginFill(fillCol, 1.0);
-                            this.hudGraphics.drawRect(tBarX, tBarY, tBarW * ratio, tBarH);
-                            this.hudGraphics.endFill();
-                        }
-                    }
-
-                    // Dazed Star Collage (Animated 5-pointed cartoon stars matching drawDazedStarCollage)
-                    const isDazedFx = Boolean(ent.isDazedFaceActive || (ent.dazeValue || 0) >= 50);
-                    const showDazeStars = isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled);
-                    if (showDazeStars && this.meshRenderer && this.meshRenderer.cartoonStarTexture && typeof PIXI !== 'undefined' && this.whaleLayer) {
-                        if (!cache.dazedStarSprites) {
-                            cache.dazedStarSprites = [];
-                            for (let st = 0; st < 3; st++) {
-                                const sp = new PIXI.Sprite(this.meshRenderer.cartoonStarTexture);
-                                sp.anchor.set(0.5, 0.5);
-                                this.whaleLayer.addChild(sp);
-                                cache.dazedStarSprites.push(sp);
-                            }
-                        }
-                        const dSpeed = (typeof dazedStarOrbitSpeed !== 'undefined' ? dazedStarOrbitSpeed : 4.2);
-                        const S = (typeof dazedStarScale !== 'undefined' ? dazedStarScale : 10);
-                        const dTime = nowSec * dSpeed;
-                        const tusk = (typeof ent.getTuskLine === 'function') ? ent.getTuskLine() : null;
-                        const midX = tusk ? (tusk.rootX + (tusk.tipX - tusk.rootX) * 0.62) : (ent.x + Math.cos(ent.angle) * 28);
-                        const midY = tusk ? (tusk.rootY + (tusk.tipY - tusk.rootY) * 0.62) : (ent.y + Math.sin(ent.angle) * 28);
-                        const cX = midX - Math.sin(ent.angle) * ((ent.baseWidth || 28) * 0.58 + 8);
-                        const cY = midY + Math.cos(ent.angle) * ((ent.baseWidth || 28) * 0.58 + 8);
-                        for (let st = 0; st < 3; st++) {
-                            const cfg = _DAZED_STAR_OFFS[st];
-                            const sp = cache.dazedStarSprites[st];
-                            sp.visible = true;
-                            sp.position.set(cX + cfg.bx * S + Math.cos(dTime + cfg.phase) * (cfg.rx * S), cY + cfg.by * S + Math.sin(dTime * 1.3 + cfg.phase) * (cfg.ry * S));
-                            sp.rotation = cfg.rot + Math.sin(dTime * 1.6 + cfg.phase) * 0.38;
-                            sp.scale.set(((cfg.scale * S) / 22) * (1.0 + Math.sin(dTime * 2.2 + cfg.phase) * 0.10));
-                        }
-                    } else {
-                        if (cache.dazedStarSprites) {
-                            for (let st = 0; st < cache.dazedStarSprites.length; st++) cache.dazedStarSprites[st].visible = false;
-                        }
-                        if (isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled)) {
-                            const time = now5ms;
-                            const headX = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].x : ent.x;
-                            const headY = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].y : ent.y;
-                            this.hudGraphics.lineStyle(1.0, 0xca8a04, 1.0);
-                            this.hudGraphics.beginFill(0xfde047, 1.0);
-                            for (let st = 0; st < 3; st++) {
-                                const starAng = time + (st * Math.PI * 2 / 3);
-                                this.hudGraphics.drawCircle(headX + Math.cos(starAng) * 26, headY + Math.sin(starAng) * 14 - 15, 3.5);
-                            }
-                            this.hudGraphics.endFill();
-                        }
-                    }
-
-                    // Harpoon Robowhale Tactical Mode Badge beneath Fuel Tank
-                    const showHarpBadge = Boolean(ent.isRobo && ent.isHarpoonWhale && ent.isPlayer && !ent.heldDodgeball && !(ent.dodgeballBarFade > 0.001) && (ent.tankFade === undefined || ent.tankFade > 0.001));
-                    if (showHarpBadge && this.meshRenderer && this.meshRenderer.harpoonModeShootTex && typeof PIXI !== 'undefined' && this.whaleLayer) {
-                        if (!cache.harpoonBadgeSprite) {
-                            cache.harpoonBadgeSprite = new PIXI.Sprite(this.meshRenderer.harpoonModeShootTex);
-                            cache.harpoonBadgeSprite.anchor.set(0.5, 0.0);
-                            this.whaleLayer.addChild(cache.harpoonBadgeSprite);
-                        }
-                        const isShoot = (ent.harpoonMode === 'SHOOT');
-                        cache.harpoonBadgeSprite.texture = isShoot ? this.meshRenderer.harpoonModeShootTex : (this.meshRenderer.harpoonModeBoostTex || this.meshRenderer.harpoonModeShootTex);
-                        cache.harpoonBadgeSprite.position.set(ent.x + 36 + 7, ent.y + 25 + 8);
-                        cache.harpoonBadgeSprite.scale.set(0.5);
-                        cache.harpoonBadgeSprite.alpha = 0.90 * (ent.tankFade !== undefined ? ent.tankFade : 1.0);
-                        cache.harpoonBadgeSprite.visible = true;
-                    } else if (cache.harpoonBadgeSprite) {
-                        cache.harpoonBadgeSprite.visible = false;
-                    }
-                }
+                this._syncWhaleHudElements(ent, cache, hudTex, useHudSprites, gaugeTime, flash333, flash166, nowSec, now5ms);
 
                 // Overhead Name Tag (Pure HTML DOM overlay with GPU-composited transform, zero PIXI.Text 2D canvas)
                 if (hideNpcTagsForInk && !ent.isPlayer) {
@@ -1600,12 +1061,556 @@
                 }
             }
 
+
             // 5. Update Mineral Deposits with Dirty-Flag Caching
             this.updateMineralDeposits(camera, width, height);
 
             // 6. Update Naval Mines with Hardware-Accelerated Dynamic Caching
             this.updateNavalMines(camera, width, height);
         }
+
+        _syncWhaleHudElements(ent, cache, hudTex, useHudSprites, gaugeTime, flash333, flash166, nowSec, now5ms) {
+        if (this.hudGraphics || useHudSprites) {
+            // Robo Fuel Tank or Squid Ink Tank (Dash squares removed)
+            if (!ent.isMothership && ent.maxCharges) {
+                if (ent.isRobo) {
+                    if (ent.tankFade === undefined) ent.tankFade = 1.0;
+                    if (ent.tankFade > 0.001) {
+                        const baseAlpha = 0.90 * ent.tankFade;
+                        const ratio = Math.max(0, Math.min(1.0, (typeof ent.fuel === 'number' ? ent.fuel : (ent.chargeMeter / ent.maxCharges) * (ent.maxFuel || 70)) / (ent.maxFuel || 70)));
+
+                        const posX = ent.x + 36;
+                        const tankW = 14;
+                        const tankH = 50;
+                        const startY = ent.y - tankH / 2;
+                        const capH = 6;
+                        const capW = tankW + 5;
+                        const chamberH = tankH - capH * 2;
+
+                        const isLockout = Boolean(ent.boostLockoutTimer > 0);
+                        let fuelCol;
+                        const renderRatio = ratio;
+                        if (isLockout) {
+                            const flashElapsed = 2.0 - ent.boostLockoutTimer;
+                            const flashCycle = Math.sin(flashElapsed * Math.PI * 2 * 3.0);
+                            fuelCol = (flashCycle > 0) ? 0xef4444 : 0xfacc15;
+                        } else if (ratio > 0.25) {
+                            fuelCol = ent.isBoosting ? 0xfbbf24 : 0xf97316;
+                        } else {
+                            fuelCol = 0xef4444;
+                        }
+
+                        if (useHudSprites) {
+                            const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.tankChamberBg);
+                            if (spBg) {
+                                spBg.anchor.set(5 / 24, 3 / 56);
+                                spBg.position.set(posX, startY);
+                                spBg.scale.set(0.5, 0.5);
+                                spBg.alpha = baseAlpha;
+                            }
+                            if (renderRatio > 0.001) {
+                                const innerW = tankW - 3;
+                                const innerH = (chamberH - 2) * renderRatio;
+                                const fuelY = startY + tankH - capH - 1 - innerH;
+                                const spFuel = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                if (spFuel) {
+                                    spFuel.anchor.set(0, 0);
+                                    spFuel.position.set(posX + 1.5, fuelY);
+                                    spFuel.scale.set(innerW * 0.25, innerH * 0.25);
+                                    spFuel.tint = fuelCol;
+                                    spFuel.alpha = baseAlpha * 0.95;
+                                }
+                            }
+                            const spOv = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.tankOverlay);
+                            if (spOv) {
+                                spOv.anchor.set(5 / 24, 3 / 56);
+                                spOv.position.set(posX, startY);
+                                spOv.scale.set(0.5, 0.5);
+                                spOv.alpha = baseAlpha;
+                            }
+                        } else {
+                            // 1. Glass Canister Cylinder Chamber (Always Upright)
+                            this.hudGraphics.lineStyle(1.5, 0x090d16, baseAlpha);
+                            this.hudGraphics.beginFill(0x0f172a, baseAlpha * 0.75);
+                            if (typeof this.hudGraphics.drawRoundedRect === 'function') {
+                                this.hudGraphics.drawRoundedRect(posX, startY + capH, tankW, chamberH, 2.0);
+                            } else {
+                                this.hudGraphics.drawRect(posX, startY + capH, tankW, chamberH);
+                            }
+                            this.hudGraphics.endFill();
+
+                            // 2. Liquid Plasma Fuel Fluid inside (Always Upright, fills from bottom up, no bounce)
+                            if (renderRatio > 0.001) {
+                                const innerW = tankW - 3;
+                                const innerH = (chamberH - 2) * renderRatio;
+                                const fuelY = startY + tankH - capH - 1 - innerH;
+
+                                this.hudGraphics.lineStyle(0);
+                                this.hudGraphics.beginFill(fuelCol, baseAlpha * 0.95);
+                                if (typeof this.hudGraphics.drawRoundedRect === 'function') {
+                                    this.hudGraphics.drawRoundedRect(posX + 1.5, fuelY, innerW, innerH, 1.5);
+                                } else {
+                                    this.hudGraphics.drawRect(posX + 1.5, fuelY, innerW, innerH);
+                                }
+                                this.hudGraphics.endFill();
+                            }
+
+                            // 3. Top and Bottom Metallic Hardware Caps (Always Upright)
+                            this.hudGraphics.lineStyle(1.4, 0x090d16, baseAlpha);
+                            this.hudGraphics.beginFill(0x1e293b, baseAlpha);
+                            if (typeof this.hudGraphics.drawRoundedRect === 'function') {
+                                this.hudGraphics.drawRoundedRect(posX - 2.5, startY, capW, capH, 2.5);
+                                this.hudGraphics.drawRoundedRect(posX - 2.5, startY + tankH - capH, capW, capH, 2.5);
+                            } else {
+                                this.hudGraphics.drawRect(posX - 2.5, startY, capW, capH);
+                                this.hudGraphics.drawRect(posX - 2.5, startY + tankH - capH, capW, capH);
+                            }
+                            this.hudGraphics.endFill();
+
+                            // Top cap metallic highlight lip
+                            this.hudGraphics.lineStyle(1.0, 0x334155, baseAlpha);
+                            this.hudGraphics.moveTo(posX - 0.5, startY + 1.2);
+                            this.hudGraphics.lineTo(posX + capW - 4.5, startY + 1.2);
+
+                            // 5. Measurement tick marks on left wall (Always Upright)
+                            this.hudGraphics.lineStyle(1.1, 0xfdba74, baseAlpha * 0.85);
+                            for (let t = 1; t <= 3; t++) {
+                                const tickY = startY + capH + chamberH * (t / 4);
+                                this.hudGraphics.moveTo(posX + 1.2, tickY);
+                                this.hudGraphics.lineTo(posX + 4.8, tickY);
+                            }
+
+                            // 6. Specular reflection highlight on right glass edge (Always Upright)
+                            this.hudGraphics.lineStyle(1.0, 0xffffff, baseAlpha * 0.40);
+                            this.hudGraphics.moveTo(posX + tankW - 2.5, startY + capH + 3);
+                            this.hudGraphics.lineTo(posX + tankW - 2.5, startY + tankH - capH - 3);
+                        }
+                    }
+                } else if (ent.isSquid) {
+                    // Dual Squid HUD gauges on the right side:
+                    // Repurposed Battery Ink Bar at ent.x + 36; Dashing/Boost Bar to the right of Ink Bar
+                    // (smoothly docking to ent.x + 36 when the Ink Bar is hidden and Dashing Bar is alone).
+                    const inkFade = (typeof ent.inkBarFade === 'number') ? ent.inkBarFade : 1.0;
+                    const isInkBarVisible = !ent.isDead && (inkFade > 0.001);
+                    const inkShiftRaw = isInkBarVisible ? Math.min(1.0, inkFade / 0.15) : 0.0;
+                    const inkShift = inkShiftRaw * inkShiftRaw * (3.0 - 2.0 * inkShiftRaw);
+                    const inkSlotX = ent.x + 36;
+                    const dashBarGap = 6;
+
+                    if (ent.tankFade === undefined) ent.tankFade = 1.0;
+                    if (ent.tankFade > 0.001) {
+                        const baseAlpha = 0.90 * ent.tankFade;
+                        const maxF = ent.maxFuel || 112;
+                        const curF = (typeof ent.fuel === 'number') ? ent.fuel : ((ent.chargeMeter / ent.maxCharges) * maxF);
+                        const ratio = Math.max(0, Math.min(1.0, curF / maxF));
+
+                        const barW = 6;
+                        const barH = 44;
+                        const posX = inkSlotX + (_INK_TANK_W + dashBarGap) * inkShift;
+                        const startY = ent.y - barH / 2;
+
+                        let fillCol = 0xffffff;
+                        let strokeCol = 0x111111;
+                        let emptyCol = 0x4b5563;
+                        if (ent.team === 1 && !ent.isPlayer) {
+                            fillCol = 0x38bdf8; strokeCol = 0x0369a1; emptyCol = 0x1e293b;
+                        } else if (ent.team === 2) {
+                            fillCol = 0xef4444; strokeCol = 0x991b1b; emptyCol = 0x1e293b;
+                        }
+
+                        let activeFillCol = fillCol;
+                        if (ratio < 0.999 && !ent.isBoosting && fillCol === 0xffffff) {
+                            const gVal = Math.round(160 + (255 - 160) * ratio);
+                            activeFillCol = (gVal << 16) | (gVal << 8) | gVal;
+                        }
+
+                        const fillH = barH * ratio;
+                        const emptyH = barH - fillH;
+                        const showThresholdLine = (ratio < 0.999);
+                        const resumeRatio = (typeof ent.boostResumeRatio === 'number') ? ent.boostResumeRatio : 0.35;
+                        const lineY = startY + barH * (1.0 - resumeRatio);
+                        const lineCol = (ratio < resumeRatio) ? 0xf8fafc : 0x1e293b;
+
+                        if (useHudSprites) {
+                            if (emptyH > 0.01) {
+                                const spEmpty = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                if (spEmpty) {
+                                    spEmpty.anchor.set(0, 0);
+                                    spEmpty.position.set(posX, startY);
+                                    spEmpty.scale.set(barW * 0.25, emptyH * 0.25);
+                                    spEmpty.tint = emptyCol;
+                                    spEmpty.alpha = baseAlpha * 0.38;
+                                }
+                            }
+                            if (fillH > 0.01) {
+                                const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                if (spFill) {
+                                    spFill.anchor.set(0, 0);
+                                    spFill.position.set(posX, startY + emptyH);
+                                    spFill.scale.set(barW * 0.25, fillH * 0.25);
+                                    spFill.tint = activeFillCol;
+                                    spFill.alpha = baseAlpha;
+                                }
+                            }
+                            const spFrm = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.squidEnergyFrame);
+                            if (spFrm) {
+                                spFrm.anchor.set(2 / 10, 2 / 48);
+                                spFrm.position.set(posX, startY);
+                                spFrm.scale.set(0.5, 0.5);
+                                spFrm.tint = strokeCol;
+                                spFrm.alpha = baseAlpha;
+                            }
+                            if (showThresholdLine) {
+                                const spLine = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                                if (spLine) {
+                                    spLine.anchor.set(0, 0.5);
+                                    spLine.position.set(posX, lineY);
+                                    spLine.scale.set(barW * 0.25, 1.0 * 0.25);
+                                    spLine.tint = lineCol;
+                                    spLine.alpha = baseAlpha;
+                                }
+                            }
+                        } else {
+                            if (emptyH > 0.01) {
+                                this.hudGraphics.lineStyle(0);
+                                this.hudGraphics.beginFill(emptyCol, baseAlpha * 0.38);
+                                this.hudGraphics.drawRect(posX, startY, barW, emptyH);
+                                this.hudGraphics.endFill();
+                            }
+                            if (fillH > 0.01) {
+                                this.hudGraphics.lineStyle(0);
+                                this.hudGraphics.beginFill(activeFillCol, baseAlpha);
+                                this.hudGraphics.drawRect(posX, startY + emptyH, barW, fillH);
+                                this.hudGraphics.endFill();
+                            }
+                            this.hudGraphics.lineStyle(2.0, strokeCol, baseAlpha);
+                            this.hudGraphics.drawRect(posX, startY, barW, barH);
+                            if (showThresholdLine) {
+                                this.hudGraphics.lineStyle(1.0, lineCol, baseAlpha);
+                                this.hudGraphics.moveTo(posX, lineY);
+                                this.hudGraphics.lineTo(posX + barW, lineY);
+                            }
+                        }
+                    }
+
+                    // Repurposed Ink Tank Bar on the RIGHT side of the Squid (WebGL purply-black fluid shader + vector fallback)
+                    if (!ent.isDead) {
+                        const canShaderInk = Boolean(useHudSprites && this.dbHudContainer && hudTex && hudTex.inkTankBg && hudTex.inkTankFrame && this._ensureInkTankShaderResources());
+                        if (canShaderInk) {
+                            if (inkFade > 0.001) {
+                                if (!cache.inkGroup) {
+                                    const inkGroup = new PIXI.Container();
+                                    const inkBgSprite = new PIXI.Sprite(hudTex.inkTankBg);
+                                    inkBgSprite.position.set(-_INK_TANK_TEX_PAD_X, -_INK_TANK_TEX_PAD_Y);
+                                    inkBgSprite.scale.set(0.5, 0.5);
+                                    const inkShader = new PIXI.Shader(this._inkTankProgram, {
+                                        uInk: 1.0,
+                                        uTime: 0.0,
+                                        uPhase: 0.0,
+                                        uAlpha: 0.85,
+                                        uRecharging: 0.0,
+                                        uPriming: 0.0,
+                                        uSpraying: 0.0,
+                                        uSize: new Float32Array([_INK_TANK_W, _INK_TANK_H])
+                                    });
+                                    const inkFluidMesh = new PIXI.Mesh(this._inkTankGeom, inkShader, null, PIXI.DRAW_MODES ? PIXI.DRAW_MODES.TRIANGLES : 4);
+                                    const inkFrameSprite = new PIXI.Sprite(hudTex.inkTankFrame);
+                                    inkFrameSprite.position.set(-_INK_TANK_TEX_PAD_X, -_INK_TANK_TEX_PAD_Y);
+                                    inkFrameSprite.scale.set(0.5, 0.5);
+                                    inkGroup.addChild(inkBgSprite, inkFluidMesh, inkFrameSprite);
+                                    this.dbHudContainer.addChild(inkGroup);
+                                    cache.inkGroup = inkGroup;
+                                    cache.inkBgSprite = inkBgSprite;
+                                    cache.inkFluidMesh = inkFluidMesh;
+                                    cache.inkFrameSprite = inkFrameSprite;
+                                }
+                                const clampedInkFade = Math.max(0, Math.min(1.0, inkFade));
+                                const barAlpha = clampedInkFade * 0.90;
+                                const inkAlpha = clampedInkFade * 0.85;
+                                const maxInk = (typeof ent.maxInk === 'number' && ent.maxInk > 0) ? ent.maxInk : 1.0;
+                                const effMaxInk = (typeof ent.getEffectiveMaxInk === 'function') ? ent.getEffectiveMaxInk() : maxInk;
+                                const effMaxRatio = Math.max(0.01, Math.min(1.0, effMaxInk / maxInk));
+                                const rawInkRatio = Math.max(0, Math.min(1.0, ((typeof ent.ink === 'number') ? ent.ink : maxInk) / maxInk));
+                                const inkRatio = (typeof ent._inkDisplayRatio === 'number') ? Math.max(0, Math.min(1.0, ent._inkDisplayRatio)) : rawInkRatio;
+                                const tankX = inkSlotX;
+                                const tankY = ent.y - _INK_TANK_H * 0.5;
+                                cache.inkGroup.position.set(tankX, tankY);
+                                cache.inkGroup.visible = true;
+                                cache.inkBgSprite.alpha = barAlpha;
+                                cache.inkFrameSprite.alpha = barAlpha;
+                                const iu = cache.inkFluidMesh.shader.uniforms;
+                                iu.uInk = inkRatio;
+                                iu.uTime = gaugeTime;
+                                iu.uPhase = (typeof ent._inkRechargePhase === 'number') ? ent._inkRechargePhase : ((gaugeTime * 1.45) % 1.0);
+                                iu.uAlpha = inkAlpha;
+                                iu.uRecharging = (ent.inkState === 'IDLE' && rawInkRatio < effMaxRatio - 0.001) ? 1.0 : 0.0;
+                                iu.uPriming = (ent.inkState === 'PRIMING') ? 1.0 : 0.0;
+                                iu.uSpraying = (ent.inkState === 'SPRAYING') ? 1.0 : 0.0;
+                                if (this.hudGraphics) {
+                                    const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
+                                    if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkHoseHUD === 'function') {
+                                        if (SquidRendererCls.drawSquidInkHoseHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
+                                            this._hasVectorHudContent = true;
+                                        }
+                                    }
+                                    if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkTankCracksHUD === 'function') {
+                                        if (SquidRendererCls.drawSquidInkTankCracksHUD(this.hudGraphics, ent, tankX, tankY, _INK_TANK_W, _INK_TANK_H, barAlpha)) {
+                                            this._hasVectorHudContent = true;
+                                        }
+                                    }
+                                }
+                            } else if (cache.inkGroup) {
+                                cache.inkGroup.visible = false;
+                            }
+                        } else {
+                            if (cache.inkGroup) cache.inkGroup.visible = false;
+                            if (this.hudGraphics) {
+                                const SquidRendererCls = (typeof PixiSquidRenderer !== 'undefined') ? PixiSquidRenderer : ((typeof root !== 'undefined' && root.PixiSquidRenderer) ? root.PixiSquidRenderer : null);
+                                if (SquidRendererCls && typeof SquidRendererCls.drawSquidInkBarHUD === 'function') {
+                                    const inkDrawn = SquidRendererCls.drawSquidInkBarHUD(this.hudGraphics, ent, inkSlotX, ent.y - _INK_TANK_H * 0.5, _INK_TANK_W, _INK_TANK_H);
+                                    if (inkDrawn) this._hasVectorHudContent = true;
+                                }
+                            }
+                        }
+                    } else if (cache.inkGroup) {
+                        cache.inkGroup.visible = false;
+                    }
+                } else {
+                    if (cache.inkGroup) cache.inkGroup.visible = false;
+                }
+
+                // Dodgeball Energy Gauge (Horizontal XP-styled blended Green->Yellow->Red bar above ball)
+                this._syncDodgeballGaugeForCache(cache, ent, hudTex, useHudSprites, gaugeTime);
+            }
+
+            // Universal Shared Stamina Bar Readout (0-staminaMax) below non-mothership whales
+            if (!ent.isMothership && !ent.isSquid && typeof ent.stamina === 'number') {
+                const maxStam = (typeof ent.staminaMax === 'number' && ent.staminaMax > 0) ? ent.staminaMax : 200;
+                const stamRatio = Math.max(0, Math.min(1.0, ent.stamina / maxStam));
+                const isExhausted = Boolean(ent.isStaminaExhausted);
+                const isNearMissFlash = Boolean(ent.nearMissFlashTimer > 0 && flash333);
+                const sBarW = 46;
+                const sBarH = 4;
+                const sBarX = ent.x - sBarW * 0.5;
+                const sBarY = ent.y + (ent.baseWidth || 28) + 12;
+                const threshPct = Math.max(0, Math.min(1.0, ((typeof ent.staminaExhaustionThreshold === 'number' ? ent.staminaExhaustionThreshold : (maxStam * 0.15)) / maxStam)));
+                const threshX = sBarX + sBarW * threshPct;
+                let sFillCol = 0xfef08a; // soft amber-yellow matching stamina motif
+                if (isNearMissFlash) {
+                    sFillCol = 0xfacc15;
+                } else if (isExhausted) {
+                    const exPulse = flash166;
+                    sFillCol = exPulse ? 0xef4444 : 0xf59e0b;
+                } else if (stamRatio >= 0.999) {
+                    sFillCol = 0xe2e8f0;
+                } else if (ent.team === 2) {
+                    sFillCol = 0xfca5a5;
+                } else if (ent.team === 1 && !ent.isPlayer) {
+                    sFillCol = 0x7dd3fc;
+                }
+                const sAlpha = (stamRatio >= 0.999 && !isExhausted && !isNearMissFlash) ? 0.50 : 0.92;
+                if (useHudSprites) {
+                    const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                    if (spBg) {
+                        spBg.anchor.set(0, 0);
+                        spBg.position.set(sBarX - 1, sBarY - 1);
+                        spBg.scale.set((sBarW + 2) * 0.25, (sBarH + 2) * 0.25);
+                        spBg.tint = 0x0f172a;
+                        spBg.alpha = sAlpha * 0.9;
+                    }
+                    if (stamRatio > 0.005) {
+                        const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                        if (spFill) {
+                            spFill.anchor.set(0, 0);
+                            spFill.position.set(sBarX, sBarY);
+                            spFill.scale.set((sBarW * stamRatio) * 0.25, sBarH * 0.25);
+                            spFill.tint = sFillCol;
+                            spFill.alpha = sAlpha;
+                        }
+                    }
+                    if (stamRatio < 0.999 || isExhausted) {
+                        const spThresh = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                        if (spThresh) {
+                            spThresh.anchor.set(0.5, 0);
+                            spThresh.position.set(threshX, sBarY);
+                            spThresh.scale.set(0.25, sBarH * 0.25);
+                            spThresh.tint = isExhausted ? 0xf8fafc : 0x1e293b;
+                            spThresh.alpha = sAlpha;
+                        }
+                    }
+                } else if (this.hudGraphics) {
+                    this.hudGraphics.lineStyle(0);
+                    this.hudGraphics.beginFill(0x0f172a, sAlpha * 0.9);
+                    this.hudGraphics.drawRect(sBarX - 1, sBarY - 1, sBarW + 2, sBarH + 2);
+                    this.hudGraphics.endFill();
+                    if (stamRatio > 0.005) {
+                        this.hudGraphics.beginFill(sFillCol, sAlpha);
+                        this.hudGraphics.drawRect(sBarX, sBarY, sBarW * stamRatio, sBarH);
+                        this.hudGraphics.endFill();
+                    }
+                    if (stamRatio < 0.999 || isExhausted) {
+                        this.hudGraphics.lineStyle(1.0, isExhausted ? 0xf8fafc : 0x1e293b, sAlpha);
+                        this.hudGraphics.moveTo(threshX, sBarY);
+                        this.hudGraphics.lineTo(threshX, sBarY + sBarH);
+                    }
+                }
+            }
+
+            // Health Bars
+            if (ent.maxHealth > 1) {
+                const barW = 54;
+                const barH = 6;
+                const barX = ent.x - barW / 2;
+                const barY = ent.y - (ent.baseWidth || 28) - 28;
+                const hpRatio = Math.max(0, ent.health / ent.maxHealth);
+                if (useHudSprites) {
+                    const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.healthBg);
+                    if (spBg) {
+                        spBg.anchor.set(3 / 60, 3 / 12);
+                        spBg.position.set(barX, barY);
+                        spBg.scale.set(0.5, 0.5);
+                    }
+                    if (hpRatio > 0.001) {
+                        const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                        if (spFill) {
+                            spFill.anchor.set(0, 0);
+                            spFill.position.set(barX, barY);
+                            spFill.scale.set((barW * hpRatio) * 0.25, barH * 0.25);
+                            spFill.tint = 0xef4444;
+                        }
+                    }
+                    for (let s = 1; s < ent.maxHealth; s++) {
+                        const spDiv = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                        if (spDiv) {
+                            spDiv.anchor.set(0.5, 0);
+                            spDiv.position.set(barX + (barW * (s / ent.maxHealth)), barY);
+                            spDiv.scale.set(0.25, barH * 0.25);
+                            spDiv.tint = 0x000000;
+                            spDiv.alpha = 0.45;
+                        }
+                    }
+                } else {
+                    this.hudGraphics.lineStyle(1.0, 0xffffff, 1.0);
+                    this.hudGraphics.beginFill(0x000000, 0.75);
+                    this.hudGraphics.drawRect(barX - 1, barY - 1, barW + 2, barH + 2);
+                    this.hudGraphics.endFill();
+                    this.hudGraphics.lineStyle(0);
+                    this.hudGraphics.beginFill(0xef4444, 1.0);
+                    this.hudGraphics.drawRect(barX, barY, barW * hpRatio, barH);
+                    this.hudGraphics.endFill();
+                    this.hudGraphics.lineStyle(1.0, 0x000000, 0.45);
+                    for (let s = 1; s < ent.maxHealth; s++) {
+                        const divX = barX + (barW * (s / ent.maxHealth));
+                        this.hudGraphics.moveTo(divX, barY);
+                        this.hudGraphics.lineTo(divX, barY + barH);
+                    }
+                }
+            }
+
+            // Reinforcement Despawn Bar
+            if (ent.isReinforcementAI && ent.despawnTimer !== null) {
+                const tBarW = 46;
+                const tBarH = 4;
+                const tBarX = ent.x - tBarW / 2;
+                const tBarY = ent.y - (ent.baseWidth || 28) - 10;
+                const ratio = Math.max(0, ent.despawnTimer / (ent.maxDespawnTimer || 30.0));
+                const fillCol = ratio > 0.25 ? 0x38bdf8 : 0xf43f5e;
+                if (useHudSprites) {
+                    const spBg = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                    if (spBg) {
+                        spBg.anchor.set(0, 0);
+                        spBg.position.set(tBarX - 1, tBarY - 1);
+                        spBg.scale.set((tBarW + 2) * 0.25, (tBarH + 2) * 0.25);
+                        spBg.tint = 0x0f172a;
+                        spBg.alpha = 0.65;
+                    }
+                    if (ratio > 0.001) {
+                        const spFill = PixiUtils.acquirePooledSprite(this._hudSpritePool, hudTex.solid);
+                        if (spFill) {
+                            spFill.anchor.set(0, 0);
+                            spFill.position.set(tBarX, tBarY);
+                            spFill.scale.set((tBarW * ratio) * 0.25, tBarH * 0.25);
+                            spFill.tint = fillCol;
+                        }
+                    }
+                } else {
+                    this.hudGraphics.lineStyle(0);
+                    this.hudGraphics.beginFill(0x0f172a, 0.65);
+                    this.hudGraphics.drawRect(tBarX - 1, tBarY - 1, tBarW + 2, tBarH + 2);
+                    this.hudGraphics.endFill();
+                    this.hudGraphics.beginFill(fillCol, 1.0);
+                    this.hudGraphics.drawRect(tBarX, tBarY, tBarW * ratio, tBarH);
+                    this.hudGraphics.endFill();
+                }
+            }
+
+            // Dazed Star Collage (Animated 5-pointed cartoon stars matching drawDazedStarCollage)
+            const isDazedFx = Boolean(ent.isDazedFaceActive || (ent.dazeValue || 0) >= 50);
+            const showDazeStars = isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled);
+            if (showDazeStars && this.meshRenderer && this.meshRenderer.cartoonStarTexture && typeof PIXI !== 'undefined' && this.whaleLayer) {
+                if (!cache.dazedStarSprites) {
+                    cache.dazedStarSprites = [];
+                    for (let st = 0; st < 3; st++) {
+                        const sp = new PIXI.Sprite(this.meshRenderer.cartoonStarTexture);
+                        sp.anchor.set(0.5, 0.5);
+                        this.whaleLayer.addChild(sp);
+                        cache.dazedStarSprites.push(sp);
+                    }
+                }
+                const dSpeed = (typeof dazedStarOrbitSpeed !== 'undefined' ? dazedStarOrbitSpeed : 4.2);
+                const S = (typeof dazedStarScale !== 'undefined' ? dazedStarScale : 10);
+                const dTime = nowSec * dSpeed;
+                const tusk = (typeof ent.getTuskLine === 'function') ? ent.getTuskLine() : null;
+                const midX = tusk ? (tusk.rootX + (tusk.tipX - tusk.rootX) * 0.62) : (ent.x + Math.cos(ent.angle) * 28);
+                const midY = tusk ? (tusk.rootY + (tusk.tipY - tusk.rootY) * 0.62) : (ent.y + Math.sin(ent.angle) * 28);
+                const cX = midX - Math.sin(ent.angle) * ((ent.baseWidth || 28) * 0.58 + 8);
+                const cY = midY + Math.cos(ent.angle) * ((ent.baseWidth || 28) * 0.58 + 8);
+                for (let st = 0; st < 3; st++) {
+                    const cfg = _DAZED_STAR_OFFS[st];
+                    const sp = cache.dazedStarSprites[st];
+                    sp.visible = true;
+                    sp.position.set(cX + cfg.bx * S + Math.cos(dTime + cfg.phase) * (cfg.rx * S), cY + cfg.by * S + Math.sin(dTime * 1.3 + cfg.phase) * (cfg.ry * S));
+                    sp.rotation = cfg.rot + Math.sin(dTime * 1.6 + cfg.phase) * 0.38;
+                    sp.scale.set(((cfg.scale * S) / 22) * (1.0 + Math.sin(dTime * 2.2 + cfg.phase) * 0.10));
+                }
+            } else {
+                if (cache.dazedStarSprites) {
+                    for (let st = 0; st < cache.dazedStarSprites.length; st++) cache.dazedStarSprites[st].visible = false;
+                }
+                if (isDazedFx && !ent.isMothership && (typeof dazedStarIconEnabled === 'undefined' || dazedStarIconEnabled)) {
+                    const time = now5ms;
+                    const headX = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].x : ent.x;
+                    const headY = (ent.nodes && ent.nodes.length > 0) ? ent.nodes[0].y : ent.y;
+                    this.hudGraphics.lineStyle(1.0, 0xca8a04, 1.0);
+                    this.hudGraphics.beginFill(0xfde047, 1.0);
+                    for (let st = 0; st < 3; st++) {
+                        const starAng = time + (st * Math.PI * 2 / 3);
+                        this.hudGraphics.drawCircle(headX + Math.cos(starAng) * 26, headY + Math.sin(starAng) * 14 - 15, 3.5);
+                    }
+                    this.hudGraphics.endFill();
+                }
+            }
+
+            // Harpoon Robowhale Tactical Mode Badge beneath Fuel Tank
+            const showHarpBadge = Boolean(ent.isRobo && ent.isHarpoonWhale && ent.isPlayer && !ent.heldDodgeball && !(ent.dodgeballBarFade > 0.001) && (ent.tankFade === undefined || ent.tankFade > 0.001));
+            if (showHarpBadge && this.meshRenderer && this.meshRenderer.harpoonModeShootTex && typeof PIXI !== 'undefined' && this.whaleLayer) {
+                if (!cache.harpoonBadgeSprite) {
+                    cache.harpoonBadgeSprite = new PIXI.Sprite(this.meshRenderer.harpoonModeShootTex);
+                    cache.harpoonBadgeSprite.anchor.set(0.5, 0.0);
+                    this.whaleLayer.addChild(cache.harpoonBadgeSprite);
+                }
+                const isShoot = (ent.harpoonMode === 'SHOOT');
+                cache.harpoonBadgeSprite.texture = isShoot ? this.meshRenderer.harpoonModeShootTex : (this.meshRenderer.harpoonModeBoostTex || this.meshRenderer.harpoonModeShootTex);
+                cache.harpoonBadgeSprite.position.set(ent.x + 36 + 7, ent.y + 25 + 8);
+                cache.harpoonBadgeSprite.scale.set(0.5);
+                cache.harpoonBadgeSprite.alpha = 0.90 * (ent.tankFade !== undefined ? ent.tankFade : 1.0);
+                cache.harpoonBadgeSprite.visible = true;
+            } else if (cache.harpoonBadgeSprite) {
+                cache.harpoonBadgeSprite.visible = false;
+            }
+        }
+        }
+
 
         updateMineralDeposits(camera, width, height) {
             if (typeof mineralDeposits === 'undefined' || !mineralDeposits) return;

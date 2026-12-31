@@ -49,20 +49,10 @@
         [[1.15, -0.14], [0.64, 0.48], [-0.82, 0.62], [-1.08, -0.24], [0.18, -0.72]]
     ];
 
-    function _darkenHexColor(num, factor) {
-        const r = Math.max(0, Math.round(((num >> 16) & 0xff) * factor));
-        const g = Math.max(0, Math.round(((num >> 8) & 0xff) * factor));
-        const b = Math.max(0, Math.round((num & 0xff) * factor));
-        return (r << 16) | (g << 8) | b;
-    }
+    const _darkenHexColor = PixiUtils.adjustHexColor;
 
     function _blendHexColors(baseHex, tintHex, t) {
-        if (t <= 0) return baseHex;
-        const inv = 1.0 - t;
-        const r = Math.min(255, Math.max(0, Math.round(((baseHex >> 16) & 0xff) * inv + ((tintHex >> 16) & 0xff) * t)));
-        const g = Math.min(255, Math.max(0, Math.round(((baseHex >> 8) & 0xff) * inv + ((tintHex >> 8) & 0xff) * t)));
-        const b = Math.min(255, Math.max(0, Math.round((baseHex & 0xff) * inv + (tintHex & 0xff) * t)));
-        return (r << 16) | (g << 8) | b;
+        return t <= 0 ? baseHex : PixiUtils.mixHexColor(baseHex, tintHex, t);
     }
 
     class PixiCombatVfxManager {

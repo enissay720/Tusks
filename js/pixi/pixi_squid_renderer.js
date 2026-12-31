@@ -35,13 +35,7 @@
     }
 
     const _camoPalScratch = {};
-    function _mixHexNum(a, b, t) {
-        const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
-        const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
-        return ((Math.round(ar + (br - ar) * t) & 255) << 16)
-            | ((Math.round(ag + (bg - ag) * t) & 255) << 8)
-            | (Math.round(ab + (bb - ab) * t) & 255);
-    }
+    const _mixHexNum = PixiUtils.mixHexColor;
 
     function _getStealthPalette(pal, squid) {
         if (!squid || !squid.isHiding) return pal;

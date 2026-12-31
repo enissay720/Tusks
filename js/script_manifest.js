@@ -70,6 +70,9 @@
         ],
         collisions: [
             'collisions/collision_obstacles.js',
+            'collisions/collision_combat_helpers.js',
+            'collisions/collision_combat_shields.js',
+            'collisions/collision_combat_tusk.js',
             'collisions/collision_combat.js',
             'collisions.js'
         ],
@@ -85,6 +88,8 @@
             'grabbable/item_weapons.js',
             'grabbable/item_flail.js',
             'grabbable/item_shield_armor.js',
+            'grabbable/item_debris.js',
+            'grabbable/item_ruby_wand.js',
             'grabbable/items_render.js',
             'grabbable_items.js'
         ]
@@ -106,7 +111,6 @@
 
     const PIXI_RENDER_SCRIPTS = [
         'pixi/pixi_utils.js',
-        'pixi/pixi_graphics_adapter.js',
         'pixi/pixi_volumetric_shader.js',
         'pixi/pixi_floor_manager.js',
         'pixi/pixi_prop_lighting_shader.js',
@@ -190,7 +194,6 @@
             '@collisions',
             'ai/aiDodging.js',
             'ai/aiDefault.js',
-            'ai/aiFlanker.js',
             'ai/aiSquid.js',
             '@aiDodgeball',
             '@narwhal',
@@ -272,7 +275,6 @@
             '@projectiles',
             'ai/aiDodging.js',
             'ai/aiDefault.js',
-            'ai/aiFlanker.js',
             'ai/aiSquid.js',
             '@aiDodgeball',
             '@narwhal',

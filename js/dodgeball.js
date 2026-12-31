@@ -40,12 +40,7 @@ function _readDodgeballFloorDepthVisuals(b) {
 }
 
 function _darkenDbColor(hex, factor) {
-    if (typeof darkenHexColor === 'function') return darkenHexColor(hex, factor);
-    const f = Math.max(0, Math.min(1, factor));
-    const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * f)));
-    const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 255) * f)));
-    const bl = Math.min(255, Math.max(0, Math.round((hex & 255) * f)));
-    return (r << 16) | (g << 8) | bl;
+    return darkenHexColor(hex, factor);
 }
 
 // Lazy GPU-baked sprite textures for Dodgeballs & SpeedBall afterimages (eliminates per-frame CPU tessellation)
@@ -308,7 +303,7 @@ function renderPixiDodgeballs(graphics, camera, width, height) {
             const b = dodgeballs[i];
             if (!b || b.isDead || b.x < viewL || b.x > viewR || b.y < viewT || b.y > viewB) continue;
 
-            const elev = (b.state === 'CARRIED' && typeof b.getShadowElevation === 'function') ? b.getShadowElevation() : b.getElevation();
+            const elev = (typeof b.getShadowElevation === 'function') ? b.getShadowElevation() : b.getElevation();
             const depthVis = _readDodgeballFloorDepthVisuals(b);
             const renderScale = 1.0 + 0.18 * elev;
             const r = b.radius * renderScale;

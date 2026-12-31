@@ -422,6 +422,7 @@ HarpoonProjectile.prototype.castAimRay = function(snoutX, snoutY, dirX, dirY, ma
             const other = whaleList[i];
             if (!other || other === shooter || other.isDead) continue;
             if (shooter && shooter.team !== 0 && shooter.team === other.team) continue;
+            if (shooter && typeof areInLoveProtected === 'function' && areInLoveProtected(shooter, other)) continue;
 
             // AABB pruning on whale center
             if (Math.abs(other.x - snoutX) > closestDist + 220 || Math.abs(other.y - snoutY) > closestDist + 220) continue;
@@ -540,10 +541,7 @@ HarpoonProjectile.prototype.getReticleState = function(camera) {
     // The reticle only goes as far as the max range from the player (stops following mouse past max range)
     const maxRange = this.maxRange || HARPOON_DEFAULT_MAX_RANGE;
     const _advInp = (typeof InputManager !== 'undefined' && InputManager && InputManager.state) ? InputManager.state : null;
-    const _useAdvAim = Boolean(
-        typeof MovementSystem !== 'undefined' && MovementSystem && MovementSystem.isAdvancedControlMode()
-        && _advInp && (_advInp.aimMag || 0) > 0.001
-    );
+    const _useAdvAim = Boolean(_advInp && (_advInp.aimMag || 0) > 0.001);
     const targetWorldDist = _useAdvAim ? (maxRange * Math.max(0.25, Math.min(1.0, _advInp.aimMag))) : Math.min(worldDist, maxRange);
 
     // Reticle position is along the current facing angle (or Right Stick aimAngle in Advanced mode),
