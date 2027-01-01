@@ -63,6 +63,12 @@
             'naval/mine_render.js',
             'navalMine.js'
         ],
+        aiUtility: [
+            'ai/aiUtility.js',
+            'ai/ai_utility_scanners.js',
+            'ai/ai_utility_actions.js',
+            'ai/ai_utility_combat.js'
+        ],
         aiDodgeball: [
             'ai/ai_dodgeball_defense.js',
             'ai/ai_dodgeball_offense.js',
@@ -114,6 +120,7 @@
         'pixi/pixi_volumetric_shader.js',
         'pixi/pixi_floor_manager.js',
         'pixi/pixi_prop_lighting_shader.js',
+        'pixi/pixi_radial_extrusion.js',
         'pixi/pixi_prop_manager.js',
         'pixi/pixi_squid_renderer.js',
         'pixi/pixi_fauna_manager.js',
@@ -192,8 +199,7 @@
         );
         tokens.push(
             '@collisions',
-            'ai/aiDodging.js',
-            'ai/aiDefault.js',
+            '@aiUtility',
             'ai/aiSquid.js',
             '@aiDodgeball',
             '@narwhal',
@@ -226,8 +232,7 @@
             'fauna/fauna_combat.js',
             'entities/squid_core.js',
             'fauna/squid_combat.js',
-            'ai/aiDodging.js',
-            'ai/aiDefault.js',
+            '@aiUtility',
             'ai/aiSquid.js',
             '@narwhal',
             '@collisions',
@@ -241,6 +246,7 @@
             'obstacles.js',
             '@environment',
             'pixi/pixi_prop_lighting_shader.js',
+            'pixi/pixi_radial_extrusion.js',
             'pixi/pixi_prop_manager.js'
         ]);
     }
@@ -273,8 +279,7 @@
             'rapier_rope.js',
             '@grabbable',
             '@projectiles',
-            'ai/aiDodging.js',
-            'ai/aiDefault.js',
+            '@aiUtility',
             'ai/aiSquid.js',
             '@aiDodgeball',
             '@narwhal',

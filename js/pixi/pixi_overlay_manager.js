@@ -1805,6 +1805,8 @@
                 ? (this._placementPromptEl || (this._placementPromptEl = document.getElementById('hudPlacementPrompt')))
                 : null;
             if (typeof isPlacementMode !== 'undefined' && isPlacementMode && typeof mouse !== 'undefined') {
+                const deleting = Boolean(typeof isDeleteMode !== 'undefined' && isDeleteMode);
+                const cursorColor = deleting ? 0xef4444 : 0x10b981;
                 const radius = 22;
                 const mx = mouse.x;
                 const my = mouse.y;
@@ -1812,7 +1814,7 @@
 
                 for (let s = 0; s < 2; s++) {
                     const baseAngle = time + (s === 0 ? 0 : Math.PI);
-                    this.overlayGraphics.lineStyle(3.6, 0x10b981, 1.0);
+                    this.overlayGraphics.lineStyle(3.6, cursorColor, 1.0);
                     this.overlayGraphics.arc(mx, my, radius, baseAngle, baseAngle + Math.PI * 0.74);
 
                     const headAngle = baseAngle + Math.PI * 0.74;
@@ -1820,7 +1822,7 @@
                     const ay = my + Math.sin(headAngle) * radius;
                     const tanAngle = headAngle + Math.PI * 0.5;
                     this.overlayGraphics.lineStyle(0);
-                    this.overlayGraphics.beginFill(0x10b981, 1.0);
+                    this.overlayGraphics.beginFill(cursorColor, 1.0);
                     this.overlayGraphics.drawPolygon([
                         ax + Math.cos(tanAngle) * 7.5, ay + Math.sin(tanAngle) * 7.5,
                         ax - Math.cos(tanAngle - 0.7) * 7.5, ay - Math.sin(tanAngle - 0.7) * 7.5,
@@ -1828,37 +1830,69 @@
                     ]);
                     this.overlayGraphics.endFill();
                 }
+                if (deleting) {
+                    // Inner red X crosshair for unmistakable Delete Mode readability
+                    this.overlayGraphics.lineStyle(2.4, 0xef4444, 0.95);
+                    this.overlayGraphics.moveTo(mx - 6, my - 6);
+                    this.overlayGraphics.lineTo(mx + 6, my + 6);
+                    this.overlayGraphics.moveTo(mx + 6, my - 6);
+                    this.overlayGraphics.lineTo(mx - 6, my + 6);
+                    this.overlayGraphics.lineStyle(0);
+                }
 
                 if (promptEl) {
                     promptEl.classList.remove('hidden');
                     promptEl.style.left = `${Math.round(mx)}px`;
                     promptEl.style.top = `${Math.round(my)}px`;
                     const titleEl = this._placementTitleEl || (this._placementTitleEl = document.getElementById('hudPlacementTitle'));
+                    const subEl = this._placementSubEl || (this._placementSubEl = document.getElementById('hudPlacementSub'));
                     if (titleEl) {
-                        let deployName = 'Random FFA Enemy (T0)';
-                        const pType = (typeof placementEntityType !== 'undefined') ? placementEntityType : '';
-                        const gItemDef = (typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && GRABBABLE_ITEM_TYPES[pType]) ? GRABBABLE_ITEM_TYPES[pType] : null;
-                        const isPropType = (pType === 'mineral' || pType === 'mine' || pType === 'dodgeball' || pType === 'mini_mine' || Boolean(gItemDef));
-                        if (pType === 'mineral') deployName = 'Mineral Deposit (15 HP)';
-                        else if (pType === 'mine') deployName = 'Naval Mine (Explosive • 8 Prongs)';
-                        else if (pType === 'mini_mine') deployName = 'Mini Mine (Throwable Item • 0.7s Fuse)';
-                        else if (gItemDef) deployName = `${gItemDef.label}${gItemDef.description ? ' (' + gItemDef.description + ')' : ''}`;
-                        else if (pType === 'mothership') deployName = 'Mothership Boss (T3, Non-Mission)';
-                        else if (pType === 'robowhale') deployName = 'Robowhale (Tier 1)';
-                        else if (pType === 'robowhale_t2') deployName = 'Tier 2 Robowhale [Lv 10, 2 HP]';
-                        else if (pType === 'robowhale_t3') deployName = 'Tier 3 Robowhale [Lv 20, 3 HP]';
-                        else if (pType === 'reinforcement') deployName = 'reinforcmentAI (T1 • 100s Default)';
-                        else if (pType === 'friendly') deployName = 'Friendly AI (T1)';
-                        else if (pType === 'enemy') deployName = 'Enemy AI (T2)';
-                        else if (pType === 'zombie') deployName = 'Undead Zombie (T4 • Infectious)';
-                        else if (pType === 'squid') deployName = 'Squid (Utility AI • 5 Arms, 2 Tentacles)';
-                        else if (pType === 'dodgeball') deployName = 'Dodgeball (Neutral / Team Combat Ball)';
-                        else if (pType === 'dodgeball_team1') deployName = 'DodgeballAI (Team 1 • Blue)';
-                        else if (pType === 'dodgeball_team2') deployName = 'DodgeballAI (Team 2 • Red)';
-                        if (!isPropType && typeof placementEntityNoAI !== 'undefined' && placementEntityNoAI) {
-                            deployName += ' [No AI]';
+                        if (deleting) {
+                            titleEl.textContent = 'Delete Mode (Click Any Entity)';
+                            titleEl.className = 'text-[11px] font-bold text-red-700';
+                        } else {
+                            titleEl.className = 'text-[11px] font-bold text-emerald-700';
+                            let deployName = 'Random FFA Enemy (T0)';
+                            const pType = (typeof placementEntityType !== 'undefined') ? placementEntityType : '';
+                            const gItemDef = (typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && GRABBABLE_ITEM_TYPES[pType]) ? GRABBABLE_ITEM_TYPES[pType] : null;
+                            const isObsType = (typeof pType === 'string' && pType.startsWith('obs_'));
+                            const isPropType = (isObsType || pType === 'mineral' || pType === 'mine' || pType === 'dodgeball' || pType === 'mini_mine' || Boolean(gItemDef));
+                            if (pType === 'obs_test_pillar') deployName = 'Test Rectangular Pillar (Radial Extrusion)';
+                            else if (pType === 'obs_jagged_boulder') deployName = 'Jagged Boulder (Tiered • H: 70)';
+                            else if (pType === 'obs_boulder_solid') deployName = 'Obstacle: Solid Boulder';
+                            else if (pType === 'obs_boulder_broken') deployName = 'Obstacle: Broken Boulder';
+                            else if (pType === 'obs_boulder_lobed') deployName = 'Obstacle: Lobed Boulder';
+                            else if (pType === 'obs_boulder_hollow') deployName = 'Obstacle: Hollow Boulder';
+                            else if (pType === 'obs_ship_mast') deployName = 'Obstacle: Ship Mast';
+                            else if (pType === 'obs_ship_planks') deployName = 'Obstacle: Deck Planks';
+                            else if (pType === 'obs_ship_anchor') deployName = 'Obstacle: Ship Anchor';
+                            else if (pType === 'obs_ship_cannon') deployName = 'Obstacle: Naval Cannon';
+                            else if (pType === 'mineral') deployName = 'Mineral Deposit (15 HP)';
+                            else if (pType === 'mine') deployName = 'Naval Mine (Explosive • 8 Prongs)';
+                            else if (pType === 'mini_mine') deployName = 'Mini Mine (Throwable Item • 0.7s Fuse)';
+                            else if (gItemDef) deployName = `${gItemDef.label}${gItemDef.description ? ' (' + gItemDef.description + ')' : ''}`;
+                            else if (pType === 'mothership') deployName = 'Mothership Boss (T3, Non-Mission)';
+                            else if (pType === 'robowhale') deployName = 'Robowhale (Tier 1)';
+                            else if (pType === 'robowhale_t2') deployName = 'Tier 2 Robowhale [Lv 10, 2 HP]';
+                            else if (pType === 'robowhale_t3') deployName = 'Tier 3 Robowhale [Lv 20, 3 HP]';
+                            else if (pType === 'reinforcement') deployName = 'reinforcmentAI (T1 • 100s Default)';
+                            else if (pType === 'friendly') deployName = 'Friendly AI (T1)';
+                            else if (pType === 'enemy') deployName = 'Enemy AI (T2)';
+                            else if (pType === 'zombie') deployName = 'Undead Zombie (T4 • Infectious)';
+                            else if (pType === 'squid') deployName = 'Squid (Utility AI • 5 Arms, 2 Tentacles)';
+                            else if (pType === 'dodgeball') deployName = 'Dodgeball (Neutral / Team Combat Ball)';
+                            else if (pType === 'dodgeball_team1') deployName = 'DodgeballAI (Team 1 • Blue)';
+                            else if (pType === 'dodgeball_team2') deployName = 'DodgeballAI (Team 2 • Red)';
+                            if (!isPropType && typeof placementEntityNoAI !== 'undefined' && placementEntityNoAI) {
+                                deployName += ' [No AI]';
+                            }
+                            titleEl.textContent = `Multi-Deploy: ${deployName}`;
                         }
-                        titleEl.textContent = `Multi-Deploy: ${deployName}`;
+                    }
+                    if (subEl) {
+                        subEl.textContent = deleting
+                            ? '[L-Click: Delete • R-Click/Esc: Stop]'
+                            : '[L-Click: Spawn • R-Click/Esc: Stop]';
                     }
                 }
             } else if (promptEl && !promptEl.classList.contains('hidden')) {

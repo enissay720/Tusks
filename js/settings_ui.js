@@ -567,6 +567,9 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 <button id="btnSpawnEntity" class="stone-btn-moss w-full py-2.5 px-3 text-xs flex items-center justify-center gap-1.5">
 <span>Activate Placement Mode</span>
 </button>
+<button type="button" id="btnDeleteMode" class="w-full py-2 px-3 rounded-lg border-2 border-red-700 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-extrabold text-xs uppercase tracking-wide shadow-sm transition cursor-pointer flex items-center justify-center gap-1.5">
+<span>Delete Mode (Red Cursor)</span>
+</button>
 </div>
 <div id="spawnItemsSection" class="bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-2.5">
 <div>
@@ -588,6 +591,30 @@ ${_c("Ragdoll Floor", "id=\"cbSiltRagdollFloor\" data-config=\"siltTriggerRagdol
 </div>
 <button id="btnSpawnItem" class="stone-btn-moss w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5">
 <span>Spawn Selected Item</span>
+</button>
+</div>
+<div id="spawnObstaclesSection" class="bg-slate-50/80 p-3 rounded-xl border border-slate-300 space-y-2.5">
+<div>
+<label class="font-black text-slate-900 block text-xs uppercase tracking-wider mb-0.5">Obstacles</label>
+<p class="text-[10px] text-gray-600 font-normal">Arena obstacles and the 3D radial-extrusion test pillar. Flat z = 0 collision footprint stays visible even when leaning or faded.</p>
+</div>
+<div class="space-y-1">
+<label for="selSpawnObstacle" class="text-gray-700 font-bold block text-[11px]">Obstacle Choice</label>
+<select id="selSpawnObstacle" class="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-bold text-gray-800 cursor-pointer shadow-sm">
+<option value="obs_test_pillar">Test Rectangular Pillar (Radial Extrusion 3D)</option>
+<option value="obs_jagged_boulder">Jagged Boulder (Tiered • H: 70)</option>
+<option value="obs_boulder_solid">Solid Boulder</option>
+<option value="obs_boulder_broken">Broken Boulder (C-Shape)</option>
+<option value="obs_boulder_lobed">Lobed Boulder</option>
+<option value="obs_boulder_hollow">Hollow Boulder (U-Shape)</option>
+<option value="obs_ship_mast">Splintered Ship Mast</option>
+<option value="obs_ship_planks">Deck Planks</option>
+<option value="obs_ship_anchor">Ship Anchor</option>
+<option value="obs_ship_cannon">Naval Cannon</option>
+</select>
+</div>
+<button id="btnSpawnObstacle" class="stone-btn-moss w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5">
+<span>Spawn Selected Obstacle</span>
 </button>
 </div>
 </div>`;

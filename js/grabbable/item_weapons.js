@@ -1154,7 +1154,225 @@
             }
         }
 
+        isAiSwinging() {
+            return Boolean(this._aiSwingPhase && this._aiSwingPhase !== 'idle');
+        }
+
+        _getAiSwingProfile() {
+            const kind = this.isFlail ? 'mace' : (this.isAxe ? 'axe' : 'sword');
+            const cfg = (typeof aiWeaponSwingConfig !== 'undefined' && aiWeaponSwingConfig && aiWeaponSwingConfig[kind])
+                ? aiWeaponSwingConfig[kind]
+                : null;
+            if (kind === 'mace') {
+                return {
+                    windupMin: cfg ? cfg.windupMin : 0.42,
+                    windupMax: cfg ? cfg.windupMax : 0.56,
+                    executeDur: cfg ? cfg.executeDur : 0.28,
+                    recoverDur: cfg ? cfg.recoverDur : 0.22,
+                    windupOffset: 1.28,
+                    arcHalf: 1.20,
+                    driveOmega: 16.5
+                };
+            }
+            if (kind === 'axe') {
+                return {
+                    windupMin: cfg ? cfg.windupMin : 0.36,
+                    windupMax: cfg ? cfg.windupMax : 0.48,
+                    executeDur: cfg ? cfg.executeDur : 0.24,
+                    recoverDur: cfg ? cfg.recoverDur : 0.18,
+                    windupOffset: 1.20,
+                    arcHalf: 1.16,
+                    driveOmega: 18.0
+                };
+            }
+            return {
+                windupMin: cfg ? cfg.windupMin : 0.24,
+                windupMax: cfg ? cfg.windupMax : 0.34,
+                executeDur: cfg ? cfg.executeDur : 0.20,
+                recoverDur: cfg ? cfg.recoverDur : 0.14,
+                windupOffset: 1.10,
+                arcHalf: 1.08,
+                driveOmega: 20.0
+            };
+        }
+
+        /**
+         * Initiates a deterministic, telegraphed AI melee swing: windup -> execute -> recover.
+         * Prevents overlapping windups on the same whale and gates on stamina.
+         */
+        startAiSwing(whale, targetAng, swingSide) {
+            if (!whale || whale.isDead || this.isDead || this.isBroken || this.isThrownWeapon) return false;
+            if (this.isAiSwinging()) return false;
+            if (whale._aiActiveWeaponSwing && whale._aiActiveWeaponSwing !== this) return false;
+            if (whale.isStaminaExhausted) return false;
+            if (typeof whale.canUseStaminaAbility === 'function' && !whale.canUseStaminaAbility()) return false;
+
+            const prof = this._getAiSwingProfile();
+            const dazeNorm = Math.max(0, Math.min(1, (Number(whale.dazeValue) || 0) / 100));
+            const baseDur = prof.windupMin + Math.random() * Math.max(0, prof.windupMax - prof.windupMin);
+            const dur = baseDur * (1.0 + dazeNorm * 0.75);
+            const aimJitter = dazeNorm > 0 ? ((Math.random() - 0.5) * dazeNorm * 0.70) : 0;
+            const side = this.attachedFlipper || 'right';
+            const sideSign = (typeof swingSide === 'number' && swingSide !== 0)
+                ? (swingSide > 0 ? 1 : -1)
+                : (side === 'left' ? -1 : 1);
+
+            this._aiSwingPhase = 'windup';
+            this._aiSwingTimer = dur;
+            this._aiSwingDuration = dur;
+            this._aiSwingBaseAng = ((typeof targetAng === 'number' && Number.isFinite(targetAng)) ? targetAng : (whale.angle || 0)) + aimJitter;
+            this._aiSwingDir = sideSign;
+            this._aiSwingProfile = prof;
+            this._aiSwingDazeNorm = dazeNorm;
+            whale._aiActiveWeaponSwing = this;
+
+            if (typeof whale.setActiveEquipmentAction === 'function') {
+                whale.setActiveEquipmentAction('weapon');
+            } else {
+                whale.isWeaponActive = true;
+                whale.isShieldRaised = false;
+            }
+            if (side === 'left') whale.isLeftWeaponActive = true;
+            else whale.isRightWeaponActive = true;
+            return true;
+        }
+
+        cancelAiSwing(whale) {
+            this._aiSwingPhase = 'idle';
+            this._aiSwingTimer = 0;
+            this._aiSwingDuration = 0;
+            this._aiSwingProfile = null;
+            const actor = whale || this.carrier;
+            if (actor) {
+                if (actor._aiActiveWeaponSwing === this) actor._aiActiveWeaponSwing = null;
+                const side = this.attachedFlipper || 'right';
+                if (side === 'left') actor.isLeftWeaponActive = false;
+                else actor.isRightWeaponActive = false;
+                if (!actor.isLeftWeaponActive && !actor.isRightWeaponActive) {
+                    actor.isWeaponActive = false;
+                }
+            }
+        }
+
+        /**
+         * Advances deterministic AI swing phases ('windup' | 'execute' | 'recover' | 'idle').
+         * Pulls the weapon back clearly during windup, drives a forceful arc during execute
+         * (including direct tangential ball impulse on maces/flails), then recovers cleanly.
+         */
+        updateAiSwing(whale, dt, targetX, targetY) {
+            const phase = this._aiSwingPhase || 'idle';
+            if (phase === 'idle') return 'idle';
+            if (!whale || whale.isDead || this.isDead || this.isBroken || this.isThrownWeapon) {
+                this.cancelAiSwing(whale);
+                return 'idle';
+            }
+
+            const safeDt = (dt > 0 && dt < 0.25) ? dt : 0.016;
+            const prof = this._aiSwingProfile || this._getAiSwingProfile();
+            const dazeNorm = Math.max(0, Math.min(1, (Number(whale.dazeValue) || 0) / 100));
+            const speedScale = 1.0 - dazeNorm * 0.45;
+            const side = this.attachedFlipper || 'right';
+            const dir = this._aiSwingDir || 1;
+            // Use far aim radius so _computeWeaponArmTarget360 tracks the exact swing arc cleanly
+            // without triggering close-cursor cock-back clamping
+            const aimReach = Math.max(260, (this.worldLength || 90) * 3.0);
+
+            // Track target gently during windup so swing aligns cleanly without teleporting
+            // (dazed whales track noticeably slower and sway off-target)
+            if (phase === 'windup' && Number.isFinite(targetX) && Number.isFinite(targetY)) {
+                const liveAng = Math.atan2(targetY - whale.y, targetX - whale.x);
+                let dAng = liveAng - this._aiSwingBaseAng;
+                while (dAng > Math.PI) dAng -= Math.PI * 2;
+                while (dAng < -Math.PI) dAng += Math.PI * 2;
+                this._aiSwingBaseAng += dAng * Math.min(1.0, safeDt * 4.5 * (1.0 - dazeNorm * 0.65));
+            }
+
+            this._aiSwingTimer = Math.max(0, (this._aiSwingTimer || 0) - safeDt);
+            const dur = Math.max(0.04, this._aiSwingDuration || 0.25);
+            const p = Math.max(0.0, Math.min(1.0, 1.0 - (this._aiSwingTimer / dur)));
+
+            let desiredAng = this._aiSwingBaseAng;
+            if (phase === 'windup') {
+                // Smooth ease-out pull-back away from target (clear visual telegraph)
+                const ease = 1.0 - (1.0 - p) * (1.0 - p);
+                desiredAng = this._aiSwingBaseAng + dir * (prof.windupOffset * (0.35 + 0.65 * ease));
+                whale.targetAngle = this._aiSwingBaseAng;
+                if (side === 'left') whale.isLeftWeaponActive = true;
+                else whale.isRightWeaponActive = true;
+                whale.isWeaponActive = true;
+                whale.isShieldRaised = false;
+            } else if (phase === 'execute') {
+                // Forceful smoothstep drive through full strike arc across target zone (weakened by daze)
+                const s = p * p * (3.0 - 2.0 * p);
+                const wobble = dazeNorm > 0 ? (Math.sin((whale.swimPhase || 0) * 7.5 + p * 6.0) * dazeNorm * 0.28) : 0;
+                desiredAng = this._aiSwingBaseAng + wobble + dir * (prof.windupOffset - s * (prof.windupOffset + prof.arcHalf));
+                const omega = -dir * prof.driveOmega * speedScale * (0.75 + 0.55 * Math.sin(p * Math.PI));
+                this.swingAngVel = omega;
+                // Push flipper angular velocity along the strike arc (armWorld = bodyAng + sideSign*(PI-finAngle))
+                const sideSign = (side === 'left') ? -1 : 1;
+                const targetFinVel = -omega * sideSign;
+                if (side === 'left') {
+                    whale.finVelLeft = (whale.finVelLeft || 0) * 0.35 + targetFinVel * 0.65;
+                    whale.isLeftWeaponActive = true;
+                } else {
+                    whale.finVelRight = (whale.finVelRight || 0) * 0.35 + targetFinVel * 0.65;
+                    whale.isRightWeaponActive = true;
+                }
+                whale.targetAngle = this._aiSwingBaseAng;
+                whale.isWeaponActive = true;
+
+                // For maces/flails: inject direct tangential velocity onto the chain head so swings are decisive
+                if (this.isFlail && this.chain && this.chain.headBody) {
+                    const hb = this.chain.headBody;
+                    const rx = hb.position.x - whale.x;
+                    const ry = hb.position.y - whale.y;
+                    const rLen = Math.hypot(rx, ry) || 1;
+                    const tx = (-ry / rLen) * (-dir);
+                    const ty = (rx / rLen) * (-dir);
+                    const push = 420 * speedScale * safeDt;
+                    if (hb.velocity) {
+                        hb.velocity.x += tx * push;
+                        hb.velocity.y += ty * push;
+                    }
+                }
+            } else if (phase === 'recover') {
+                // Brief follow-through hold before clearing active weapon state
+                desiredAng = this._aiSwingBaseAng - dir * (prof.arcHalf * (1.0 - p * 0.45));
+            }
+
+            const ax = Math.cos(desiredAng);
+            const ay = Math.sin(desiredAng);
+            whale.weaponCursorWorldX = whale.x + ax * aimReach;
+            whale.weaponCursorWorldY = whale.y + ay * aimReach;
+            whale.hasWeaponAimDir = true;
+            whale.weaponAimDirX = ax;
+            whale.weaponAimDirY = ay;
+
+            if (this._aiSwingTimer <= 0) {
+                if (phase === 'windup') {
+                    if (whale.isStaminaExhausted) {
+                        this.cancelAiSwing(whale);
+                        return 'idle';
+                    }
+                    this._aiSwingPhase = 'execute';
+                    this._aiSwingDuration = prof.executeDur * (1.0 + dazeNorm * 0.40);
+                    this._aiSwingTimer = this._aiSwingDuration;
+                    return 'execute';
+                }
+                if (phase === 'execute') {
+                    this._aiSwingPhase = 'recover';
+                    this._aiSwingDuration = prof.recoverDur * (1.0 + dazeNorm * 0.65);
+                    this._aiSwingTimer = this._aiSwingDuration;
+                    return 'recover';
+                }
+                this.cancelAiSwing(whale);
+                return 'idle';
+            }
+            return phase;
+        }
+
         drop(impX, impY) {
+            this.cancelAiSwing(this.carrier);
             this.clearSlice();
             this.clearSlashTrail();
             this._hasSwingInit = false;

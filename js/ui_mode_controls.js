@@ -34,6 +34,7 @@ function toggleClassSafe(el, cls, force) {
 
 function clearPlacementOverlay() {
     if (typeof isPlacementMode !== 'undefined') isPlacementMode = false;
+    if (typeof isDeleteMode !== 'undefined') isDeleteMode = false;
     if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
         const placementPrompt = document.getElementById('hudPlacementPrompt');
         if (placementPrompt && placementPrompt.classList) placementPrompt.classList.add('hidden');

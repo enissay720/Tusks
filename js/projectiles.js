@@ -16,8 +16,188 @@ const _tridentShieldLineScratch = { rootX: 0, rootY: 0, tipX: 0, tipY: 0, dirX: 
 const _tridentSegSegScratch = { x1: 0, y1: 0, x2: 0, y2: 0, dSq: Infinity };
 const _tridentHitScratch = { x: 0, y: 0, nx: 0, ny: 0, overlap: 0 };
 const _obsRayHitScratch = { x: 0, y: 0, nx: 0, ny: 0, t: 0, hit: false };
+const _nodeRayHitScratch = { x: 0, y: 0, nx: 0, ny: 0, t: Infinity, segIndex: -1, ub: 0.5, hit: false, fromFallback: false };
 const _tridentVelScratch = { vx: 0, vy: 0, bodyVx: 0, bodyVy: 0, muscleVx: 0, muscleVy: 0 };
 const _tridentPierceSegs = new Int16Array(3);
+
+/**
+ * Exact zero-allocation raycast vs. rendered whale/squid node contour.
+ * Matches pixi_whale_geometry.js 1:1 (each node circle radius + tapered left/right
+ * tangent borders connecting adjacent nodes) so embedded Tridents and Harpoons sit
+ * flush in the visible skin outline with zero floating gap or through-body drift.
+ */
+function _raycastEntityNodesSurface(nodes, x1, y1, x2, y2, out) {
+    const res = out || _nodeRayHitScratch;
+    res.hit = false;
+    res.t = Infinity;
+    res.segIndex = -1;
+    res.ub = 0.5;
+    res.fromFallback = false;
+    if (!nodes || nodes.length === 0) return null;
+
+    const sdx = x2 - x1;
+    const sdy = y2 - y1;
+    const segLenSq = sdx * sdx + sdy * sdy;
+    if (segLenSq < 1e-6) return null;
+
+    const nCount = nodes.length;
+    for (let i = 0; i < nCount; i++) {
+        const nd = nodes[i];
+        if (!nd) continue;
+        const cx = nd.x;
+        const cy = nd.y;
+        const r = Math.max(2, nd.radius || 12);
+
+        // 1. Disc entry test (first intersection along ray where dot(normal, sdir) < 0)
+        const fx = x1 - cx;
+        const fy = y1 - cy;
+        const b = 2 * (fx * sdx + fy * sdy);
+        const c = fx * fx + fy * fy - r * r;
+        const disc = b * b - 4 * segLenSq * c;
+        if (disc >= 0) {
+            const sqrtD = Math.sqrt(disc);
+            const t1 = (-b - sqrtD) / (2 * segLenSq);
+            if (t1 >= 0 && t1 <= 1 && t1 < res.t) {
+                const hx = x1 + sdx * t1;
+                const hy = y1 + sdy * t1;
+                const nx = (hx - cx) / r;
+                const ny = (hy - cy) / r;
+                if (nx * sdx + ny * sdy <= 0) {
+                    res.hit = true;
+                    res.t = t1;
+                    res.x = hx;
+                    res.y = hy;
+                    res.nx = nx;
+                    res.ny = ny;
+                    res.segIndex = i;
+                    res.ub = 0;
+                }
+            }
+        }
+
+        // 2. Left/right tapered side-border edges connecting node i -> node i+1
+        if (i < nCount - 1) {
+            const nb = nodes[i + 1];
+            if (!nb) continue;
+            const ex = nb.x - cx;
+            const ey = nb.y - cy;
+            const eLen = Math.sqrt(ex * ex + ey * ey);
+            if (eLen < 0.001) continue;
+            const onx = -ey / eLen;
+            const ony = ex / eLen;
+            const rb = Math.max(2, nb.radius || 12);
+
+            for (let side = 0; side < 2; side++) {
+                const sign = side === 0 ? 1 : -1;
+                const ax = cx + onx * (r * sign);
+                const ay = cy + ony * (r * sign);
+                const bx = nb.x + onx * (rb * sign);
+                const by = nb.y + ony * (rb * sign);
+                const qx = bx - ax;
+                const qy = by - ay;
+                const denom = sdx * qy - sdy * qx;
+                if (Math.abs(denom) < 1e-8) continue;
+                const px = ax - x1;
+                const py = ay - y1;
+                const t = (px * qy - py * qx) / denom;
+                const u = (px * sdy - py * sdx) / denom;
+                if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && t < res.t) {
+                    const qLen = Math.sqrt(qx * qx + qy * qy) || 1;
+                    // Outward edge normal facing away from the spine segment
+                    let enx = (qy / qLen);
+                    let eny = (-qx / qLen);
+                    if (enx * (onx * sign) + eny * (ony * sign) < 0) {
+                        enx = -enx;
+                        eny = -eny;
+                    }
+                    if (enx * sdx + eny * sdy <= 0) {
+                        res.hit = true;
+                        res.t = t;
+                        res.x = x1 + sdx * t;
+                        res.y = y1 + sdy * t;
+                        res.nx = enx;
+                        res.ny = eny;
+                        res.segIndex = u <= 0.5 ? i : (i + 1);
+                        res.ub = u;
+                    }
+                }
+            }
+        }
+    }
+    return res.hit ? res : null;
+}
+
+/**
+ * Resolves the exact visual skin entry point for embedding a weapon into a whale/squid.
+ * 1) Sweeps the real ray against the tapered node contour.
+ * 2) If started inside (fast tick / post-slice re-anchor), casts back along -dir to find the near skin.
+ * 3) If grazing just outside the real skin (inside hitRad halo or past cut stump), snaps to preferred node rim.
+ */
+function _resolveNodeEmbedPoint(nodes, preferredIdx, ux, uy, sx, sy, ex, ey, halfReach, out) {
+    const res = out || _nodeRayHitScratch;
+    if (_raycastEntityNodesSurface(nodes, sx, sy, ex, ey, res)) {
+        res.fromFallback = false;
+        return res;
+    }
+
+    // Extended backward ray along incoming axis handles tunneling/started-inside cleanly
+    const backDist = Math.max(80, (halfReach || 30) * 2.5 + 48);
+    if (_raycastEntityNodesSurface(nodes, ex - ux * backDist, ey - uy * backDist, ex + ux * 12, ey + uy * 12, res)) {
+        res.fromFallback = false;
+        return res;
+    }
+
+    // Grazing/post-cut fallback: snap onto visual skin boundary of preferred node facing incoming weapon
+    if (!nodes || nodes.length === 0) return null;
+    const pIdx = Math.max(0, Math.min(nodes.length - 1, preferredIdx | 0));
+    const nd = nodes[pIdx] || nodes[0];
+    const r = Math.max(2, nd.radius || 12);
+    const nx = -ux;
+    const ny = -uy;
+    res.hit = true;
+    res.t = 1;
+    res.x = nd.x + nx * r;
+    res.y = nd.y + ny * r;
+    res.nx = nx;
+    res.ny = ny;
+    res.segIndex = pIdx;
+    res.ub = 0;
+    res.fromFallback = true;
+    return res;
+}
+
+/**
+ * Embeds a Harpoon tip flush into a target's visual segment outline (matching obstacle hEmbedPx = 8.0)
+ * and returns the exact node index owning the pierced surface point.
+ */
+function _embedHarpoonIntoNodes(harpoon, nodes, preferredIdx) {
+    if (!harpoon || !nodes || nodes.length === 0) return Math.max(0, preferredIdx | 0);
+    const ang = Number.isFinite(harpoon.angle) ? harpoon.angle : 0;
+    const cosH = Math.cos(ang);
+    const sinH = Math.sin(ang);
+    const curTipX = (harpoon.tipX !== undefined) ? harpoon.tipX : (harpoon.x + cosH * 31.0);
+    const curTipY = (harpoon.tipY !== undefined) ? harpoon.tipY : (harpoon.y + sinH * 31.0);
+    const curRootX = (harpoon.rootX !== undefined) ? harpoon.rootX : (harpoon.x - cosH * 20.0);
+    const curRootY = (harpoon.rootY !== undefined) ? harpoon.rootY : (harpoon.y - sinH * 20.0);
+    const startX = (harpoon.prevTipX !== undefined) ? harpoon.prevTipX : (curRootX - cosH * 16.0);
+    const startY = (harpoon.prevTipY !== undefined) ? harpoon.prevTipY : (curRootY - sinH * 16.0);
+
+    const hit = _resolveNodeEmbedPoint(nodes, preferredIdx, cosH, sinH, startX, startY, curTipX + cosH * 10.0, curTipY + sinH * 10.0, 31.0, _nodeRayHitScratch);
+    if (!hit) return Math.max(0, Math.min(nodes.length - 1, preferredIdx | 0));
+
+    const attachIdx = Math.max(0, Math.min(nodes.length - 1, hit.segIndex >= 0 ? hit.segIndex : (preferredIdx | 0)));
+    const segR = Math.max(2, (nodes[attachIdx] && nodes[attachIdx].radius) ? nodes[attachIdx].radius : 12);
+    const hEmbedPx = Math.min(8.0, Math.max(3.0, segR * 1.15));
+    const embTipX = hit.x + cosH * hEmbedPx;
+    const embTipY = hit.y + sinH * hEmbedPx;
+    harpoon.tipX = embTipX;
+    harpoon.tipY = embTipY;
+    harpoon.x = embTipX - cosH * 31.0;
+    harpoon.y = embTipY - sinH * 31.0;
+    harpoon.rootX = harpoon.x - cosH * 20.0;
+    harpoon.rootY = harpoon.y - sinH * 20.0;
+    return attachIdx;
+}
 
 function _getTridentArmorPenRatio(speed) {
     if (speed < _TRIDENT_PEN_V_25) return 0.00;
@@ -650,8 +830,42 @@ class ProjectileManager {
             }
 
             if (!victim.isDead && typeof proj.attachToTarget === 'function') {
+                // Embed the barbed trident tip flush into the real whale/squid segment outline (matches obstacle embed)
+                const ux = Math.cos(proj.angle || Math.atan2(dirY, dirX));
+                const uy = Math.sin(proj.angle || Math.atan2(dirY, dirX));
+                const worldLen = proj.worldLength || 90;
+                const halfLen = worldLen * 0.5;
+                const surfHit = _resolveNodeEmbedPoint(
+                    nodes,
+                    hitSeg,
+                    ux,
+                    uy,
+                    rootX - ux * 16,
+                    rootY - uy * 16,
+                    tipX + ux * (hitRad + 4),
+                    tipY + uy * (hitRad + 4),
+                    halfLen,
+                    _nodeRayHitScratch
+                );
+                let attachSeg = hitSeg;
+                let attachUb = hitUb;
+                if (surfHit) {
+                    attachSeg = Math.max(0, Math.min(nodes.length - 1, surfHit.segIndex >= 0 ? surfHit.segIndex : hitSeg));
+                    attachUb = surfHit.ub;
+                    const segR = Math.max(2, (nodes[attachSeg] && nodes[attachSeg].radius) ? nodes[attachSeg].radius : 12);
+                    const maxEmbedPx = Math.min(10.0, worldLen * 0.11);
+                    const embedPx = Math.min(maxEmbedPx, Math.max(3.0, segR * 1.15));
+                    const embTipX = surfHit.x + ux * embedPx;
+                    const embTipY = surfHit.y + uy * embedPx;
+                    proj.x = embTipX - ux * halfLen;
+                    proj.y = embTipY - uy * halfLen;
+                    proj.rootX = proj.x - ux * halfLen;
+                    proj.rootY = proj.y - uy * halfLen;
+                    proj.tipX = embTipX;
+                    proj.tipY = embTipY;
+                }
                 // Harpoon-style sticking on surviving targets (1.0–2.0 s timer + momentum drop)
-                proj.attachToTarget(victim, hitSeg, hitUb, dirX, dirY, false);
+                proj.attachToTarget(victim, attachSeg, attachUb, dirX, dirY, false);
                 return;
             } else {
                 // Lethal blow: keep flying through with a momentum penalty (never instantly stop!)
@@ -1126,11 +1340,8 @@ class ProjectileManager {
                         harpoon._piercedWhales.push(victim);
                     } else {
                         const attachNodeIdx = Math.max(0, Math.min(cutIndex - 1, (victim.nodes ? victim.nodes.length : 1) - 1));
-                        if (victim.nodes && victim.nodes[attachNodeIdx]) {
-                            harpoon.x = victim.nodes[attachNodeIdx].x;
-                            harpoon.y = victim.nodes[attachNodeIdx].y;
-                        }
-                        applyProjectileDamage(victim, harpoon, cutIndex, attachNodeIdx, hitUb, isFatalCut, true);
+                        const finalAttachIdx = _embedHarpoonIntoNodes(harpoon, victim.nodes, attachNodeIdx);
+                        applyProjectileDamage(victim, harpoon, cutIndex, finalAttachIdx, hitUb, isFatalCut, true);
                     }
                     return;
                 }
@@ -1220,14 +1431,13 @@ class ProjectileManager {
                         if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
                         harpoon._piercedWhales.push(victim);
                     } else {
-                        // Fatal cut in last 70%: hooks onto the resulting corpse piece (headPart)!
+                        // Fatal cut in last 70%: embed flush into the resulting corpse piece (headPart)!
                         const attachNodeIdx = isHeadshot ? 0 : Math.max(0, frontNodes.length - 1);
-                        if (headPart && headPart.nodes && headPart.nodes[attachNodeIdx]) {
-                            harpoon.x = headPart.nodes[attachNodeIdx].x;
-                            harpoon.y = headPart.nodes[attachNodeIdx].y;
-                        }
                         if (headPart) {
-                            harpoon.attach(headPart, attachNodeIdx, hitUb);
+                            const finalAttachIdx = (headPart.nodes && headPart.nodes.length > 0)
+                                ? _embedHarpoonIntoNodes(harpoon, headPart.nodes, attachNodeIdx)
+                                : attachNodeIdx;
+                            harpoon.attach(headPart, finalAttachIdx, hitUb);
                         } else {
                             harpoon.state = 'UNANCHORED';
                             harpoon.vx = (shooter ? shooter.vx : 0);
@@ -1334,14 +1544,10 @@ class ProjectileManager {
                         if (!harpoon._piercedWhales) harpoon._piercedWhales = [];
                         harpoon._piercedWhales.push(victim);
                     } else {
-                        // Last 70%: Anchors to the segment that wasn't severed, so basically the end of the whale that remains
+                        // Last 70%: Embed flush into the surviving whale segment outline (matches obstacle embed)
                         const attachNodeIdx = Math.max(0, frontNodes.length - 1);
-                        const n0 = frontNodes[attachNodeIdx];
-                        if (n0) {
-                            harpoon.x = n0.x;
-                            harpoon.y = n0.y;
-                        }
-                        harpoon.attach(victim, attachNodeIdx, hitUb);
+                        const finalAttachIdx = _embedHarpoonIntoNodes(harpoon, frontNodes, attachNodeIdx);
+                        harpoon.attach(victim, finalAttachIdx, hitUb);
                     }
                 }
                 return;
@@ -1452,6 +1658,8 @@ if (typeof window !== 'undefined') {
     window.HarpoonProjectile = HarpoonProjectile;
     window.ProjectileManager = ProjectileManager;
     window.applyProjectileDamage = applyProjectileDamage;
+    window._embedHarpoonIntoNodes = _embedHarpoonIntoNodes;
+    window._resolveNodeEmbedPoint = _resolveNodeEmbedPoint;
 }
 if (typeof globalThis !== 'undefined') {
     globalThis.projectileManager = projectileManager;
@@ -1460,4 +1668,6 @@ if (typeof globalThis !== 'undefined') {
     globalThis.HarpoonProjectile = HarpoonProjectile;
     globalThis.ProjectileManager = ProjectileManager;
     globalThis.applyProjectileDamage = applyProjectileDamage;
+    globalThis._embedHarpoonIntoNodes = _embedHarpoonIntoNodes;
+    globalThis._resolveNodeEmbedPoint = _resolveNodeEmbedPoint;
 }

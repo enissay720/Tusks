@@ -334,11 +334,22 @@ class HarpoonProjectile extends Projectile {
         this.vx = 0;
         this.vy = 0;
 
-        // Calculate relative position to node
+        // Store offset in node's rotated local frame so skin-embedded harpoon rotates cleanly with the segment
         const n0 = (victim.nodes && victim.nodes[segIndex]) ? victim.nodes[segIndex] : (victim.nodes && victim.nodes[0] ? victim.nodes[0] : victim);
-        this.attachedLocalX = this.x - n0.x;
-        this.attachedLocalY = this.y - n0.y;
-        this.attachedRelAngle = this.angle - (n0.angle || victim.angle || 0);
+        const refAng = (typeof n0.angle === 'number' && Number.isFinite(n0.angle)) ? n0.angle : (victim.angle || 0);
+        const dx = this.x - n0.x;
+        const dy = this.y - n0.y;
+        const c = Math.cos(refAng);
+        const s = Math.sin(refAng);
+        this.attachedLocalX = dx * c + dy * s;
+        this.attachedLocalY = -dx * s + dy * c;
+        this.attachedRelAngle = this.angle - refAng;
+        const cosH = Math.cos(this.angle);
+        const sinH = Math.sin(this.angle);
+        this.rootX = this.x - cosH * 20.0;
+        this.rootY = this.y - sinH * 20.0;
+        this.tipX = this.x + cosH * 31.0;
+        this.tipY = this.y + sinH * 31.0;
 
         // Trigger speared whale panic thrashing for 2 seconds
         if (typeof victim.harpoonThrashTimer === 'number') {
@@ -569,9 +580,14 @@ class HarpoonProjectile extends Projectile {
                 const node = (this.attachedWhale.nodes && this.attachedWhale.nodes[segIdx])
                     ? this.attachedWhale.nodes[segIdx]
                     : this.attachedWhale;
-                this.x = node.x + this.attachedLocalX;
-                this.y = node.y + this.attachedLocalY;
-                this.angle = (node.angle || this.attachedWhale.angle || 0) + this.attachedRelAngle;
+                const refAng = (typeof node.angle === 'number' && Number.isFinite(node.angle))
+                    ? node.angle
+                    : (this.attachedWhale.angle || 0);
+                const c = Math.cos(refAng);
+                const s = Math.sin(refAng);
+                this.x = node.x + this.attachedLocalX * c - this.attachedLocalY * s;
+                this.y = node.y + this.attachedLocalX * s + this.attachedLocalY * c;
+                this.angle = refAng + this.attachedRelAngle;
 
                 // Active Winch Reeling: The whale is slowly reeled into the shaft of the harpoon whale!
                 const dx = snout.x - this.x;

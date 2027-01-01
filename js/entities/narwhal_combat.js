@@ -724,13 +724,29 @@ Narwhal.prototype._getDashWindupDuration = function(opts, telegraphType) {
     if (opts && typeof opts.windup === 'number') {
         return Math.max(0.06, opts.windup);
     }
+    const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
+    const dazeNorm = daze / 100;
+
+    // Side and reverse dash telegraphs are strictly bounded to 0.2s - 0.4s (200ms - 400ms)
+    if (telegraphType === 'sideways' || telegraphType === 'reverse') {
+        const cfgMin = (telegraphType === 'sideways')
+            ? ((typeof aiSideDashTelegraphMin === 'number' && Number.isFinite(aiSideDashTelegraphMin)) ? aiSideDashTelegraphMin : 0.20)
+            : ((typeof aiReverseDashTelegraphMin === 'number' && Number.isFinite(aiReverseDashTelegraphMin)) ? aiReverseDashTelegraphMin : 0.20);
+        const cfgMax = (telegraphType === 'sideways')
+            ? ((typeof aiSideDashTelegraphMax === 'number' && Number.isFinite(aiSideDashTelegraphMax)) ? aiSideDashTelegraphMax : 0.40)
+            : ((typeof aiReverseDashTelegraphMax === 'number' && Number.isFinite(aiReverseDashTelegraphMax)) ? aiReverseDashTelegraphMax : 0.40);
+        const lo = Math.max(0.05, Math.min(cfgMin, cfgMax));
+        const hi = Math.max(lo, Math.max(cfgMin, cfgMax));
+        const span = hi - lo;
+        // Blend random variation with subtle daze elongation while staying strictly inside [lo, hi]
+        const t = Math.max(0, Math.min(1, Math.random() * 0.75 + dazeNorm * 0.25));
+        return lo + span * t;
+    }
+
     const isAdvWhale = (!this.isPlayer && !this.isRobo && !this.isZombie && (!this.archetype || this.archetype.id === 'DEFAULT' || this.archetype.id === 'FLANKER'));
     if (isAdvWhale) {
-        const daze = Math.max(0, Math.min(100, Number(this.dazeValue) || 0));
         // Base 0.4..0.8s + 0.01s per daze point (max +0.8s at 80 daze -> 1.2..1.6s, keeping dazed whales responsive in combat)
-        const dur = (0.4 + Math.random() * 0.4) + daze * 0.01;
-        // Backwards and sideways dash indicators are 30% shorter than forward dash warnings
-        return (telegraphType === 'reverse' || telegraphType === 'sideways') ? (dur * 0.70) : dur;
+        return (0.4 + Math.random() * 0.4) + daze * 0.01;
     }
     return (this.archetype && typeof this.archetype.windup === 'number') ? this.archetype.windup : 0.14;
 };

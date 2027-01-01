@@ -555,8 +555,17 @@ if (slSpawnEntityLevel) {
 document.getElementById('btnSpawnEntity').addEventListener('click', () => {
     placementEntityType = document.getElementById('selSpawnEntity').value;
     syncSpawnEntityLevelVisibility(placementEntityType);
+    if (typeof isDeleteMode !== 'undefined') isDeleteMode = false;
     isPlacementMode = true;
 });
+const btnDeleteModeEl = document.getElementById('btnDeleteMode');
+if (btnDeleteModeEl) {
+    btnDeleteModeEl.addEventListener('click', () => {
+        if (typeof isDeleteMode !== 'undefined') isDeleteMode = true;
+        isPlacementMode = true;
+        if (typeof closeSettingsMenu === 'function') closeSettingsMenu();
+    });
+}
 
 // Tab 4 Spawn — Grabbable Items subsection
 const _escapeSpawnOptHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -629,6 +638,21 @@ if (btnSpawnItemEl) {
         const activeSel = document.getElementById('selSpawnItem') || selSpawnItemEl;
         placementEntityType = (activeSel && activeSel.value) ? activeSel.value : 'mini_mine';
         syncSpawnEntityLevelVisibility(placementEntityType);
+        if (typeof isDeleteMode !== 'undefined') isDeleteMode = false;
+        isPlacementMode = true;
+        if (typeof closeSettingsMenu === 'function') closeSettingsMenu();
+    });
+}
+
+// Tab 4 Spawn — Obstacles subsection
+const selSpawnObstacleEl = document.getElementById('selSpawnObstacle');
+const btnSpawnObstacleEl = document.getElementById('btnSpawnObstacle');
+if (btnSpawnObstacleEl) {
+    btnSpawnObstacleEl.addEventListener('click', () => {
+        const activeSel = document.getElementById('selSpawnObstacle') || selSpawnObstacleEl;
+        placementEntityType = (activeSel && activeSel.value) ? activeSel.value : 'obs_test_pillar';
+        syncSpawnEntityLevelVisibility(placementEntityType);
+        if (typeof isDeleteMode !== 'undefined') isDeleteMode = false;
         isPlacementMode = true;
         if (typeof closeSettingsMenu === 'function') closeSettingsMenu();
     });

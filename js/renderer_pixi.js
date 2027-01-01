@@ -382,6 +382,8 @@
                 this.movingObjectsLayer.addChild(this.particleLayer);
                 this.movingObjectsLayer.addChild(this.fxLayer);
                 this.worldContainer.addChild(this.movingObjectsLayer);
+                this.extrusionLayer = new PIXI.Container();
+                this.worldContainer.addChild(this.extrusionLayer);
                 this.worldContainer.addChild(this.foliageForegroundLayer);
                 this.worldContainer.addChild(this.worldUiLayer);
 
@@ -476,6 +478,9 @@
                 }
                 if (PropMgr) {
                     this.propManager = new PropMgr(this.propLayer, this.foliageGraphics, this.foliageForegroundGraphics, this.dpr, this.propShadowLayer, this.app);
+                    if (typeof this.propManager.setExtrusionLayer === 'function') {
+                        this.propManager.setExtrusionLayer(this.extrusionLayer);
+                    }
                 }
                 if (FaunaMgr) {
                     this.faunaManager = new FaunaMgr(this.faunaGraphics, this.dpr);
@@ -613,9 +618,10 @@
                 }
             }
 
-            // 1. Props & Obstacles
+            // 1. Props & Obstacles (includes radial extrusion rendered above whales)
             if (this.propManager) {
-                this.propManager.updateProps(camera, width, height);
+                const activePForProps = (typeof player !== 'undefined' && player) ? player : null;
+                this.propManager.updateProps(camera, width, height, dt, activePForProps, this.worldContainer);
                 this.propManager.updateFoliage(camera, width, height);
             }
 

@@ -19,6 +19,11 @@ const correctnessSuites = [
     name: 'Zero-Canvas2D WebGL Simulation Sanity Check',
     file: 'tests/benchmark.js',
     args: []
+  },
+  {
+    name: 'Whale Utility AI Integration Suite (20 Scenarios)',
+    file: 'tests/test_ai_utility.js',
+    args: []
   }
 ];
 

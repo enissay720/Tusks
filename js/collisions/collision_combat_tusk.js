@@ -31,7 +31,7 @@ function _resolveTuskVsTuskClashes(alive, count) {
             const dxClash = b.x - a.x;
             if (dxClash > 300) break;
             if (b.isMothership || b.isSquid) continue;
-            if (a.team !== 0 && a.team === b.team) continue;
+            if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(a, b) : (a.team !== 0 && a.team === b.team)) continue;
             if (typeof areInLoveProtected === 'function' && areInLoveProtected(a, b)) continue;
             if (Math.abs(a.y - b.y) > 300) continue;
             if (b.invulnTimer > 0 || b.hitGraceTimer > 0 || b.protectionTimer > 0
@@ -423,7 +423,7 @@ function _resolveTuskVsBodySlicing(alive, count) {
             const victim = alive[j];
             if (victim.x - ax > 320) break;
             if (attacker === victim || victim.isDead || victim.isSquid) continue;
-            if (attacker.team !== 0 && attacker.team === victim.team) continue;
+            if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(attacker, victim) : (attacker.team !== 0 && attacker.team === victim.team)) continue;
             if (typeof areInLoveProtected === 'function' && areInLoveProtected(attacker, victim)) continue;
             if (attacker.isTransforming || victim.isTransforming) continue;
             if (Math.abs(ay - victim.y) > 320) continue;

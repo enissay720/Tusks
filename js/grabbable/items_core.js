@@ -56,6 +56,133 @@
         return isGrabbableCategory(item.category || 'throwable');
     }
 
+    /**
+     * Zero-allocation AI pickup query respecting slot ownership, face-ink blindness,
+     * armor clump equipping, and armed/exploding hazard exclusions.
+     */
+    function findBestGrabbableForAI(whale, maxDist = 520, itemsList = null) {
+        if (!whale || whale.isDead || whale.heldDodgeball) return null;
+        if ((whale._aiDisarmLockoutTimer || 0) > 0) return null;
+        if (typeof whale.getHeadInkEffectStrength === 'function' && whale.getHeadInkEffectStrength() > 0.15) {
+            return null;
+        }
+        const list = itemsList || _getItemsArray();
+        if (!list || list.length === 0) return null;
+
+        const hasFreeFlipper = (getFreeFlipperSide(whale) !== null);
+        const curArmor = (typeof whale.getTotalArmorHp === 'function')
+            ? whale.getTotalArmorHp()
+            : ((typeof whale.armorHp === 'number') ? whale.armorHp : 0);
+        const hasWeapon = Boolean(whale.heldWeapon);
+        const hasShield = Boolean(whale.heldShield);
+        const hasWand = Boolean((whale.leftFlipperItem && whale.leftFlipperItem.isRubyWand) || (whale.rightFlipperItem && whale.rightFlipperItem.isRubyWand));
+        const lastDisarmed = whale._aiLastDisarmedItem || null;
+        if (lastDisarmed && (!isGrabbableGroundObject(lastDisarmed) || lastDisarmed.isBroken || lastDisarmed.isDead || lastDisarmed.isExploded || lastDisarmed.isArmed)) {
+            whale._aiLastDisarmedItem = null;
+        }
+        const trackedDisarmed = whale._aiLastDisarmedItem || null;
+        const lastThrownTrident = whale._aiLastThrownTrident || null;
+        if (lastThrownTrident && (lastThrownTrident.isBroken || lastThrownTrident.isDead || (lastThrownTrident.carrier && lastThrownTrident.carrier !== whale))) {
+            whale._aiLastThrownTrident = null;
+        }
+        const trackedTrident = (whale._aiLastThrownTrident && isGrabbableGroundObject(whale._aiLastThrownTrident))
+            ? whale._aiLastThrownTrident
+            : null;
+        const SEVERELY_DAMAGED_RATIO = 0.30;
+
+        const effMaxDist = (trackedTrident && !hasWeapon && !hasWand) ? Math.max(maxDist, 820) : maxDist;
+        const maxDistSq = effMaxDist * effMaxDist;
+        let bestItem = null;
+        let bestScore = 0;
+
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            if (!isGrabbableGroundObject(item)) continue;
+            if (item.isBroken || item.isExploded || item.isArmed) continue;
+            if (item.isArmorClump) {
+                if (curArmor >= 80) continue;
+            } else if (!hasFreeFlipper) {
+                continue;
+            }
+            if (item.isRubyWand && (item.gemBroken || (typeof item.shotsLeft === 'number' && item.shotsLeft <= 0))) continue;
+
+            const itemLimit = (item === trackedTrident) ? effMaxDist : maxDist;
+            const dx = item.x - whale.x;
+            if (dx > itemLimit || dx < -itemLimit) continue;
+            const dy = item.y - whale.y;
+            if (dy > itemLimit || dy < -itemLimit) continue;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > itemLimit * itemLimit || dSq > maxDistSq) continue;
+
+            const d = Math.sqrt(dSq);
+            let value = 0.60;
+            if (item.isArmorClump) value = (curArmor < 40) ? 0.90 : 0.65;
+            else if (item.isRubyWand) value = hasWand ? 0.35 : 0.88;
+            else if (item.isShield) value = hasShield ? 0.25 : 0.86;
+            else if (item.isTrident) value = 0.84;
+            else if (item.isWeapon) value = hasWeapon ? 0.30 : 0.92;
+            else if (item.typeId === 'mini_mine') value = 0.68;
+
+            const durRatio = (typeof item.durability === 'number' && typeof item.maxDurability === 'number' && item.maxDurability > 0)
+                ? (item.durability / item.maxDurability)
+                : 1.0;
+
+            // Bias toward recovering the bot's own knocked-out item unless it is severely damaged
+            if (item === trackedDisarmed) {
+                if (durRatio >= SEVERELY_DAMAGED_RATIO) {
+                    value *= 1.45;
+                } else {
+                    value *= 0.65;
+                }
+            } else if (item === trackedTrident && !hasWeapon && durRatio >= SEVERELY_DAMAGED_RATIO) {
+                // Mild recovery bias for the bot's own thrown trident when no better weapon is nearby
+                value *= 1.06;
+            } else if (durRatio < SEVERELY_DAMAGED_RATIO) {
+                value *= 0.78;
+            }
+
+            const prox = 1.0 - (d / itemLimit);
+            const score = value * (0.45 + 0.55 * prox);
+            if (score > bestScore) {
+                bestScore = score;
+                bestItem = item;
+            }
+        }
+        return bestItem;
+    }
+
+    /**
+     * Attempts to grab/equip an eligible ground item for an AI whale within engine grab range.
+     */
+    function tryAiGrabItem(whale, item) {
+        if (!whale || !item || whale.isDead || whale.heldDodgeball) return false;
+        if ((whale._aiDisarmLockoutTimer || 0) > 0) return false;
+        if (!isGrabbableGroundObject(item) || item.isBroken || item.isExploded || item.isArmed) return false;
+        if (!item.isArmorClump && getFreeFlipperSide(whale) === null) return false;
+
+        const grabRange = (typeof getGrabRangeForWhale === 'function') ? getGrabRangeForWhale(whale) : 72;
+        const headEdgePad = (whale.baseWidth || 27.8) * 0.92;
+        const itemR = item.radius || MINI_MINE_BASE_RADIUS;
+        const maxRange = grabRange + headEdgePad + itemR;
+        const dx = item.x - whale.x;
+        const dy = item.y - whale.y;
+        if (dx * dx + dy * dy > maxRange * maxRange) return false;
+
+        const preferredSide = item.isShield ? 'left' : (item.isWeapon ? 'right' : undefined);
+        const side = item.isArmorClump ? undefined : getFreeFlipperSide(whale, preferredSide);
+        if (typeof item.grab === 'function') {
+            const ok = Boolean(item.grab(whale, side));
+            if (ok && whale._aiLastDisarmedItem === item) {
+                whale._aiLastDisarmedItem = null;
+            }
+            if (ok && whale._aiLastThrownTrident === item) {
+                whale._aiLastThrownTrident = null;
+            }
+            return ok;
+        }
+        return false;
+    }
+
 
     function getEquipmentScaleForLevel(whaleOrLevel) {
         if (whaleOrLevel && typeof whaleOrLevel === 'object' && typeof whaleOrLevel.getEquipmentScaleForLevel === 'function') {
@@ -798,6 +925,8 @@
     root.isShieldCategory = isShieldCategory;
     root.isArmorClumpCategory = isArmorClumpCategory;
     root.isGrabbableGroundObject = isGrabbableGroundObject;
+    root.findBestGrabbableForAI = findBestGrabbableForAI;
+    root.tryAiGrabItem = tryAiGrabItem;
     root.getEquipmentScaleForLevel = getEquipmentScaleForLevel;
     root.getEquipmentCombatMassFavor = getEquipmentCombatMassFavor;
     root.getFreeFlipperSide = getFreeFlipperSide;
@@ -825,6 +954,8 @@
         isShieldCategory,
         isArmorClumpCategory,
         isGrabbableGroundObject,
+        findBestGrabbableForAI,
+        tryAiGrabItem,
         getEquipmentScaleForLevel,
         getEquipmentCombatMassFavor,
         getFreeFlipperSide,

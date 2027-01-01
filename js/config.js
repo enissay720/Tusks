@@ -274,6 +274,7 @@ let roboVocalDeathEnabled = true; // Hydraulic press death croak on death
 
 // Placement / Spawn Mode state
 let isPlacementMode = false;
+let isDeleteMode = false;
 let placementEntityType = 'ffa';
 let placementEntityLevel = 1;
 let placementEntityNoAI = false;
@@ -281,6 +282,12 @@ let placementWhaleHasTusk = true;
 let placementWhaleArmored = false;
 let placementWhaleLeftItem = 'none';
 let placementWhaleRightItem = 'none';
+
+// Radial Extrusion (GTA 2 diorama illusion — pure render metadata, world units)
+let extrusionCamHeight = 520;       // Virtual camera height H_cam in world units
+let extrusionMaxScale = 1.22;       // Max projection scale clamp (1.12–1.25 target)
+let extrusionOcclusionAlpha = 0.30; // Whole-pillar alpha when player overlaps projected hull
+let extrusionFadeSpeed = 14.0;      // Snappy fade-in/out lerp speed (1/s)
 
 // Combat & Precision Slicing Globals
 let playerRespawnDelaySetting = 1.0;
@@ -352,6 +359,71 @@ let advRoboClashStun = 0.45;
 let advMaxReinforce = 5;
 let advKillsPerReinforce = 2;
 let advReinforceLifespan = 100.0;
+
+// Utility AI Decision Tuning & Dash Telegraph Bounds (0.2s - 0.4s for side/reverse)
+let aiSideDashTelegraphMin = 0.20;
+let aiSideDashTelegraphMax = 0.40;
+let aiReverseDashTelegraphMin = 0.20;
+let aiReverseDashTelegraphMax = 0.40;
+let aiUtilityHysteresisBonus = 0.14;
+let aiUtilityDecisionInterval = 0.10;
+let aiShieldBashWindupMin = 0.60;
+let aiShieldBashWindupMax = 1.00;
+let aiShieldBashCooldown = 10.0;
+let aiWeaponSwingConfig = {
+    sword: { windupMin: 0.24, windupMax: 0.34, executeDur: 0.20, recoverDur: 0.14, minRange: 65, maxRange: 195 },
+    axe:   { windupMin: 0.36, windupMax: 0.48, executeDur: 0.24, recoverDur: 0.18, minRange: 60, maxRange: 185 },
+    mace:  { windupMin: 0.42, windupMax: 0.56, executeDur: 0.28, recoverDur: 0.22, minRange: 55, maxRange: 175 }
+};
+let aiItemDangerWeights = {
+    sword: 1.35,
+    axe: 1.65,
+    mace: 1.75,
+    shield: 1.30,
+    shieldBashWindup: 2.10,
+    trident: 1.55,
+    rubyWand: 1.65,
+    miniMine: 1.85,
+    unarmed: 0.70
+};
+let aiGroupAwarenessRadius = 620;
+let aiOutnumberedRatio = 1.55;
+let aiRetreatHealthThreshold = 0.25;
+let aiRetreatStaminaThreshold = 0.18;
+let aiFlankArcPreference = 1.15;
+let aiTacticalHoldMin = 0.35;
+let aiTacticalHoldMax = 0.70;
+let aiUtilityWeights = {
+    inkBlind: 1.00,
+    fleeMine: 1.00,
+    avoidInk: 0.96,
+    sideDashEvade: 0.95,
+    reverseDashEvade: 0.94,
+    shieldBlock: 0.94,
+    fleeZombie: 0.90,
+    avoidBoundary: 0.88,
+    shieldBash: 0.93,
+    strategicRetreat: 0.86,
+    seekXp: 0.84,
+    coverLosBreak: 0.82,
+    fireRubyWand: 0.89,
+    meleeSwing: 0.90,
+    kiteZoneControl: 0.72,
+    throwTrident: 0.92,
+    retreat: 0.78,
+    throwMiniMine: 0.91,
+    concussiveFollowup: 0.76,
+    baitAndPunish: 0.75,
+    tuskSwipe: 0.74,
+    hitAndRun: 0.73,
+    seekItem: 0.72,
+    acrobatics: 0.72,
+    regroup: 0.71,
+    lunge: 0.70,
+    flank: 0.64,
+    approach: 0.58,
+    roam: 0.30
+};
 
 // Advanced Anatomy, Healing & Leveling
 let advFatalCutPercent = 0.50;

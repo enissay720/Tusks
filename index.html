@@ -592,7 +592,7 @@
     <!-- Multi-Deploy Placement Cursor Prompt (Pure DOM Label paired with PixiOverlayManager Ring) -->
     <div id="hudPlacementPrompt" class="hidden fixed top-0 left-0 pointer-events-none select-none z-40 text-center" style="transform: translate(-50%, 30px);">
         <div id="hudPlacementTitle" class="text-[11px] font-bold text-emerald-700" style="text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff;">Multi-Deploy</div>
-        <div class="text-[11px] font-bold text-gray-700" style="text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff;">[L-Click: Spawn • R-Click/Esc: Stop]</div>
+        <div id="hudPlacementSub" class="text-[11px] font-bold text-gray-700" style="text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff;">[L-Click: Spawn • R-Click/Esc: Stop]</div>
     </div>
 </div>
 
@@ -762,8 +762,10 @@
 <script src="js/projectiles/harpoon_render.js"></script>
 <script src="js/projectiles/projectile_damage.js"></script>
 <script src="js/projectiles.js"></script>
-<script src="js/ai/aiDodging.js"></script>
-<script src="js/ai/aiDefault.js"></script>
+<script src="js/ai/aiUtility.js"></script>
+<script src="js/ai/ai_utility_scanners.js"></script>
+<script src="js/ai/ai_utility_actions.js"></script>
+<script src="js/ai/ai_utility_combat.js"></script>
 <script src="js/ai/aiSquid.js"></script>
 <script src="js/ai/ai_dodgeball_defense.js"></script>
 <script src="js/ai/ai_dodgeball_offense.js"></script>
@@ -787,6 +789,7 @@
 <script src="js/pixi/pixi_volumetric_shader.js"></script>
 <script src="js/pixi/pixi_floor_manager.js"></script>
 <script src="js/pixi/pixi_prop_lighting_shader.js"></script>
+<script src="js/pixi/pixi_radial_extrusion.js"></script>
 <script src="js/pixi/pixi_prop_manager.js"></script>
 <script src="js/pixi/pixi_squid_renderer.js"></script>
 <script src="js/pixi/pixi_fauna_manager.js"></script>

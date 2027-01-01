@@ -44,7 +44,8 @@ function getRBushClass() {
 function rebuildObstacleSpatialIndex() {
     const isHarvest = (typeof currentMode !== 'undefined' && currentMode === 'HARVEST');
     const isOff = (typeof obstacleSetting !== 'undefined' && obstacleSetting === 'off' && !isHarvest);
-    const obs = (!isOff && typeof obstacles !== 'undefined' && obstacles) ? obstacles : [];
+    const rawObs = (typeof obstacles !== 'undefined' && obstacles) ? obstacles : [];
+    const obs = !isOff ? rawObs : rawObs.filter(o => o && o.isManual);
     if (!obs || obs.length === 0) {
         obstacleIndex = null;
         obstacleIndexedList = [];
@@ -84,7 +85,11 @@ const _rbushActiveItems = [];
 function getNearbyObstacles(x, y, radius) {
     const isHarvest = (typeof currentMode !== 'undefined' && currentMode === 'HARVEST');
     const isOff = (typeof obstacleSetting !== 'undefined' && obstacleSetting === 'off' && !isHarvest);
-    if (isOff || typeof obstacles === 'undefined' || !obstacles || obstacles.length === 0) {
+    if (typeof obstacles === 'undefined' || !obstacles || obstacles.length === 0) {
+        _nearbyObsResults.length = 0;
+        return _nearbyObsResults;
+    }
+    if (isOff && (!obstacleIndex || obstacleIndexedList.length === 0)) {
         _nearbyObsResults.length = 0;
         return _nearbyObsResults;
     }

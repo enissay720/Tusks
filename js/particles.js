@@ -96,6 +96,21 @@ window.addEventListener('mousedown', (e) => {
                 return whale;
             };
 
+            if (typeof isDeleteMode !== 'undefined' && isDeleteMode) {
+                if (typeof deleteEntityAt === 'function') {
+                    deleteEntityAt(spawnX, spawnY);
+                }
+                return;
+            }
+
+            if (typeof placementEntityType === 'string' && placementEntityType.startsWith('obs_')) {
+                const obsType = placementEntityType.slice(4);
+                if (typeof spawnObstacleAt === 'function') {
+                    spawnObstacleAt(obsType, spawnX, spawnY);
+                }
+                return;
+            }
+
             const isGrabbablePlacement = (placementEntityType === 'mini_mine') ||
                 (typeof GRABBABLE_ITEM_TYPES !== 'undefined' && GRABBABLE_ITEM_TYPES && Boolean(GRABBABLE_ITEM_TYPES[placementEntityType]));
             if (isGrabbablePlacement && typeof grabbableItems !== 'undefined' && Array.isArray(grabbableItems) && grabbableItems.length > 0 && !e.shiftKey) {
@@ -200,6 +215,7 @@ window.addEventListener('mousedown', (e) => {
             return;
         } else if (e.button === 2) {
             isPlacementMode = false;
+            if (typeof isDeleteMode !== 'undefined') isDeleteMode = false;
             return;
         }
     }
@@ -257,7 +273,11 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
     sfx.init();
     if (e.code === 'Escape') {
-        if (isPlacementMode) { isPlacementMode = false; return; }
+        if (isPlacementMode) {
+            isPlacementMode = false;
+            if (typeof isDeleteMode !== 'undefined') isDeleteMode = false;
+            return;
+        }
         if (isSettingsOpen()) { closeSettingsMenu(); return; }
     }
     if (e.code === 'KeyP') triggerReinforcementCall();

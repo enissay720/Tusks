@@ -62,6 +62,18 @@
             this.dpr = dpr;
         }
 
+        // Read-only live world-space camera center C (does not alter camera follow/lag)
+        getWorldCenter(camera, width, height, out) {
+            const cx = camera ? (camera.x + width * 0.5) : (width * 0.5);
+            const cy = camera ? (camera.y + height * 0.5) : (height * 0.5);
+            if (out) {
+                out.x = cx;
+                out.y = cy;
+                return out;
+            }
+            return { x: cx, y: cy };
+        }
+
         resize(w, h) {
             if (this.viewport && typeof this.viewport.resize === 'function') {
                 const arenaW = (typeof ARENA_WIDTH !== 'undefined') ? ARENA_WIDTH : ((typeof ARENA_SIZE !== 'undefined') ? ARENA_SIZE : 3400);

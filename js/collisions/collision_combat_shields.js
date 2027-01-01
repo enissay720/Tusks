@@ -79,7 +79,7 @@ function _resolveShieldBashCollisions(alive, count) {
             if (i === j) continue;
             const b = alive[j];
             if (!b || b.isDead || b.isMothership || b.isSquid) continue;
-            if (a.team !== 0 && a.team === b.team) continue;
+            if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(a, b) : (a.team !== 0 && a.team === b.team)) continue;
             if (typeof areInLoveProtected === 'function' && areInLoveProtected(a, b)) continue;
             const broadDx = b.x - midAX;
             const broadDy = b.y - midAY;
@@ -145,10 +145,26 @@ function _resolveShieldBashCollisions(alive, count) {
                     const fItemDist = distSeg
                         ? distSeg(fItem.x, fItem.y, lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY)
                         : Math.sqrt((fItem.x - midAX) * (fItem.x - midAX) + (fItem.y - midAY) * (fItem.y - midAY));
+                    let fSegHit = false;
+                    if (typeof fItem.rootX === 'number' && typeof fItem.tipX === 'number' && typeof _closestPointsSegSeg === 'function') {
+                        _closestPointsSegSeg(
+                            lineA.rootX, lineA.rootY, lineA.tipX, lineA.tipY,
+                            fItem.rootX, fItem.rootY, fItem.tipX, fItem.tipY,
+                            _segSegScratch
+                        );
+                        const segThresh = bashHitR + Math.max(16, (fItem.radius || 10) + 6);
+                        fSegHit = (_segSegScratch.dSq <= segThresh * segThresh);
+                    }
                     const disarmThresh = bashHitR + Math.max(20, (b.baseWidth || 28) * 0.65);
-                    if (fDist <= disarmThresh || fItemDist <= disarmThresh + 14) {
+                    if (fDist <= disarmThresh || fItemDist <= disarmThresh + 14 || fSegHit) {
                         const sideSign = (side === 'left') ? -1 : 1;
                         b.dropFlipperItem(side, nx * 260 + (-ny * sideSign) * 110, ny * 260 + (nx * sideSign) * 110);
+                        // Prevent disarmed AI from instantaneously re-grabbing the knocked item on the very next frame,
+                        // and remember it so the bot biases toward recovering it once the lockout expires.
+                        if (!b.isPlayer) {
+                            b._aiDisarmLockoutTimer = Math.max(b._aiDisarmLockoutTimer || 0, 1.25);
+                            b._aiLastDisarmedItem = fItem;
+                        }
                         disarmedSides.push(side);
                         hitAnyPart = true;
                     }
@@ -1039,7 +1055,7 @@ function _resolveHeldShieldSolidCollisions(alive, count) {
             if (i === j) continue;
             const b = alive[j];
             if (!b || b.isDead || b.isMothership || b.isSquid) continue;
-            if (a.team !== 0 && a.team === b.team) continue;
+            if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(a, b) : (a.team !== 0 && a.team === b.team)) continue;
             if (typeof areInLoveProtected === 'function' && areInLoveProtected(a, b)) continue;
             if (Math.abs(b.x - midAX) > 260 || Math.abs(b.y - midAY) > 260) continue;
 

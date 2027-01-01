@@ -2502,7 +2502,17 @@ function areInLoveProtected(a, b) {
     if (aLove && bLove && a.inLoveOwner === b.inLoveOwner) return true;
     return false;
 }
-if (typeof globalThis !== 'undefined') globalThis.areInLoveProtected = areInLoveProtected;
+function areFriendlyNonHostile(a, b) {
+    if (!a || !b || a.team === 0 || a.team !== b.team) return false;
+    const aLove = Boolean(a.inLoveTimer > 0 && a.inLoveOwner && !a.inLoveOwner.isDead);
+    const bLove = Boolean(b.inLoveTimer > 0 && b.inLoveOwner && !b.inLoveOwner.isDead);
+    if (aLove || bLove) return false;
+    return true;
+}
+if (typeof globalThis !== 'undefined') {
+    globalThis.areInLoveProtected = areInLoveProtected;
+    globalThis.areFriendlyNonHostile = areFriendlyNonHostile;
+}
 
 Narwhal.prototype.applyInLove = function(shooter, duration = 15.0) {
     if (this.isDead || this.isSquid || this.isMothership) return false;

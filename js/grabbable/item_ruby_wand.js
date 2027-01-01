@@ -245,6 +245,9 @@
                 }
             }
         }
+        if (typeof shooter._rubyLeadAimAngle === 'number' && Number.isFinite(shooter._rubyLeadAimAngle)) {
+            return shooter._rubyLeadAimAngle;
+        }
         if (shooter.aiTarget && !shooter.aiTarget.isDead) {
             return Math.atan2(shooter.aiTarget.y - shooter.y, shooter.aiTarget.x - shooter.x);
         }
@@ -537,10 +540,28 @@
                 this._windupStartActorAng = actor.angle || 0;
                 this._windupStartWandAng = (this.angle !== undefined ? this.angle : this._windupStartActorAng);
                 if (typeof actor.targetAngle === 'number') actor.targetAngle = aimAng;
-                this.windupTimer = RUBY_WAND_CONFIG.windupDuration;
-                this.windupDuration = RUBY_WAND_CONFIG.windupDuration;
+                const dazeSlow = (!actor.isPlayer) ? (1.0 + Math.max(0, Math.min(1, (Number(actor.dazeValue) || 0) / 100)) * 0.55) : 1.0;
+                this.windupTimer = RUBY_WAND_CONFIG.windupDuration * dazeSlow;
+                this.windupDuration = this.windupTimer;
                 actor._rubyWindupActive = true;
                 return true;
+            }
+
+            aiCanFire(whale) {
+                if (!whale || whale.isDead || this.isDead || this.isBroken || this.gemBroken) return false;
+                if (!this.isCarried() || this.carrier !== whale) return false;
+                return (this.shotsLeft > 0 && this.windupTimer <= 0 && this.cooldownTimer <= 0);
+            }
+
+            aiFireAt(whale, aimAngle) {
+                if (!this.aiCanFire(whale)) return false;
+                if (typeof aimAngle === 'number' && Number.isFinite(aimAngle)) {
+                    whale._rubyLeadAimAngle = aimAngle;
+                    whale.targetAngle = aimAngle;
+                } else {
+                    whale._rubyLeadAimAngle = undefined;
+                }
+                return this.triggerShot(whale);
             }
 
             _syncSegmentFromGrip(gripX, gripY, ang) {
@@ -665,6 +686,7 @@
                     fireAng = getRubyAimAngle(actor);
                     if (typeof actor.targetAngle === 'number') actor.targetAngle = fireAng;
                     actor._rubyWindupActive = false;
+                    actor._rubyLeadAimAngle = undefined;
                     // Smoothly finish the final tiny degrees instead of hard-snapping
                     const settle = 0.65;
                     actor.angle = (actor.angle || 0) + _normalizeAng(fireAng - (actor.angle || 0)) * settle;
@@ -714,6 +736,7 @@
                 if (this.carrier) {
                     const c = this.carrier;
                     c._rubyWindupActive = false;
+                    c._rubyLeadAimAngle = undefined;
                     const dvx = (c.vx || 0) * -0.18;
                     const dvy = (c.vy || 0) * -0.18;
                     if (typeof c.dropFlipperItem === 'function' && (this.attachedFlipper === 'left' || this.attachedFlipper === 'right')) {
@@ -735,7 +758,10 @@
                     if (typeof spawnRubyWandHandleDebris === 'function') {
                         spawnRubyWandHandleDebris(this);
                     }
-                    if (this.carrier) this.carrier._rubyWindupActive = false;
+                    if (this.carrier) {
+                        this.carrier._rubyWindupActive = false;
+                        this.carrier._rubyLeadAimAngle = undefined;
+                    }
                     super.drop(impX, impY);
                     this.isDead = true;
                     if (typeof GameEvents !== 'undefined') {
@@ -744,7 +770,10 @@
                     return;
                 }
                 if (this.windupTimer > 0) this.windupTimer = 0;
-                if (this.carrier) this.carrier._rubyWindupActive = false;
+                if (this.carrier) {
+                    this.carrier._rubyWindupActive = false;
+                    this.carrier._rubyLeadAimAngle = undefined;
+                }
                 super.drop(impX, impY);
             }
 
@@ -755,7 +784,10 @@
                 this.shotsLeft = 0;
                 this.durability = 0;
                 this._syncWearProfile();
-                if (this.carrier) this.carrier._rubyWindupActive = false;
+                if (this.carrier) {
+                    this.carrier._rubyWindupActive = false;
+                    this.carrier._rubyLeadAimAngle = undefined;
+                }
                 // Shatter the ruby gem IMMEDIATELY while keeping the wooden shaft held for 0.3–0.5s!
                 if (typeof spawnRubyWandGemDebris === 'function') {
                     spawnRubyWandGemDebris(this);

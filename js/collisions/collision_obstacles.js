@@ -500,7 +500,8 @@ function _resolveShieldVsStaticSolid(ent, shd, solid, solidExt) {
 function resolveObstacleCollisions(alive, count) {
     // 0. Obstacle Collisions (Accelerated via Flatbush Spatial Index)
     const isHarvestObs = (typeof currentMode !== 'undefined' && currentMode === 'HARVEST');
-    const obstaclesActive = isHarvestObs || (typeof obstacleSetting === 'undefined' || obstacleSetting !== 'off');
+    const hasManualObs = (typeof obstacleIndexedList !== 'undefined' && obstacleIndexedList.length > 0);
+    const obstaclesActive = isHarvestObs || hasManualObs || (typeof obstacleSetting === 'undefined' || obstacleSetting !== 'off');
     if (obstaclesActive && obstacles && obstacles.length > 0) {
         for (let eIdx = 0; eIdx < count; eIdx++) {
             const ent = alive[eIdx];

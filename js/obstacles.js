@@ -15,16 +15,24 @@ class SeaObstacle {
         this.y = y;
         this.scale = options.scale !== undefined ? options.scale : (0.8 + Math.random() * 0.4); // 0.8x to 1.2x
         this.angle = options.angle !== undefined ? options.angle : (Math.random() * Math.PI * 2);
+        this.isManual = Boolean(options.isManual);
+        this.id = options.id || `obs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        if (options.occlusionGroupId !== undefined) {
+            this.occlusionGroupId = options.occlusionGroupId;
+        }
+        if (options.extrusionHeight !== undefined) {
+            this.extrusionHeight = options.extrusionHeight;
+        }
 
         // Configure geometry based on obstacle type
-        this.initGeometry();
+        this.initGeometry(options);
         this.approxArea = this.calculateArea();
         const pad = 35;
         this.cachedRadius = Math.ceil(Math.max(this.radius || 0, Math.max(this.width || 0, this.height || 0) * 0.75) + pad);
         this.cachedTexture = null;
     }
 
-    initGeometry() {
+    initGeometry(options = {}) {
         const s = this.scale;
         switch (this.type) {
             case 'boulder_solid':
@@ -112,6 +120,47 @@ class SeaObstacle {
                 this.zHeight = 0.032;
                 break;
 
+            case 'test_pillar':
+                // Flat z = 0 rectangular collision body with radial extrusion render metadata
+                this.width = 110 * s;
+                this.height = 110 * s;
+                this.radius = Math.hypot(this.width, this.height) * 0.5;
+                this.baseColor = '#64748b';
+                this.sideColor = '#475569';
+                this.topColor = '#cbd5e1';
+                this.edgeColor = '#0f172a';
+                this.rimColor = '#0f172a';
+                this.darkColor = '#334155';
+                this.zHeight = 0.065;
+                if (this.extrusionHeight === undefined) this.extrusionHeight = 110 * s;
+                if (this.occlusionGroupId === undefined) this.occlusionGroupId = this.id;
+                break;
+
+            case 'jagged_boulder':
+                // Canonical z = 0 Base polygon (collision, raycast, ground shadow, spawn/delete)
+                this.radius = 58 * s;
+                this.width = this.radius * 2;
+                this.height = this.radius * 2;
+                this.generateJaggedBoulderPoints();
+                // Palette harmonized with in-game boulders (cool slate body, #27272a outline, #3b2826 warm cracks)
+                this.baseColor = '#717884';
+                this.sideColor = '#555d69';
+                this.darkColor = '#3f4652';
+                this.topColor = '#939ba7';
+                this.rimColor = '#27272a';
+                this.crackColor = '#3b2826';
+                this.zHeight = 0.044;
+                if (this.extrusionHeight === undefined) this.extrusionHeight = 70 * s;
+                if (this.occlusionGroupId === undefined) this.occlusionGroupId = this.id;
+                // Visual representation decoupled from collision/sorting/spawn/delete:
+                // swap renderStyle to 'sprite_stack' + provide visualAsset.textures for hand-drawn PNG stacks.
+                this.renderStyle = options.renderStyle || 'tiered_extrusion';
+                this.visualAsset = options.visualAsset || null;
+                this.tiers = (this.renderStyle === 'tiered_extrusion')
+                    ? this.generateJaggedBoulderTiers(options)
+                    : null;
+                break;
+
             default:
                 this.radius = 50 * s;
                 this.width = 100 * s;
@@ -195,8 +244,542 @@ class SeaObstacle {
         }
     }
 
+    _enforceConvexCW(pts, passes = 3) {
+        const n = pts.length;
+        if (n < 3) return pts;
+        for (let p = 0; p < passes; p++) {
+            for (let i = 0; i < n; i++) {
+                const prev = pts[(i - 1 + n) % n];
+                const curr = pts[i];
+                const next = pts[(i + 1) % n];
+                // Screen Y-down CW winding: cross(prev, curr, next) > 0 means valid convex corner
+                const ax = curr.x - prev.x;
+                const ay = curr.y - prev.y;
+                const bx = next.x - curr.x;
+                const by = next.y - curr.y;
+                const cross = ax * by - ay * bx;
+                if (cross < 0.5) {
+                    const mx = (prev.x + next.x) * 0.5;
+                    const my = (prev.y + next.y) * 0.5;
+                    const ex = next.x - prev.x;
+                    const ey = next.y - prev.y;
+                    const eLen = Math.hypot(ex, ey) || 1;
+                    // Outward normal for CW edge prev -> next in Y-down space is (ey, -ex)
+                    curr.x = mx + (ey / eLen) * 1.5;
+                    curr.y = my + (-ex / eLen) * 1.5;
+                }
+            }
+        }
+        return pts;
+    }
+
+    _clampPolyInsideParent(pts, parentPts, safeFrac) {
+        const pn = parentPts.length;
+        let pcx = 0, pcy = 0;
+        for (let i = 0; i < pn; i++) {
+            pcx += parentPts[i].x;
+            pcy += parentPts[i].y;
+        }
+        pcx /= pn;
+        pcy /= pn;
+
+        for (let i = 0; i < pts.length; i++) {
+            const dx = pts[i].x - pcx;
+            const dy = pts[i].y - pcy;
+            let bestT = Infinity;
+            for (let j = 0, k = pn - 1; j < pn; k = j++) {
+                const ax = parentPts[k].x - pcx;
+                const ay = parentPts[k].y - pcy;
+                const bx = parentPts[j].x - pcx;
+                const by = parentPts[j].y - pcy;
+                const ex = bx - ax;
+                const ey = by - ay;
+                const denom = dx * ey - dy * ex;
+                if (Math.abs(denom) < 1e-8) continue;
+                const t = (ax * ey - ay * ex) / denom;
+                const u = (ax * dy - ay * dx) / denom;
+                if (t > 0 && u >= -1e-4 && u <= 1.0001 && t < bestT) {
+                    bestT = t;
+                }
+            }
+            if (bestT < Infinity) {
+                const maxT = bestT * safeFrac;
+                if (maxT < 1.0) {
+                    pts[i].x = pcx + dx * maxT;
+                    pts[i].y = pcy + dy * maxT;
+                }
+            }
+        }
+        return pts;
+    }
+
+    // Sutherland-Hodgman clip of a convex polygon to half-plane (p · n <= maxDot)
+    _clipPolyHalfPlane(pts, nx, ny, maxDot) {
+        const n = pts.length;
+        if (n < 3) return [];
+        const out = [];
+        for (let i = 0; i < n; i++) {
+            const a = pts[i];
+            const b = pts[(i + 1) % n];
+            const da = a.x * nx + a.y * ny - maxDot;
+            const db = b.x * nx + b.y * ny - maxDot;
+            if (da <= 0) {
+                out.push({ x: a.x, y: a.y });
+                if (db > 0) {
+                    const t = da / (da - db);
+                    out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+                }
+            } else if (db <= 0) {
+                const t = da / (da - db);
+                out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+            }
+        }
+        const clean = [];
+        for (let i = 0; i < out.length; i++) {
+            const p = out[i];
+            const q = out[(i + 1) % out.length];
+            if (Math.hypot(q.x - p.x, q.y - p.y) > 0.75) clean.push(p);
+        }
+        return clean;
+    }
+
+    // Clips convex polygon `pts` so it is strictly separated from `siblingPts` by at least `gap`
+    _separateConvexPolyFromSibling(pts, siblingPts, gap) {
+        if (!pts || pts.length < 3 || !siblingPts || siblingPts.length < 3) return [];
+        let pcx = 0, pcy = 0, scx = 0, scy = 0;
+        for (let i = 0; i < pts.length; i++) {
+            pcx += pts[i].x;
+            pcy += pts[i].y;
+        }
+        pcx /= pts.length;
+        pcy /= pts.length;
+        for (let i = 0; i < siblingPts.length; i++) {
+            scx += siblingPts[i].x;
+            scy += siblingPts[i].y;
+        }
+        scx /= siblingPts.length;
+        scy /= siblingPts.length;
+
+        let ax = pcx - scx;
+        let ay = pcy - scy;
+        const al = Math.hypot(ax, ay) || 1;
+        ax /= al;
+        ay /= al;
+
+        // Keep pts strictly in half-plane: p · ax >= maxSib + gap  <=>  p · (-ax) <= -(maxSib + gap)
+        let maxSib = -Infinity;
+        for (let i = 0; i < siblingPts.length; i++) {
+            const d = siblingPts[i].x * ax + siblingPts[i].y * ay;
+            if (d > maxSib) maxSib = d;
+        }
+        return this._clipPolyHalfPlane(pts, -ax, -ay, -(maxSib + gap));
+    }
+
+    // Light weighted corner softening on convex CW polygons: keeps broad rock faces flat
+    // while rounding sharp corners so lobes look organic without turning into smooth pebbles.
+    // Always returns a strictly convex CW polygon contained inside `pts`.
+    _softenConvexCorners(pts, cutFrac = 0.18, maxCut = 7.0, minTurnCos = 0.88, maxVerts = 22) {
+        const n = pts ? pts.length : 0;
+        if (n < 3) return pts ? pts.slice() : [];
+        const out = [];
+        for (let i = 0; i < n; i++) {
+            const prev = pts[(i - 1 + n) % n];
+            const curr = pts[i];
+            const next = pts[(i + 1) % n];
+            const ax = curr.x - prev.x, ay = curr.y - prev.y;
+            const bx = next.x - curr.x, by = next.y - curr.y;
+            const la = Math.hypot(ax, ay);
+            const lb = Math.hypot(bx, by);
+            if (la < 5.0 || lb < 5.0) {
+                out.push({ x: curr.x, y: curr.y });
+                continue;
+            }
+            const uax = ax / la, uay = ay / la;
+            const ubx = bx / lb, uby = by / lb;
+            const turnCos = uax * ubx + uay * uby;
+            // Keep gentle corners single-vertex to preserve jagged rock asymmetry & vertex budget
+            if (turnCos > minTurnCos || out.length >= maxVerts - 2) {
+                out.push({ x: curr.x, y: curr.y });
+                continue;
+            }
+            const dA = Math.min(la * cutFrac, maxCut);
+            const dB = Math.min(lb * cutFrac, maxCut);
+            if (dA < 1.2 || dB < 1.2) {
+                out.push({ x: curr.x, y: curr.y });
+                continue;
+            }
+            out.push({ x: curr.x - uax * dA, y: curr.y - uay * dA });
+            out.push({ x: curr.x + ubx * dB, y: curr.y + uby * dB });
+        }
+        // Remove near-duplicate vertices after adjacent corner cuts
+        const clean = [];
+        for (let i = 0; i < out.length; i++) {
+            const p = out[i];
+            const q = out[(i + 1) % out.length];
+            if (Math.hypot(q.x - p.x, q.y - p.y) > 0.75) clean.push(p);
+        }
+        this._enforceConvexCW(clean, 3);
+        return clean.length >= 3 ? clean : pts.slice();
+    }
+
+    // Builds a 1:1 vertex-matched inward bevel ring for a convex CW tier polygon.
+    // Falls back to safe centroid lerp if any edge would shrink or flip.
+    _buildBevelTopPoints(pts, desiredInset) {
+        const n = pts ? pts.length : 0;
+        if (n < 3 || desiredInset <= 0.1) return null;
+        let cx = 0, cy = 0;
+        for (let i = 0; i < n; i++) {
+            cx += pts[i].x;
+            cy += pts[i].y;
+        }
+        cx /= n;
+        cy /= n;
+
+        // Bound bevel width relative to smallest centroid-to-edge distance
+        let minEdgeDist = Infinity;
+        for (let i = 0; i < n; i++) {
+            const a = pts[i];
+            const b = pts[(i + 1) % n];
+            const ex = b.x - a.x, ey = b.y - a.y;
+            const len = Math.hypot(ex, ey) || 1;
+            const nx = ey / len, ny = -ex / len;
+            const d = (a.x - cx) * nx + (a.y - cy) * ny;
+            if (d > 0 && d < minEdgeDist) minEdgeDist = d;
+        }
+        if (!Number.isFinite(minEdgeDist) || minEdgeDist < 3.0) return null;
+        const inset = Math.min(desiredInset, minEdgeDist * 0.24);
+
+        // Compute inward miter offset keeping 1:1 vertex correspondence with `pts`
+        const out = new Array(n);
+        for (let i = 0; i < n; i++) {
+            const prev = pts[(i - 1 + n) % n];
+            const curr = pts[i];
+            const next = pts[(i + 1) % n];
+            const ex1 = curr.x - prev.x, ey1 = curr.y - prev.y;
+            const l1 = Math.hypot(ex1, ey1) || 1;
+            const n1x = ey1 / l1, n1y = -ex1 / l1;
+            const ex2 = next.x - curr.x, ey2 = next.y - curr.y;
+            const l2 = Math.hypot(ex2, ey2) || 1;
+            const n2x = ey2 / l2, n2y = -ex2 / l2;
+
+            let inX = -(n1x + n2x);
+            let inY = -(n1y + n2y);
+            const inL = Math.hypot(inX, inY);
+            if (inL < 1e-4) {
+                out[i] = { x: curr.x - n1x * inset, y: curr.y - n1y * inset };
+                continue;
+            }
+            inX /= inL;
+            inY /= inL;
+            const proj = -(inX * n2x + inY * n2y);
+            const miter = Math.min(1.4, 1.0 / Math.max(0.55, proj));
+            const step = Math.min(inset * miter, Math.hypot(curr.x - cx, curr.y - cy) * 0.45);
+            out[i] = { x: curr.x + inX * step, y: curr.y + inY * step };
+        }
+
+        // Verify winding & non-flipping for every edge (keep strict 1:1 matching)
+        let valid = true;
+        for (let i = 0; i < n; i++) {
+            const a = pts[i], b = pts[(i + 1) % n];
+            const ia = out[i], ib = out[(i + 1) % n];
+            const ex = b.x - a.x, ey = b.y - a.y;
+            const iex = ib.x - ia.x, iey = ib.y - ia.y;
+            if (ex * iex + ey * iey <= 0.05) {
+                valid = false;
+                break;
+            }
+            const next = out[(i + 2) % n];
+            const cross = iex * (next.y - ib.y) - iey * (next.x - ib.x);
+            if (cross < -0.01) {
+                valid = false;
+                break;
+            }
+        }
+        if (valid) return out;
+
+        // Safe fallback: uniform radial shrink toward centroid (always convex, always 1:1)
+        const scale = Math.max(0.76, 1.0 - inset / minEdgeDist);
+        for (let i = 0; i < n; i++) {
+            out[i] = {
+                x: cx + (pts[i].x - cx) * scale,
+                y: cy + (pts[i].y - cy) * scale
+            };
+        }
+        return out;
+    }
+
+    _buildInsetTierPoints(parentPts, scaleBase, scaleVar, offX, offY, seedOffset, parentSafeFrac, targetCount) {
+        const pn = parentPts.length;
+        let pcx = 0, pcy = 0;
+        for (let i = 0; i < pn; i++) {
+            pcx += parentPts[i].x;
+            pcy += parentPts[i].y;
+        }
+        pcx /= pn;
+        pcy /= pn;
+
+        // Average parent radius for shaping compact rock lobes cleanly
+        let avgR = 0;
+        for (let i = 0; i < pn; i++) {
+            avgR += Math.hypot(parentPts[i].x - pcx, parentPts[i].y - pcy);
+        }
+        avgR /= pn;
+
+        const count = Math.max(6, Math.min(10, targetCount || pn));
+        const angles = [];
+        let cursor = 0;
+        for (let i = 0; i < count; i++) {
+            const w = 0.68 + (Math.sin(seedOffset * 2.13 + i * 3.47) * 0.5 + 0.5) * 0.72;
+            angles.push(cursor);
+            cursor += w;
+        }
+        const norm = (Math.PI * 2) / cursor;
+
+        const pts = [];
+        const stretchX = 1.05 + Math.sin(seedOffset * 1.37) * 0.10;
+        const stretchY = 0.90 + Math.cos(seedOffset * 1.61) * 0.09;
+        for (let i = 0; i < count; i++) {
+            const ang = angles[i] * norm + seedOffset * 0.35;
+            const lobe = Math.sin(ang * 2.0 + seedOffset * 1.5) * 0.10;
+            const crag = Math.cos(ang * 3.0 - seedOffset * 2.3) * 0.07;
+            const r = avgR * Math.max(0.24, scaleBase + (lobe + crag) * scaleVar);
+            pts.push({
+                x: pcx + offX + Math.cos(ang) * r * stretchX,
+                y: pcy + offY + Math.sin(ang) * r * stretchY
+            });
+        }
+        this._enforceConvexCW(pts, 4);
+        this._clampPolyInsideParent(pts, parentPts, parentSafeFrac);
+        this._enforceConvexCW(pts, 3);
+        return pts;
+    }
+
+    generateJaggedBoulderPoints() {
+        this.points = [];
+        const seed = (this.x * 0.137 + this.y * 0.293);
+        // Irregular 8-10 vertex convex rock polygon (CW in screen Y-down space)
+        const count = 8 + Math.floor(((Math.sin(seed * 1.9 + 0.7) * 0.5 + 0.5) * 2.99));
+        const stretchX = 1.07 + Math.sin(seed * 1.1) * 0.11;
+        const stretchY = 0.89 + Math.cos(seed * 1.3) * 0.10;
+        const angles = [];
+        let cursor = 0;
+        for (let i = 0; i < count; i++) {
+            // Non-uniform angular steps give broad cleavage planes next to tight rock corners
+            const w = 0.62 + (Math.sin(seed * 2.3 + i * 3.71) * 0.5 + 0.5) * 0.86;
+            angles.push(cursor);
+            cursor += w;
+        }
+        const norm = (Math.PI * 2) / cursor;
+        for (let i = 0; i < count; i++) {
+            const ang = angles[i] * norm;
+            const lobe = Math.sin(ang * 2.0 + seed * 1.7) * 0.11;
+            const crag = Math.cos(ang * 3.0 - seed * 2.9) * 0.08;
+            const jitter = Math.sin(seed * 4.1 + i * 5.17) * 0.06;
+            const r = this.radius * Math.max(0.76, Math.min(1.14, 0.96 + lobe + crag + jitter));
+            this.points.push({
+                x: Math.cos(ang) * r * stretchX,
+                y: Math.sin(ang) * r * stretchY
+            });
+        }
+        this._enforceConvexCW(this.points, 4);
+    }
+
+    _buildTierRockDetails(pts, seed, tierId) {
+        const n = pts ? pts.length : 0;
+        if (n < 3) return { seed, facets: [], cracks: [] };
+        let cx = 0, cy = 0;
+        let avgR = 0;
+        for (let i = 0; i < n; i++) {
+            cx += pts[i].x;
+            cy += pts[i].y;
+        }
+        cx /= n;
+        cy /= n;
+        for (let i = 0; i < n; i++) {
+            avgR += Math.hypot(pts[i].x - cx, pts[i].y - cy);
+        }
+        avgR /= n;
+
+        const lerpPt = (i, t, jx = 0, jy = 0) => {
+            const p = pts[((i % n) + n) % n];
+            const dx = p.x - cx;
+            const dy = p.y - cy;
+            const len = Math.hypot(dx, dy) || 1;
+            const tx = -dy / len;
+            const ty = dx / len;
+            return {
+                x: cx + dx * t + tx * jx,
+                y: cy + dy * t + ty * jy
+            };
+        };
+
+        const s = Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1;
+        const s2 = Math.abs(Math.sin((seed + 3.17) * 78.233) * 19432.17) % 1;
+        const s3 = Math.abs(Math.sin((seed + 7.41) * 45.164) * 31987.41) % 1;
+        const isSmallTier = (tierId === 'peak' || tierId === 'shoulder' || avgR < 26);
+
+        // Subtle chiseled inner facet ridge only on broader shelves so small peaks stay clean & readable
+        const facets = [];
+        if (!isSmallTier) {
+            const fStart = Math.floor(s * n);
+            const fMid = (fStart + Math.max(2, Math.floor(n * 0.30))) % n;
+            const fEnd = (fMid + Math.max(2, Math.floor(n * 0.28))) % n;
+            facets.push([
+                lerpPt(fStart, 0.56 + s2 * 0.14, (s3 - 0.5) * 3.5, (s - 0.5) * 2.5),
+                lerpPt(fMid, 0.34 + s3 * 0.14, (s - 0.5) * 3.5, (s2 - 0.5) * 3.5),
+                lerpPt(fEnd, 0.52 + s * 0.14, (s2 - 0.5) * 2.5, (s3 - 0.5) * 3.5)
+            ]);
+        }
+
+        // Short, asymmetric, gently kinked warm-brown boulder cracks (NO radiating center Y-cracks)
+        const cracks = [];
+        const c1Idx = Math.floor(s2 * n);
+        const c1Side = (c1Idx + 1) % n;
+        const jScale = isSmallTier ? 0.55 : 1.0;
+        const p1a = lerpPt(c1Idx, isSmallTier ? 0.60 : 0.66, (s - 0.5) * 2.5 * jScale, 0);
+        const p1m = lerpPt(c1Idx, 0.42, (s3 > 0.5 ? 1 : -1) * (2.6 + s * 3.2) * jScale, (s2 - 0.5) * 1.8 * jScale);
+        const p1b = lerpPt(c1Side, 0.34 + s * 0.12, (s2 - 0.5) * 3.0 * jScale, (s3 - 0.5) * 2.4 * jScale);
+        cracks.push([p1a, p1m, p1b]);
+
+        if (!isSmallTier && n >= 7) {
+            const c2Idx = (c1Idx + Math.max(3, Math.floor(n * 0.52))) % n;
+            const c2Next = (c2Idx + 1) % n;
+            const p2a = lerpPt(c2Idx, 0.60, (s3 - 0.5) * 2, 0);
+            const p2m = lerpPt(c2Idx, 0.44, (s2 > 0.5 ? -1 : 1) * (2.2 + s3 * 3.0), 0);
+            const p2b = lerpPt(c2Next, 0.44, (s - 0.5) * 2.5, 0);
+            cracks.push([p2a, p2m, p2b]);
+        }
+
+        return { seed, facets, cracks };
+    }
+
+    generateJaggedBoulderTiers(options = {}) {
+        const seed = (this.x * 0.137 + this.y * 0.293);
+        const hTotal = this.extrusionHeight || (70 * this.scale);
+        const R = this.radius || (58 * this.scale);
+        const cliffAng = seed * 1.9 + 0.6;
+        const ux = Math.cos(cliffAng);
+        const uy = Math.sin(cliffAng);
+        const vx = -uy;
+        const vy = ux;
+        const sideSign = (Math.sin(seed * 3.1) >= 0) ? 1 : -1;
+
+        const baseZ1 = hTotal * (22 / 70);
+        const midZ1 = hTotal * (46 / 70);
+        const shoulderZ1 = hTotal * ((36 + (Math.sin(seed * 2.9) * 0.5 + 0.5) * 4) / 70); // 36..40
+        const s = this.scale;
+
+        // Tier 0: Base (z = 0..22) — this.points stays canonical for z = 0 collision/shadow,
+        // visual points get light convex corner softening + one angled top bevel band.
+        const baseVisPts = this._softenConvexCorners(this.points, 0.20, 7.5 * s, 0.90, 20);
+        const baseTopPts = this._buildBevelTopPoints(baseVisPts, 4.2 * s);
+        const baseTier = {
+            id: 'base',
+            z0: 0,
+            z1: baseZ1,
+            bevelZ: baseZ1 * 0.78,
+            points: baseVisPts,
+            topPoints: baseTopPts,
+            topShade: 0.90,
+            wallShade: 0.86,
+            rockDetails: this._buildTierRockDetails(baseTopPts || baseVisPts, seed + 0.5, 'base')
+        };
+
+        // Tier 1: Mid (z = 22..46) — smaller & shifted sideways so Base exposes a broad shelf
+        const rawMidPts = this._buildInsetTierPoints(
+            this.points,
+            0.54,
+            0.90,
+            ux * R * 0.26 + vx * sideSign * R * 0.06,
+            uy * R * 0.26 + vy * sideSign * R * 0.06,
+            seed + 1.7,
+            0.92,
+            8
+        );
+        const midPts = this._softenConvexCorners(rawMidPts, 0.20, 6.5 * s, 0.90, 20);
+        const midTopPts = this._buildBevelTopPoints(midPts, 3.6 * s);
+        const midTier = {
+            id: 'mid',
+            z0: baseZ1,
+            z1: midZ1,
+            bevelZ: baseZ1 + (midZ1 - baseZ1) * 0.78,
+            points: midPts,
+            topPoints: midTopPts,
+            topShade: 0.99,
+            wallShade: 0.94,
+            rockDetails: this._buildTierRockDetails(midTopPts || midPts, seed + 2.3, 'mid')
+        };
+
+        // Tier 2: Shoulder lobe (z = 22..~38) — sibling z-band lobe strictly separated from Mid on opposite Base shelf
+        const tiers = [baseTier];
+        const includeShoulder = (options.includeShoulder !== false);
+        if (includeShoulder) {
+            const rawShoulderPts = this._buildInsetTierPoints(
+                this.points,
+                0.38,
+                0.85,
+                -ux * R * 0.38 - vx * sideSign * R * 0.12,
+                -uy * R * 0.38 - vy * sideSign * R * 0.12,
+                seed + 4.3,
+                0.91,
+                7
+            );
+            const shoulderGap = Math.max(3.5, 4.0 * s);
+            const clippedShoulderPts = this._separateConvexPolyFromSibling(rawShoulderPts, midPts, shoulderGap);
+            const shoulderPts = this._softenConvexCorners(clippedShoulderPts, 0.20, 5.0 * s, 0.90, 18);
+            let sArea = 0;
+            for (let i = 0; i < shoulderPts.length; i++) {
+                const p = shoulderPts[i];
+                const q = shoulderPts[(i + 1) % shoulderPts.length];
+                sArea += p.x * q.y - q.x * p.y;
+            }
+            if (shoulderPts.length >= 4 && Math.abs(sArea) * 0.5 >= 140 * s * s) {
+                const shoulderTopPts = this._buildBevelTopPoints(shoulderPts, 3.2 * s);
+                tiers.push({
+                    id: 'shoulder',
+                    z0: baseZ1,
+                    z1: shoulderZ1,
+                    bevelZ: baseZ1 + (shoulderZ1 - baseZ1) * 0.76,
+                    points: shoulderPts,
+                    topPoints: shoulderTopPts,
+                    topShade: 0.94,
+                    wallShade: 0.90,
+                    rockDetails: this._buildTierRockDetails(shoulderTopPts || shoulderPts, seed + 5.1, 'shoulder')
+                });
+            }
+        }
+        tiers.push(midTier);
+
+        // Tier 3: Peak (z = 46..70) — smaller crown offset again so Mid also exposes a shelf
+        const rawPeakPts = this._buildInsetTierPoints(
+            rawMidPts,
+            0.56,
+            0.90,
+            -ux * R * 0.06 - vx * sideSign * R * 0.14,
+            -uy * R * 0.06 - vy * sideSign * R * 0.14,
+            seed + 7.9,
+            0.88,
+            7
+        );
+        const peakPts = this._softenConvexCorners(rawPeakPts, 0.21, 4.5 * s, 0.90, 18);
+        const peakTopPts = this._buildBevelTopPoints(peakPts, 3.4 * s);
+        tiers.push({
+            id: 'peak',
+            z0: midZ1,
+            z1: hTotal,
+            bevelZ: midZ1 + (hTotal - midZ1) * 0.75,
+            points: peakPts,
+            topPoints: peakTopPts,
+            topShade: 1.07,
+            wallShade: 1.00,
+            rockDetails: this._buildTierRockDetails(peakTopPts || peakPts, seed + 8.7, 'peak')
+        });
+
+        return tiers;
+    }
+
     calculateArea() {
-        if (this.type.startsWith('boulder') || this.type === 'ship_anchor') {
+        if (this.type.startsWith('boulder') || this.type === 'jagged_boulder' || this.type === 'ship_anchor') {
             return Math.PI * this.radius * this.radius * 0.85;
         }
         return this.width * this.height * 0.8;
@@ -230,7 +813,7 @@ class SeaObstacle {
         let bestLx = 0, bestLy = 0, bestLnx = 0, bestLny = 0;
         let found = false;
 
-        if (this.type && this.type.startsWith('boulder') && this.points && this.points.length >= 3) {
+        if (this.type && (this.type.startsWith('boulder') || this.type === 'jagged_boulder') && this.points && this.points.length >= 3) {
             const pts = this.points;
             const n = pts.length;
             let insideEnd = false;
@@ -379,8 +962,88 @@ class SeaObstacle {
      * Resolves collision with circular entities (narwhal spine nodes, tusks, ragdolls, fish, crabs, blood)
      */
     resolveCircleCollision(nodeX, nodeY, nodeRadius) {
+        // Exact z = 0 convex Base polygon collision for jagged_boulder
+        if (this.type === 'jagged_boulder' && this.points && this.points.length >= 3) {
+            const cos = Math.cos(-this.angle);
+            const sin = Math.sin(-this.angle);
+            const dx = nodeX - this.x;
+            const dy = nodeY - this.y;
+            const lx = dx * cos - dy * sin;
+            const ly = dx * sin + dy * cos;
+
+            const pts = this.points;
+            const n = pts.length;
+            let inside = true;
+            let bestDistSq = Infinity;
+            let bestCx = 0, bestCy = 0;
+            let bestEdgeNx = 1, bestEdgeNy = 0;
+            let minInwardDist = Infinity;
+            let minInwardNx = 1, minInwardNy = 0;
+
+            for (let i = 0, j = n - 1; i < n; j = i++) {
+                const ax = pts[j].x, ay = pts[j].y;
+                const bx = pts[i].x, by = pts[i].y;
+                const ex = bx - ax, ey = by - ay;
+                const eLenSq = ex * ex + ey * ey;
+                const eLen = Math.sqrt(eLenSq) || 1;
+                // CW screen Y-down outward unit normal
+                const enx = ey / eLen;
+                const eny = -ex / eLen;
+
+                const signedDist = (lx - ax) * enx + (ly - ay) * eny;
+                if (signedDist > 0) {
+                    inside = false;
+                } else if (-signedDist < minInwardDist) {
+                    minInwardDist = -signedDist;
+                    minInwardNx = enx;
+                    minInwardNy = eny;
+                }
+
+                const u = eLenSq > 1e-8 ? Math.max(0, Math.min(1, ((lx - ax) * ex + (ly - ay) * ey) / eLenSq)) : 0;
+                const cx = ax + ex * u;
+                const cy = ay + ey * u;
+                const dSq = (lx - cx) * (lx - cx) + (ly - cy) * (ly - cy);
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    bestCx = cx;
+                    bestCy = cy;
+                    bestEdgeNx = enx;
+                    bestEdgeNy = eny;
+                }
+            }
+
+            if (inside) {
+                const cosW = Math.cos(this.angle);
+                const sinW = Math.sin(this.angle);
+                return {
+                    nx: minInwardNx * cosW - minInwardNy * sinW,
+                    ny: minInwardNx * sinW + minInwardNy * cosW,
+                    overlap: minInwardDist + nodeRadius
+                };
+            }
+            if (bestDistSq < nodeRadius * nodeRadius) {
+                const d = Math.sqrt(bestDistSq);
+                let localNx, localNy;
+                if (d > 0.0001) {
+                    localNx = (lx - bestCx) / d;
+                    localNy = (ly - bestCy) / d;
+                } else {
+                    localNx = bestEdgeNx;
+                    localNy = bestEdgeNy;
+                }
+                const cosW = Math.cos(this.angle);
+                const sinW = Math.sin(this.angle);
+                return {
+                    nx: localNx * cosW - localNy * sinW,
+                    ny: localNx * sinW + localNy * cosW,
+                    overlap: nodeRadius - d
+                };
+            }
+            return null;
+        }
+
         // Boulders and Anchor use radial circle / compound collision
-        if (this.type.startsWith('boulder') || this.type === 'ship_anchor') {
+        if (this.type.startsWith('boulder') || this.type === 'jagged_boulder' || this.type === 'ship_anchor') {
             const dx = nodeX - this.x;
             const dy = nodeY - this.y;
             const d = Math.hypot(dx, dy);
@@ -640,6 +1303,28 @@ class SeaObstacle {
 
             this._drawSandSkirtPixi(gfx, -56 * s, -16 * s, 28 * s);
             this._drawSandSkirtPixi(gfx, 10 * s, 64 * s, 33 * s);
+            return;
+        }
+
+        if (this.type === 'test_pillar') {
+            // Flat z = 0 base footprint fallback (PixiRadialExtrusion renders the full 3D pillar + rim)
+            const hw = this.width * 0.5, hh = this.height * 0.5;
+            gfx.lineStyle(2.5, hex(this.rimColor, 0x0f172a), 0.85);
+            gfx.beginFill(hex(this.baseColor, 0x64748b), 1.0);
+            gfx.drawRect(-hw, -hh, this.width, this.height);
+            gfx.endFill();
+            return;
+        }
+
+        if (this.type === 'jagged_boulder' && this.points && this.points.length >= 3) {
+            // Flat z = 0 fallback (PixiRadialExtrusion renders the stepped-tier or sprite-stacked boulder + shadow)
+            const pts = this.points;
+            gfx.lineStyle(1.8, hex(this.rimColor, 0x28303d), 1.0);
+            gfx.beginFill(hex(this.baseColor, 0x7b8491), 1.0);
+            gfx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) gfx.lineTo(pts[i].x, pts[i].y);
+            gfx.closePath();
+            gfx.endFill();
         }
     }
 

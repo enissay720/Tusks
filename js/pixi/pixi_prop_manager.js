@@ -11,17 +11,19 @@
 
 (function (root, factory) {
     if (typeof define === 'function' && define.amd) {
-        define(['./pixi_utils', './pixi_prop_lighting_shader'], factory);
+        define(['./pixi_utils', './pixi_prop_lighting_shader', './pixi_radial_extrusion'], factory);
     } else if (typeof module === 'object' && module.exports) {
         let utils = null;
         let shader = null;
+        let extrusion = null;
         try { utils = require('./pixi_utils'); } catch (e) {}
         try { shader = require('./pixi_prop_lighting_shader'); } catch (e) {}
-        module.exports = factory(utils, shader);
+        try { extrusion = require('./pixi_radial_extrusion'); } catch (e) {}
+        module.exports = factory(utils, shader, extrusion);
     } else {
-        root.PixiPropManager = factory(root.PixiUtils, root.PropVolumetricLightingFilter);
+        root.PixiPropManager = factory(root.PixiUtils, root.PropVolumetricLightingFilter, root.PixiRadialExtrusion);
     }
-}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PropVolumetricLightingFilter) {
+}(typeof self !== 'undefined' ? self : this, function (PixiUtils, PropVolumetricLightingFilter, PixiRadialExtrusion) {
     const hexToNumber = (PixiUtils && PixiUtils.hexToNumber) ? PixiUtils.hexToNumber : function (hexStr, defaultHex = 0xffffff) {
         if (!hexStr) return defaultHex;
         if (typeof hexStr === 'number') return hexStr;
@@ -95,6 +97,63 @@
             } else {
                 this.propLightingFilter = null;
             }
+
+            // Modular GTA 2 Radial Extrusion renderer (pure visual illusion for extruded obstacles)
+            const ExtrusionClass = (typeof PixiRadialExtrusion === 'function') ? PixiRadialExtrusion : null;
+            this.extrusionLayer = null;
+            this.radialExtrusion = ExtrusionClass
+                ? new ExtrusionClass(this.extrusionLayer || this.propLayer, this.shadowLayer || this.propLayer, (this.app && this.app.renderer) ? this.app.renderer : null)
+                : null;
+            this._lastGrassLen = -1;
+            this._lastKelpLen = -1;
+        }
+
+        setExtrusionLayer(extrusionLayer) {
+            this.extrusionLayer = extrusionLayer || null;
+            if (this.radialExtrusion && typeof this.radialExtrusion.setLayers === 'function') {
+                this.radialExtrusion.setLayers(this.extrusionLayer || this.propLayer, this.shadowLayer || this.propLayer);
+            }
+        }
+
+        removeGrassSprite(grass) {
+            const entry = this._grassSpriteCache.get(grass);
+            if (!entry) return;
+            if (entry.container) {
+                if (entry.container.parent) entry.container.parent.removeChild(entry.container);
+                if (typeof entry.container.destroy === 'function') {
+                    entry.container.destroy({ children: true, texture: Boolean(entry.ownsTexture), baseTexture: Boolean(entry.ownsTexture) });
+                }
+            }
+            this._grassSpriteCache.delete(grass);
+        }
+
+        invalidateDecorChunkAt(x, y) {
+            if (typeof envDecorChunks === 'undefined' || !envDecorChunks || !this.decorChunkSprites) return;
+            const targetDecorLayer = this.shadowLayer || this.propLayer;
+            for (let i = 0; i < envDecorChunks.length; i++) {
+                const ch = envDecorChunks[i];
+                if (ch && x >= ch.x && x <= ch.x + ch.width && y >= ch.y && y <= ch.y + ch.height) {
+                    const oldSp = this.decorChunkSprites[i];
+                    if (oldSp && typeof oldSp.destroy === 'function') {
+                        oldSp.destroy({ children: true, texture: true, baseTexture: true });
+                    }
+                    this.decorChunkSprites[i] = this._buildDecorChunkDisplay(ch, targetDecorLayer);
+                }
+            }
+        }
+
+        removeKelpSprite(kelp) {
+            const entry = this._kelpSpriteCache.get(kelp);
+            if (!entry) return;
+            if (entry.canopyShadow && entry.canopyShadow.parent) entry.canopyShadow.parent.removeChild(entry.canopyShadow);
+            if (entry.canopyShadow && typeof entry.canopyShadow.destroy === 'function') entry.canopyShadow.destroy();
+            if (entry.container) {
+                if (entry.container.parent) entry.container.parent.removeChild(entry.container);
+                if (typeof entry.container.destroy === 'function') {
+                    entry.container.destroy({ children: true, texture: Boolean(entry.ownsTexture), baseTexture: Boolean(entry.ownsTexture) });
+                }
+            }
+            this._kelpSpriteCache.delete(kelp);
         }
 
         setDpr(dpr) {
@@ -103,6 +162,9 @@
 
         setShadowLayer(shadowLayer) {
             this.shadowLayer = shadowLayer;
+            if (this.radialExtrusion && typeof this.radialExtrusion.setLayers === 'function') {
+                this.radialExtrusion.setLayers(this.extrusionLayer || this.propLayer, this.shadowLayer || this.propLayer);
+            }
         }
 
         _ensureObstacleTexture(obs, normalMappingOn, reliefStrength) {
@@ -234,9 +296,10 @@
             return g;
         }
 
-        updateProps(camera, width, height) {
+        updateProps(camera, width, height, dt = 0.016, activePlayer = null, worldContainer = null) {
             const isHarvest = (typeof currentMode !== 'undefined' && currentMode === 'HARVEST');
-            const obstaclesActive = isHarvest || (typeof obstacleSetting === 'undefined' || obstacleSetting !== 'off');
+            const hasManualObs = (typeof obstacleIndexedList !== 'undefined' && obstacleIndexedList.length > 0);
+            const obstaclesActive = isHarvest || hasManualObs || (typeof obstacleSetting === 'undefined' || obstacleSetting !== 'off');
 
             const camCenterX = camera ? (camera.x + width * 0.5) : (width * 0.5);
             const camCenterY = camera ? (camera.y + height * 0.5) : (height * 0.5);
@@ -248,7 +311,8 @@
             let visibleObsCount = 0;
             let minObsScreenX = 1e9, minObsScreenY = 1e9;
             let maxObsScreenX = -1e9, maxObsScreenY = -1e9;
-            if (obstaclesActive && typeof obstacles !== 'undefined' && obstacles && obstacles.length > 0) {
+            const obsList = (obstaclesActive && typeof obstacles !== 'undefined' && obstacles) ? obstacles : null;
+            if (obsList && obsList.length > 0) {
                 const pad = 220;
                 const viewL = (camera ? camera.x : 0) - pad;
                 const viewR = (camera ? camera.x : 0) + width + pad;
@@ -262,8 +326,11 @@
                 const normalMappingOn = (typeof propNormalMappingEnabled === 'undefined' || propNormalMappingEnabled);
                 const reliefStrength = (typeof propLightingReliefStrength !== 'undefined') ? propLightingReliefStrength : 1.0;
 
-                for (let i = 0; i < obstacles.length; i++) {
-                    const obs = obstacles[i];
+                for (let i = 0; i < obsList.length; i++) {
+                    const obs = obsList[i];
+                    if (this.radialExtrusion && this.radialExtrusion.isExtrudedObstacle(obs)) {
+                        continue; // Extruded obstacles render true 3D cast shadow + rim + sides/cap in PixiRadialExtrusion
+                    }
                     seenObs.add(obs);
 
                     const prevTex = obs.cachedTexture;
@@ -442,6 +509,12 @@
                     shadowSprite.destroy({ children: true, texture: false, baseTexture: false });
                     this.activeObsShadowSprites.delete(obs);
                 }
+            }
+
+            // 1c. Radial Extrusion Obstacles (GTA 2-style extruded pillars, walls, etc.)
+            if (this.radialExtrusion) {
+                const pEnt = activePlayer || ((typeof player !== 'undefined' && player) ? player : null);
+                this.radialExtrusion.update(obsList, camera, width, height, dt, worldContainer, pEnt);
             }
 
             // 2. Reconcile Decor Chunks
@@ -1007,6 +1080,11 @@
                 this.decorChunkSprites[i].destroy({ children: true, texture: true, baseTexture: true });
             }
             this.decorChunkSprites = [];
+
+            if (this.radialExtrusion && typeof this.radialExtrusion.destroy === 'function') {
+                this.radialExtrusion.destroy();
+            }
+            this.radialExtrusion = null;
 
             if (this.propLightingFilter && typeof this.propLightingFilter.destroy === 'function') {
                 this.propLightingFilter.destroy();

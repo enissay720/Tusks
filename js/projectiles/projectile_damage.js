@@ -179,7 +179,11 @@ function applyProjectileDamage(victim, harpoon, cutIndex, hitIndex, hitUb, isFat
             // Straight through momentum penalty handled by caller
         } else {
             if (headPart) {
-                harpoon.attach(headPart, Math.max(0, victim.nodes.length - 1), hitUb);
+                const prefIdx = Math.max(0, (headPart.nodes ? headPart.nodes.length : victim.nodes.length) - 1);
+                const attachIdx = (typeof _embedHarpoonIntoNodes === 'function' && headPart.nodes && headPart.nodes.length > 0)
+                    ? _embedHarpoonIntoNodes(harpoon, headPart.nodes, prefIdx)
+                    : prefIdx;
+                harpoon.attach(headPart, attachIdx, hitUb);
             } else {
                 harpoon.state = 'UNANCHORED';
                 harpoon.vx = (harpoon.shooter ? harpoon.shooter.vx : 0);

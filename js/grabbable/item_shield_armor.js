@@ -230,6 +230,154 @@
             this.bashTimer = 0.0;
         }
 
+        /**
+         * Raises the shield for an AI whale and rotates its arm aim directly toward (threatX, threatY).
+         */
+        setAiBlockAim(whale, threatX, threatY) {
+            if (!whale || whale.isDead || this.isBroken || this.isDead) return false;
+            if (typeof whale.setActiveEquipmentAction === 'function') {
+                whale.setActiveEquipmentAction('shield');
+            } else {
+                whale.isShieldRaised = true;
+                whale.isWeaponActive = false;
+            }
+            if (!this.isRaised) this.onRaised(whale);
+            const dazeNorm = Math.max(0, Math.min(1, (Number(whale.dazeValue) || 0) / 100));
+            const dx = threatX - (whale.x || 0);
+            const dy = threatY - (whale.y || 0);
+            const len = Math.hypot(dx, dy);
+            if (len > 1e-3) {
+                if (dazeNorm > 0) {
+                    const sway = Math.sin((whale.swimPhase || 0) * 5.0) * dazeNorm * 0.35;
+                    const aimAng = Math.atan2(dy, dx) + sway;
+                    whale.hasWeaponAimDir = true;
+                    whale.weaponAimDirX = Math.cos(aimAng);
+                    whale.weaponAimDirY = Math.sin(aimAng);
+                    whale.weaponCursorWorldX = (whale.x || 0) + whale.weaponAimDirX * len;
+                    whale.weaponCursorWorldY = (whale.y || 0) + whale.weaponAimDirY * len;
+                } else {
+                    whale.weaponCursorWorldX = threatX;
+                    whale.weaponCursorWorldY = threatY;
+                    whale.hasWeaponAimDir = true;
+                    whale.weaponAimDirX = dx / len;
+                    whale.weaponAimDirY = dy / len;
+                }
+            } else {
+                whale.weaponCursorWorldX = threatX;
+                whale.weaponCursorWorldY = threatY;
+            }
+            return true;
+        }
+
+        /**
+         * Starts a 0.6s-1.0s telegraphed AI shieldbash windup subject to the 10s per-whale cooldown.
+         */
+        startAiBashWindup(whale, targetX, targetY, opts) {
+            if (!whale || whale.isDead || this.isBroken || this.isDead) return false;
+            if (this._aiBashWindupTimer > 0 || this.isBashing) return false;
+            if ((whale._aiShieldBashCooldown || 0) > 0) return false;
+            if (typeof whale.setActiveEquipmentAction === 'function') {
+                whale.setActiveEquipmentAction('shield');
+            } else {
+                whale.isShieldRaised = true;
+                whale.isWeaponActive = false;
+            }
+            if (!this.isRaised) this.onRaised(whale);
+            if (!this.canStartBash(whale)) return false;
+
+            const lo = (typeof aiShieldBashWindupMin === 'number' && Number.isFinite(aiShieldBashWindupMin)) ? aiShieldBashWindupMin : 0.60;
+            const hi = (typeof aiShieldBashWindupMax === 'number' && Number.isFinite(aiShieldBashWindupMax)) ? aiShieldBashWindupMax : 1.00;
+            const minW = Math.min(lo, hi);
+            const maxW = Math.max(lo, hi);
+            const dazeNorm = Math.max(0, Math.min(1, (Number(whale.dazeValue) || 0) / 100));
+            let dur = (minW + Math.random() * (maxW - minW)) * (1.0 + dazeNorm * 0.60);
+            if (opts && typeof opts.windup === 'number' && Number.isFinite(opts.windup)) {
+                dur = Math.max(minW, Math.min(maxW, opts.windup)) * (1.0 + dazeNorm * 0.60);
+            }
+
+            this._aiBashWindupDuration = dur;
+            this._aiBashWindupTimer = dur;
+            this._aiBashTargetX = targetX;
+            this._aiBashTargetY = targetY;
+            this._aiBashWindupProgress = 0.0;
+            return true;
+        }
+
+        cancelAiBashWindup(whale) {
+            this._aiBashWindupTimer = 0.0;
+            this._aiBashWindupDuration = 0.0;
+            this._aiBashWindupProgress = 0.0;
+            if (whale) whale._aiShieldBashWindupActive = false;
+        }
+
+        /**
+         * Advances AI shieldbash windup telegraph. Pulls shield arm back visually before firing
+         * the bash impulse and setting the 10s cooldown. Returns: 'windup' | 'fired' | 'cancelled' | 'idle'.
+         */
+        updateAiBashWindup(whale, dt, target, maxCancelDist = 310) {
+            if (!(this._aiBashWindupTimer > 0)) return 'idle';
+            if (!whale || whale.isDead || this.isBroken || this.isDead || !target || target.isDead) {
+                this.cancelAiBashWindup(whale);
+                return 'cancelled';
+            }
+            if (!this.canStartBash(whale)) {
+                this.cancelAiBashWindup(whale);
+                return 'cancelled';
+            }
+
+            const cancelRange = (typeof maxCancelDist === 'number' && Number.isFinite(maxCancelDist)) ? maxCancelDist : 310;
+            const dx = target.x - whale.x;
+            const dy = target.y - whale.y;
+            const d = Math.hypot(dx, dy);
+            if (d > cancelRange) {
+                this.cancelAiBashWindup(whale);
+                return 'cancelled';
+            }
+
+            const safeDt = (dt > 0 && dt < 0.25) ? dt : 0.016;
+            this._aiBashWindupTimer = Math.max(0.0, this._aiBashWindupTimer - safeDt);
+            const dur = Math.max(0.05, this._aiBashWindupDuration || 0.80);
+            const prog = Math.max(0.0, Math.min(1.0, 1.0 - (this._aiBashWindupTimer / dur)));
+            this._aiBashWindupProgress = prog;
+            whale._aiShieldBashWindupActive = true;
+
+            // Pull shield arm back across body during windup so the bash telegraph is unmistakable
+            // (dazed whales sway off-line proportionally)
+            const dazeNorm = Math.max(0, Math.min(1, (Number(whale.dazeValue) || 0) / 100));
+            const bashSway = dazeNorm > 0 ? (Math.sin((whale.swimPhase || 0) * 6.0) * dazeNorm * 0.30) : 0;
+            const toAng = Math.atan2(dy, dx) + bashSway;
+            const side = (this.attachedFlipper === 'right') ? 1 : -1;
+            const pullBackAng = toAng + side * (0.95 + prog * 0.35);
+            whale.targetAngle = toAng;
+            whale.weaponCursorWorldX = whale.x + Math.cos(pullBackAng) * 140;
+            whale.weaponCursorWorldY = whale.y + Math.sin(pullBackAng) * 140;
+            whale.hasWeaponAimDir = true;
+            whale.weaponAimDirX = Math.cos(pullBackAng);
+            whale.weaponAimDirY = Math.sin(pullBackAng);
+
+            if (this._aiBashWindupTimer <= 0.0) {
+                const cd = (typeof aiShieldBashCooldown === 'number' && Number.isFinite(aiShieldBashCooldown)) ? aiShieldBashCooldown : 10.0;
+                this._aiBashWindupDuration = 0.0;
+                this._aiBashWindupProgress = 0.0;
+                whale._aiShieldBashWindupActive = false;
+                whale._aiShieldBashCooldown = cd;
+
+                // Snap aim forward onto target and execute bash impulse
+                whale.weaponCursorWorldX = target.x;
+                whale.weaponCursorWorldY = target.y;
+                whale.weaponAimDirX = dx / Math.max(1e-3, d);
+                whale.weaponAimDirY = dy / Math.max(1e-3, d);
+                this.startBash(whale);
+                whale.isShieldBashing = true;
+                whale.shieldBashTimer = SHIELD_CONFIG.bashDurationSec;
+                // Drive forward bash impulse
+                whale.vx = (whale.vx || 0) + whale.weaponAimDirX * 260;
+                whale.vy = (whale.vy || 0) + whale.weaponAimDirY * 260;
+                return 'fired';
+            }
+            return 'windup';
+        }
+
         canBashHitTarget(target) {
             if (!target) return false;
             for (let i = 0; i < this._bashHitRefs.length; i++) {
@@ -259,6 +407,7 @@
 
         breakShield() {
             if (this.isBroken) return;
+            this.cancelAiBashWindup(this.carrier);
             this.isBroken = true;
             this.durability = 0;
             this._syncWearProfile();

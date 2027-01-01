@@ -34,7 +34,7 @@ function _resolveWeaponVsWeaponClashes(alive, count) {
             const b = alive[j];
             if (!b || b.isDead || b.isMothership || b.isSquid) continue;
             if (b.x - a.x > 480) break;
-            if (a.team !== 0 && a.team === b.team) continue;
+            if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(a, b) : (a.team !== 0 && a.team === b.team)) continue;
             if (typeof areInLoveProtected === 'function' && areInLoveProtected(a, b)) continue;
             if (Math.abs(a.y - b.y) > 480) continue;
             const wCountB = _fillHeldWeapons(b, _weaponSlotsScratchB);
@@ -400,7 +400,7 @@ function _resolveWeaponVsWeaponClashes(alive, count) {
             const b = alive[j];
             if (!b || b.isDead || b.isMothership || b.isSquid) continue;
             if (b.x - a.x > 480) break;
-            if (a.team !== 0 && a.team === b.team) continue;
+            if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(a, b) : (a.team !== 0 && a.team === b.team)) continue;
             if (typeof areInLoveProtected === 'function' && areInLoveProtected(a, b)) continue;
             if (Math.abs(a.y - b.y) > 480) continue;
             const wCountB = _fillHeldWeapons(b, _weaponSlotsScratchB);
@@ -455,7 +455,7 @@ function _resolveWeaponVsBodyCollisions(alive, count) {
             for (let j = 0; j < totalVictims; j++) {
                 const victim = (j < count) ? alive[j] : sqList[j - count];
                 if (!victim || victim === attacker || victim.isDead) continue;
-                if (attacker.team !== 0 && attacker.team === victim.team) continue;
+                if (typeof areFriendlyNonHostile === 'function' ? areFriendlyNonHostile(attacker, victim) : (attacker.team !== 0 && attacker.team === victim.team)) continue;
                 if (typeof areInLoveProtected === 'function' && areInLoveProtected(attacker, victim)) continue;
                 if (Math.abs(attacker.x - victim.x) > 380 || Math.abs(attacker.y - victim.y) > 380) continue;
                 if (victim._bbMinX !== undefined) {

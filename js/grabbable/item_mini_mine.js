@@ -526,6 +526,32 @@
             this.carrier = null;
             this.attachedFlipper = null;
         }
+
+        /**
+         * Checks whether an AI whale can safely throw this carried MiniMine.
+         */
+        aiCanThrow(whale) {
+            if (!whale || whale.isDead || this.isDead || this.isExploded || this.isArmed) return false;
+            if (!this.isCarried() || this.carrier !== whale) return false;
+            if (typeof whale.canUseStaminaAbility === 'function' && !whale.canUseStaminaAbility()) return false;
+            return true;
+        }
+
+        /**
+         * Releases a charged AI MiniMine throw toward aimAngle (safe margin enforced by caller).
+         */
+        aiTryThrow(whale, aimAngle, chargeLevel = 0.65) {
+            if (!this.aiCanThrow(whale)) return false;
+            if (typeof aimAngle === 'number' && Number.isFinite(aimAngle)) {
+                whale.targetAngle = aimAngle;
+                whale.angle = aimAngle;
+            }
+            this.spinCharge = Math.max(0.25, Math.min(0.80, Number(chargeLevel) || 0.65));
+            this.isChargingHeld = false;
+            this.chargeDepleted = false;
+            this._suppressReleaseThrow = false;
+            return Boolean(this.releaseCharge(true));
+        }
     }
 
 
